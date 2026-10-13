@@ -1,0 +1,23 @@
+[Unit]
+Description=xgateway IPv4 VLAN proxy gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/xgatewayd -c /etc/xgateway/config.yaml --bpf-object /usr/lib/xgateway/xgateway-ebpf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=1
+RuntimeDirectory=xgateway
+StateDirectory=xgateway
+ProtectSystem=strict
+ReadWritePaths=/var/lib/xgateway /run/xgateway
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_BPF CAP_NET_BIND_SERVICE
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target

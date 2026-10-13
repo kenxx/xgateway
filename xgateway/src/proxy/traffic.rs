@@ -1,0 +1,108 @@
+//! Plaintext application traffic, excluding SS framing, DNS lookups used by
+//! the daemon, provider downloads and health probes. Hits count newly selected
+//! transparent TCP connections / UDP associations, including failed connects.
+use std::{
+    collections::BTreeMap,
+    io,
+    pin::Pin,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    task::{Context, Poll},
+};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+#[derive(Default)]
+pub(super) struct Traffic {
+    hits: AtomicU64,
+    from_client: AtomicU64,
+    to_client: AtomicU64,
+}
+type TrafficRegistry = BTreeMap<(String, String), Arc<Traffic>>;
+static REGISTRY: LazyLock<Mutex<TrafficRegistry>> = LazyLock::new(Mutex::default);
+
+#[derive(Clone, Debug)]
+pub struct TrafficSnapshot {
+    pub group: String,
+    pub node: String,
+    pub hits: u64,
+    pub bytes_from_client: u64,
+    pub bytes_to_client: u64,
+}
+
+pub fn traffic_snapshot() -> Vec<TrafficSnapshot> {
+    REGISTRY
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|((group, node), traffic)| TrafficSnapshot {
+            group: group.clone(),
+            node: node.clone(),
+            hits: traffic.hits.load(Ordering::Relaxed),
+            bytes_from_client: traffic.from_client.load(Ordering::Relaxed),
+            bytes_to_client: traffic.to_client.load(Ordering::Relaxed),
+        })
+        .collect()
+}
+impl Traffic {
+    pub fn selected(group: &str, node: &str) -> Arc<Self> {
+        let traffic = REGISTRY
+            .lock()
+            .unwrap()
+            .entry((group.to_owned(), node.to_owned()))
+            .or_default()
+            .clone();
+        traffic.hits.fetch_add(1, Ordering::Relaxed);
+        traffic
+    }
+    pub fn record_upload(&self, length: usize) {
+        self.from_client.fetch_add(length as u64, Ordering::Relaxed);
+    }
+    pub fn record_download(&self, length: usize) {
+        self.to_client.fetch_add(length as u64, Ordering::Relaxed);
+    }
+}
+
+pub(super) struct CountingStream<S> {
+    io: S,
+    traffic: Arc<Traffic>,
+}
+impl<S> CountingStream<S> {
+    pub fn new(io: S, traffic: Arc<Traffic>) -> Self {
+        Self { io, traffic }
+    }
+}
+impl<S: AsyncRead + Unpin> AsyncRead for CountingStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let result = Pin::new(&mut self.io).poll_read(cx, buffer);
+        if let Poll::Ready(Ok(())) = result {
+            self.traffic.record_download(buffer.filled().len() - before)
+        }
+        result
+    }
+}
+impl<S: AsyncWrite + Unpin> AsyncWrite for CountingStream<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.io).poll_write(cx, buffer);
+        if let Poll::Ready(Ok(length)) = result {
+            self.traffic.record_upload(length)
+        }
+        result
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}

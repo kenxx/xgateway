@@ -1,0 +1,234 @@
+//! Shadowsocks 2022 transport. Encryption and protocol parsing belong to the
+//! upstream crate; this module owns session IDs, deadlines and replay windows.
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use anyhow::{Context as _, Result, bail};
+use shadowsocks::{
+    config::{ServerConfig, ServerType},
+    context::{Context, SharedContext},
+    net::{TcpStream, UdpSocket},
+    relay::{
+        socks5::Address,
+        tcprelay::ProxyClientStream,
+        udprelay::{ProxySocket, options::UdpSocketControlData},
+    },
+};
+use tokio::{io::AsyncWriteExt, time::timeout};
+
+use crate::config::NodeConfig;
+
+pub type SsStream = ProxyClientStream<TcpStream>;
+
+#[derive(Clone)]
+pub struct SsClient {
+    context: SharedContext,
+    pub timeout: Duration,
+}
+
+impl Default for SsClient {
+    fn default() -> Self {
+        Self {
+            context: Context::new_shared(ServerType::Local),
+            timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+fn server(node: &NodeConfig) -> Result<ServerConfig> {
+    if node.node_type != "ss2022" {
+        bail!("unsupported node protocol")
+    }
+    let method: shadowsocks::crypto::CipherKind = node
+        .method
+        .parse()
+        .map_err(|error| anyhow::anyhow!("Shadowsocks method: {error}"))?;
+    if !method.is_aead_2022() {
+        bail!("node requires a Shadowsocks 2022 cipher")
+    }
+    let address = node
+        .address
+        .parse::<shadowsocks::config::ServerAddr>()
+        .map_err(|error| anyhow::anyhow!("Shadowsocks node address: {error}"))?;
+    ServerConfig::new(address, node.password.clone(), method).context("Shadowsocks node key")
+}
+
+impl SsClient {
+    pub async fn connect(&self, node: &NodeConfig, destination: Address) -> Result<SsStream> {
+        let server = server(node)?;
+        timeout(self.timeout, async {
+            let mut stream = ProxyClientStream::connect(self.context.clone(), &server, destination)
+                .await
+                .context("connect Shadowsocks TCP node")?;
+            // A single empty write sends the encrypted destination header with
+            // SS2022 padding. Without it server-first protocols (SSH/SMTP) can
+            // deadlock while both sides wait for the other's first payload.
+            stream
+                .write(&[])
+                .await
+                .context("send Shadowsocks destination header")?;
+            stream.flush().await?;
+            Ok::<_, anyhow::Error>(stream)
+        })
+        .await
+        .context("Shadowsocks TCP connection timed out")?
+    }
+
+    pub async fn udp(&self, node: &NodeConfig, destination: Address) -> Result<SsUdpSession> {
+        let server = server(node)?;
+        let mut socket = timeout(
+            self.timeout,
+            ProxySocket::connect(self.context.clone(), &server),
+        )
+        .await
+        .context("Shadowsocks UDP connection timed out")??;
+        socket.set_send_timeout(Some(self.timeout));
+        let mut control = UdpSocketControlData::default();
+        control.client_session_id = rand::random();
+        Ok(SsUdpSession {
+            socket: Arc::new(socket),
+            destination,
+            control,
+            replay: HashMap::new(),
+        })
+    }
+}
+
+/// One encrypted association per client/destination pair. A monotonically
+/// increasing packet ID is mandatory in SS2022; the crate's default control
+/// data alone would reuse nonces and session IDs across packets.
+pub struct SsUdpSession {
+    socket: Arc<ProxySocket<UdpSocket>>,
+    destination: Address,
+    control: UdpSocketControlData,
+    replay: HashMap<u64, ReplayWindow>,
+}
+
+impl SsUdpSession {
+    pub async fn send(&mut self, payload: &[u8]) -> Result<()> {
+        self.control.packet_id = self
+            .control
+            .packet_id
+            .checked_add(1)
+            .context("UDP session counter exhausted")?;
+        self.socket
+            .send_with_ctrl(&self.destination, &self.control, payload)
+            .await?;
+        Ok(())
+    }
+
+    /// Receive separately from send so full duplex sessions do not serialize
+    /// outgoing packets behind an unanswered earlier datagram.
+    pub fn receiver(&self) -> SsUdpReceiver {
+        SsUdpReceiver {
+            socket: self.socket.clone(),
+            destination: self.destination.clone(),
+            client_session_id: self.control.client_session_id,
+        }
+    }
+
+    pub fn accept_response(&mut self, control: &UdpSocketControlData) -> bool {
+        if control.client_session_id != self.control.client_session_id {
+            return false;
+        }
+        if !self.replay.contains_key(&control.server_session_id) && self.replay.len() >= 8 {
+            return false;
+        }
+        self.replay
+            .entry(control.server_session_id)
+            .or_default()
+            .accept(control.packet_id)
+    }
+}
+
+pub struct SsUdpReceiver {
+    socket: Arc<ProxySocket<UdpSocket>>,
+    destination: Address,
+    client_session_id: u64,
+}
+
+impl SsUdpReceiver {
+    pub async fn recv(&self, buffer: &mut [u8]) -> Result<(usize, UdpSocketControlData)> {
+        loop {
+            let (length, destination, _, control) = match self.socket.recv_with_ctrl(buffer).await {
+                Ok(value) => value,
+                Err(shadowsocks::relay::udprelay::proxy_socket::ProxySocketError::IoError(
+                    error,
+                )) => return Err(error.into()),
+                Err(error) => {
+                    tracing::debug!(%error, "discard invalid encrypted UDP response");
+                    continue;
+                }
+            };
+            let Some(control) = control else { continue };
+            if destination != self.destination
+                || control.client_session_id != self.client_session_id
+            {
+                continue;
+            }
+            return Ok((length, control));
+        }
+    }
+}
+
+/// Bounded sliding replay window allows reordering without accepting an
+/// already authenticated packet twice. The protocol crate authenticates the
+/// header, timestamp, server session and client session before this check.
+#[derive(Default)]
+struct ReplayWindow {
+    highest: Option<u64>,
+    bits: [u64; 16],
+}
+impl ReplayWindow {
+    fn accept(&mut self, packet: u64) -> bool {
+        let Some(highest) = self.highest else {
+            self.highest = Some(packet);
+            self.bits[0] = 1;
+            return true;
+        };
+        if packet > highest {
+            let delta = packet - highest;
+            let mut next = [0u64; 16];
+            if delta < 1024 {
+                for age in 0..1024usize {
+                    if self.bits[age / 64] & (1 << (age % 64)) != 0 {
+                        let shifted = age + delta as usize;
+                        if shifted < 1024 {
+                            next[shifted / 64] |= 1 << (shifted % 64)
+                        }
+                    }
+                }
+            }
+            self.bits = next;
+            self.highest = Some(packet);
+        }
+        let age = self.highest.unwrap() - packet;
+        if age >= 1024 {
+            return false;
+        }
+        let age = age as usize;
+        let bit = 1 << (age % 64);
+        if self.bits[age / 64] & bit != 0 {
+            return false;
+        }
+        self.bits[age / 64] |= bit;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_reordering_and_window_bounds() {
+        let mut window = ReplayWindow::default();
+        assert!(window.accept(70));
+        assert!(window.accept(69));
+        assert!(!window.accept(70));
+        assert!(window.accept(1025));
+        assert!(window.accept(1024));
+        assert!(!window.accept(1));
+        assert!(window.accept(u64::MAX));
+        assert!(!window.accept(u64::MAX));
+        assert!(window.accept(u64::MAX - 1));
+    }
+}

@@ -1,0 +1,83 @@
+# Replace interfaces, subnet and SS2022 endpoints/keys before deployment.
+lan:
+  interface: ens19
+  address: 10.88.0.1/24
+wan:
+  interface: ens18
+storage:
+  path: /var/lib/xgateway/xgateway.db
+routing:
+  fwmark: 1
+  table: 100
+dhcp:
+  range: [10.88.0.100, 10.88.0.250]
+  lease: 12h
+  static:
+    - mac: "aa:bb:cc:dd:ee:ff"
+      ip: 10.88.0.10
+dns:
+  listen-port: 53
+  grace: 60s
+  upstreams:
+    - name: cn
+      servers: [223.5.5.5, 119.29.29.29]
+      via: DIRECT
+    - name: global
+      servers: [1.1.1.1, 8.8.8.8]
+      via: proxy
+  policy:
+    "example.cn": cn
+  default-upstream: global
+nodes:
+  - name: hk1
+    type: ss2022
+    address: 127.0.0.1:8388
+    method: 2022-blake3-aes-256-gcm
+    password: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  - name: jp1
+    type: ss2022
+    address: 127.0.0.1:8389
+    method: 2022-blake3-aes-256-gcm
+    password: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+groups:
+  - name: auto
+    type: auto
+    members: [hk1, jp1]
+    url: http://www.gstatic.com/generate_204
+    interval: 300s
+    tolerance: 50ms
+  - name: proxy
+    type: select
+    members: [auto, hk1, jp1]
+    default: auto
+  - name: lb
+    type: lb
+    strategy: consistent-hashing
+    members: [hk1, jp1]
+    interval: 300s
+flow:
+  tcp-idle: 2h
+  udp-idle: 180s
+  group-drain-max: 24h
+proxy:
+  port-base: 7890
+  block-quic: true
+# Provider paths are relative to this file, not the working directory.
+# rule-providers:
+#   local-direct:
+#     type: clash
+#     behavior: domain
+#     path: rules/direct.txt
+#   geosite:
+#     type: geosite-dat
+#     url: https://example.com/geosite.dat
+#     interval: 24h
+#     via: proxy
+rules:
+  - DOMAIN-SUFFIX,example.cn,DIRECT
+  - DOMAIN-SUFFIX,ads.example,REJECT
+  - IP-CIDR,10.0.0.0/8,DIRECT
+  - IP-CIDR,172.16.0.0/12,DIRECT
+  - IP-CIDR,192.168.0.0/16,DIRECT
+  - IP-CIDR,127.0.0.0/8,DIRECT
+  - MATCH,proxy

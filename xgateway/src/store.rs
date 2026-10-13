@@ -1,0 +1,407 @@
+//! Durable DHCP leases and select-group choices. SQLite never runs on Tokio workers.
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::{
+    collections::HashMap,
+    net::Ipv4Addr,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+const SCHEMA_VERSION: i64 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lease {
+    pub mac: String,
+    pub ip: Ipv4Addr,
+    pub hostname: Option<String>,
+    pub expires_at: i64,
+    pub updated_at: i64,
+}
+
+/// Clones share one serialized connection. Each operation runs in `spawn_blocking`.
+#[derive(Clone)]
+pub struct Store {
+    connection: Arc<Mutex<Connection>>,
+}
+
+impl Store {
+    pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_owned();
+        let connection = tokio::task::spawn_blocking(move || -> Result<Connection> {
+            let mut connection = Connection::open(&path)
+                .with_context(|| format!("open SQLite store {}", path.display()))?;
+            connection.busy_timeout(std::time::Duration::from_secs(5))?;
+            connection.pragma_update(None, "journal_mode", "WAL")?;
+            connection.pragma_update(None, "synchronous", "NORMAL")?;
+            let transaction = connection.transaction()?;
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);",
+            )?;
+            let versions = {
+                let mut statement = transaction.prepare("SELECT version FROM schema_version")?;
+                statement
+                    .query_map([], |row| row.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            match versions.as_slice() {
+                [] => {
+                    transaction.execute(
+                        "INSERT INTO schema_version (version) VALUES (?1)",
+                        [SCHEMA_VERSION],
+                    )?;
+                }
+                [SCHEMA_VERSION] => {}
+                _ => bail!(
+                    "unsupported SQLite schema version: {versions:?}; expected {SCHEMA_VERSION}"
+                ),
+            }
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS dhcp_lease (
+                     mac TEXT PRIMARY KEY,
+                     ip TEXT NOT NULL UNIQUE,
+                     hostname TEXT,
+                     expires_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS group_selection (
+                     group_name TEXT PRIMARY KEY,
+                     member TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );",
+            )?;
+            transaction.commit()?;
+            Ok(connection)
+        })
+        .await
+        .context("SQLite open task failed")??;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(connection)),
+        })
+    }
+
+    async fn with_connection<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        let connection = self.connection.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut guard = connection
+                .lock()
+                .map_err(|_| anyhow::anyhow!("SQLite connection lock poisoned"))?;
+            action(&mut guard)
+        })
+        .await
+        .context("SQLite operation task failed")?
+    }
+
+    /// Renew one client atomically; a conflicting live address is never reassigned.
+    pub async fn upsert_lease(&self, lease: &Lease) -> Result<()> {
+        let mut lease = lease.clone();
+        lease.mac = normalize_mac(&lease.mac)?;
+        if lease.expires_at <= lease.updated_at || lease.updated_at < 0 {
+            bail!("lease expiry must be later than its nonnegative update timestamp");
+        }
+        self.with_connection(move |connection| {
+            let transaction = connection.transaction()?;
+            transaction.execute(
+                "DELETE FROM dhcp_lease WHERE expires_at <= ?1",
+                [lease.updated_at],
+            )?;
+            transaction
+                .execute(
+                    "INSERT INTO dhcp_lease (mac, ip, hostname, expires_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(mac) DO UPDATE SET ip=excluded.ip, hostname=excluded.hostname,
+                    expires_at=excluded.expires_at, updated_at=excluded.updated_at",
+                    params![
+                        lease.mac,
+                        lease.ip.to_string(),
+                        lease.hostname,
+                        lease.expires_at,
+                        lease.updated_at
+                    ],
+                )
+                .context("persist DHCP lease (address may already belong to another client)")?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn load_leases(&self, now: i64) -> Result<Vec<Lease>> {
+        self.with_connection(move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT mac, ip, hostname, expires_at, updated_at FROM dhcp_lease WHERE expires_at > ?1 ORDER BY mac"
+            )?;
+            let rows = statement.query_map([now], |row| Ok((
+                row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?, row.get::<_, i64>(4)?
+            )))?;
+            rows.map(|row| {
+                let (mac, ip, hostname, expires_at, updated_at) = row?;
+                Ok(Lease { mac: normalize_mac(&mac)?, ip: ip.parse().context("invalid IPv4 address in SQLite lease")?, hostname, expires_at, updated_at })
+            }).collect()
+        }).await
+    }
+
+    pub async fn delete_lease(&self, mac: &str) -> Result<()> {
+        let mac = normalize_mac(mac)?;
+        self.with_connection(move |connection| {
+            connection.execute("DELETE FROM dhcp_lease WHERE mac = ?1", [mac])?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn get_selection(&self, group: &str) -> Result<Option<String>> {
+        let group = group.to_owned();
+        self.with_connection(move |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT member FROM group_selection WHERE group_name = ?1",
+                    [group],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    pub async fn load_selections(&self) -> Result<HashMap<String, String>> {
+        self.with_connection(|connection| {
+            let mut statement =
+                connection.prepare("SELECT group_name, member FROM group_selection")?;
+            Ok(statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    pub async fn set_selection(&self, group: &str, member: &str, now: i64) -> Result<()> {
+        self.set_selections(HashMap::from([(group.to_owned(), member.to_owned())]), now)
+            .await
+    }
+
+    pub async fn set_selections(
+        &self,
+        selections: HashMap<String, String>,
+        now: i64,
+    ) -> Result<()> {
+        if selections
+            .iter()
+            .any(|(group, member)| group.is_empty() || member.is_empty())
+        {
+            bail!("group and member names cannot be empty");
+        }
+        self.with_connection(move |connection| {
+            let transaction = connection.transaction()?;
+            for (group, member) in selections {
+                transaction.execute(
+                    "INSERT INTO group_selection (group_name, member, updated_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(group_name) DO UPDATE SET member=excluded.member, updated_at=excluded.updated_at",
+                    params![group, member, now]
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        }).await
+    }
+    /// Restore an exact selection snapshot, removing rows added by an aborted reload.
+    pub async fn replace_selections(
+        &self,
+        selections: HashMap<String, String>,
+        now: i64,
+    ) -> Result<()> {
+        if selections
+            .iter()
+            .any(|(group, member)| group.is_empty() || member.is_empty())
+        {
+            bail!("group and member names cannot be empty");
+        }
+        self.with_connection(move |connection| {
+            let transaction = connection.transaction()?;
+            transaction.execute("DELETE FROM group_selection", [])?;
+            for (group, member) in selections {
+                transaction.execute(
+                    "INSERT INTO group_selection (group_name, member, updated_at) VALUES (?1, ?2, ?3)",
+                    params![group, member, now],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        }).await
+    }
+}
+
+pub fn normalize_mac(mac: &str) -> Result<String> {
+    let octets = mac.split(':').collect::<Vec<_>>();
+    if octets.len() != 6
+        || octets
+            .iter()
+            .any(|part| part.len() != 2 || !part.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        bail!("invalid Ethernet MAC address {mac:?}");
+    }
+    Ok(mac.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lease(mac: &str, ip: &str, expires_at: i64) -> Lease {
+        Lease {
+            mac: mac.into(),
+            ip: ip.parse().unwrap(),
+            hostname: Some("client".into()),
+            expires_at,
+            updated_at: 100,
+        }
+    }
+
+    #[tokio::test]
+    async fn leases_and_selections_survive_reopen_and_expired_are_filtered() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("gateway.db");
+        let store = Store::open(&path).await.unwrap();
+        store
+            .upsert_lease(&lease("AA:BB:CC:DD:EE:01", "10.0.0.2", 300))
+            .await
+            .unwrap();
+        store
+            .upsert_lease(&lease("aa:bb:cc:dd:ee:02", "10.0.0.3", 150))
+            .await
+            .unwrap();
+        store.set_selection("proxy", "hk1", 100).await.unwrap();
+        drop(store);
+        let store = Store::open(&path).await.unwrap();
+        let leases = store.load_leases(200).await.unwrap();
+        assert_eq!(leases.len(), 1);
+        assert_eq!(leases[0].mac, "aa:bb:cc:dd:ee:01");
+        assert_eq!(
+            store.get_selection("proxy").await.unwrap().as_deref(),
+            Some("hk1")
+        );
+        assert_eq!(store.load_selections().await.unwrap()["proxy"], "hk1");
+    }
+
+    #[tokio::test]
+    async fn conflicting_update_rolls_back_without_losing_previous_lease() {
+        let store = Store::open(":memory:").await.unwrap();
+        let original = lease("aa:bb:cc:dd:ee:01", "10.0.0.2", 300);
+        store.upsert_lease(&original).await.unwrap();
+        store
+            .upsert_lease(&lease("aa:bb:cc:dd:ee:02", "10.0.0.3", 300))
+            .await
+            .unwrap();
+        let conflict = lease("aa:bb:cc:dd:ee:01", "10.0.0.3", 400);
+        assert!(store.upsert_lease(&conflict).await.is_err());
+        let leases = store.load_leases(100).await.unwrap();
+        assert_eq!(leases[0], original);
+        assert_eq!(leases.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn expired_address_can_be_reused_and_clones_serialize_writes() {
+        let store = Store::open(":memory:").await.unwrap();
+        store
+            .upsert_lease(&lease("aa:bb:cc:dd:ee:01", "10.0.0.2", 150))
+            .await
+            .unwrap();
+        let mut replacement = lease("aa:bb:cc:dd:ee:02", "10.0.0.2", 400);
+        replacement.updated_at = 200;
+        store.clone().upsert_lease(&replacement).await.unwrap();
+        assert_eq!(store.load_leases(200).await.unwrap(), vec![replacement]);
+    }
+
+    #[tokio::test]
+    async fn rejects_future_or_ambiguous_schema_versions() {
+        for versions in [&[2_i64][..], &[1_i64, 1][..]] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("future.db");
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+                .unwrap();
+            for version in versions {
+                connection
+                    .execute("INSERT INTO schema_version VALUES (?1)", [version])
+                    .unwrap();
+            }
+            drop(connection);
+            assert!(Store::open(&path).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn replace_selections_restores_exact_snapshot_and_removes_candidate_groups() {
+        let store = Store::open(":memory:").await.unwrap();
+        let original = HashMap::from([("proxy".into(), "hk1".into())]);
+        store.set_selections(original.clone(), 100).await.unwrap();
+        store
+            .set_selections(
+                HashMap::from([
+                    ("proxy".into(), "jp1".into()),
+                    ("candidate-only".into(), "hk1".into()),
+                ]),
+                101,
+            )
+            .await
+            .unwrap();
+        store
+            .replace_selections(original.clone(), 102)
+            .await
+            .unwrap();
+        assert_eq!(store.load_selections().await.unwrap(), original);
+        assert!(
+            store
+                .get_selection("candidate-only")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        store.replace_selections(HashMap::new(), 103).await.unwrap();
+        assert!(store.load_selections().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn invalid_selection_snapshot_never_erases_previous_choices() {
+        let store = Store::open(":memory:").await.unwrap();
+        let original = HashMap::from([("proxy".into(), "hk1".into())]);
+        store.set_selections(original.clone(), 100).await.unwrap();
+        for invalid in [
+            HashMap::from([("".into(), "jp1".into())]),
+            HashMap::from([("proxy".into(), "".into())]),
+        ] {
+            assert!(store.replace_selections(invalid, 101).await.is_err());
+            assert_eq!(store.load_selections().await.unwrap(), original);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_selection_insert_rolls_back_the_delete_and_all_inserts() {
+        let store = Store::open(":memory:").await.unwrap();
+        let original = HashMap::from([("proxy".into(), "hk1".into())]);
+        store.set_selections(original.clone(), 100).await.unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute_batch(
+                    "CREATE TRIGGER reject_bad_selection BEFORE INSERT ON group_selection
+                 WHEN NEW.member = 'bad' BEGIN SELECT RAISE(ABORT, 'invalid member'); END;",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let rejected = HashMap::from([
+            ("proxy".into(), "jp1".into()),
+            ("candidate".into(), "bad".into()),
+        ]);
+        assert!(store.replace_selections(rejected, 101).await.is_err());
+        assert_eq!(store.load_selections().await.unwrap(), original);
+    }
+}

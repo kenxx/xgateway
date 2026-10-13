@@ -1,0 +1,215 @@
+use std::collections::HashMap;
+
+use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
+use anyhow::{Context, Result, bail};
+use regex::{RegexSet, RegexSetBuilder};
+
+use super::{Decision, Matcher};
+
+#[derive(Debug, Default)]
+struct SuffixNode {
+    rule: Option<Decision>,
+    children: HashMap<String, SuffixNode>,
+}
+
+/// Each index returns the smallest original rule position. Overlapping
+/// keyword matches must all be examined; leftmost-first would lose earlier
+/// rules whose keywords occur later in the query name.
+#[derive(Debug)]
+pub struct DomainMatcher {
+    exact: HashMap<String, Decision>,
+    suffix: SuffixNode,
+    keywords: Option<AhoCorasick>,
+    keyword_rules: Vec<Decision>,
+    regexes: RegexSet,
+    regex_rules: Vec<Decision>,
+}
+
+impl DomainMatcher {
+    pub fn compile<'a>(rules: impl IntoIterator<Item = (&'a Matcher, Decision)>) -> Result<Self> {
+        let mut exact = HashMap::new();
+        let mut suffix = SuffixNode::default();
+        let mut keywords = Vec::new();
+        let mut keyword_rules = Vec::new();
+        let mut regexes = Vec::new();
+        let mut regex_rules = Vec::new();
+        for (matcher, decision) in rules {
+            match matcher {
+                Matcher::Domain(name) => {
+                    let name = canonical_name(name)?;
+                    exact
+                        .entry(name)
+                        .and_modify(|old: &mut Decision| *old = earlier(*old, decision))
+                        .or_insert(decision);
+                }
+                Matcher::DomainSuffix(name) => {
+                    let name = canonical_name(name)?;
+                    let mut node = &mut suffix;
+                    for label in name.rsplit('.') {
+                        node = node.children.entry(label.to_owned()).or_default();
+                    }
+                    node.rule = Some(node.rule.map_or(decision, |old| earlier(old, decision)));
+                }
+                Matcher::DomainKeyword(keyword) => {
+                    if keyword.is_empty() {
+                        bail!("domain keyword cannot be empty");
+                    }
+                    keywords.push(keyword.to_ascii_lowercase());
+                    keyword_rules.push(decision);
+                }
+                Matcher::DomainRegex(pattern) => {
+                    regexes.push(pattern.clone());
+                    regex_rules.push(decision);
+                }
+                Matcher::IpCidr(_) | Matcher::IpNotCidrs(_) => {}
+            }
+        }
+        let keywords = if keywords.is_empty() {
+            None
+        } else {
+            Some(
+                AhoCorasickBuilder::new()
+                    .build(&keywords)
+                    .context("compile domain keywords")?,
+            )
+        };
+        let regexes = RegexSetBuilder::new(&regexes)
+            .case_insensitive(true)
+            .build()
+            .context("compile domain regular expressions")?;
+        Ok(Self {
+            exact,
+            suffix,
+            keywords,
+            keyword_rules,
+            regexes,
+            regex_rules,
+        })
+    }
+
+    pub fn decide(&self, domain: &str) -> Option<Decision> {
+        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        let mut best = self.exact.get(&domain).copied();
+        let mut node = &self.suffix;
+        for label in domain.rsplit('.') {
+            let Some(child) = node.children.get(label) else {
+                break;
+            };
+            node = child;
+            if let Some(decision) = node.rule {
+                best = minimum(best, decision);
+            }
+        }
+        if let Some(keywords) = &self.keywords {
+            for found in keywords.find_overlapping_iter(domain.as_bytes()) {
+                best = minimum(best, self.keyword_rules[found.pattern().as_usize()]);
+            }
+        }
+        for index in self.regexes.matches(&domain) {
+            best = minimum(best, self.regex_rules[index]);
+        }
+        best
+    }
+}
+
+pub(crate) fn canonical_name(name: &str) -> Result<String> {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty()
+        || name.len() > 253
+        || name.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label
+                    .chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '*' | ',' | '/' | ':'))
+        })
+    {
+        bail!("invalid domain name {name:?}");
+    }
+    Ok(name)
+}
+
+pub(crate) fn earlier(a: Decision, b: Decision) -> Decision {
+    if a.rule_id <= b.rule_id { a } else { b }
+}
+
+fn minimum(a: Option<Decision>, b: Decision) -> Option<Decision> {
+    Some(a.map_or(b, |a| earlier(a, b)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decision(rule_id: u16) -> Decision {
+        Decision {
+            target: rule_id + 2,
+            rule_id,
+        }
+    }
+
+    #[test]
+    fn all_indexes_obey_original_order() {
+        let patterns = [
+            Matcher::DomainKeyword("late".into()),
+            Matcher::DomainSuffix("example.com".into()),
+            Matcher::Domain("early.late.example.com".into()),
+            Matcher::DomainRegex("^early\\..*".into()),
+        ];
+        let matcher = DomainMatcher::compile(
+            patterns
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m, decision(i as u16))),
+        )
+        .unwrap();
+        assert_eq!(matcher.decide("EARLY.LATE.EXAMPLE.COM."), Some(decision(0)));
+        assert_eq!(matcher.decide("www.example.com"), Some(decision(1)));
+        assert_eq!(matcher.decide("example.com"), Some(decision(1)));
+        assert_eq!(matcher.decide("notexample.com"), None);
+    }
+
+    #[test]
+    fn overlapping_keywords_keep_smallest_rule_id() {
+        let patterns = [
+            Matcher::DomainKeyword("abc".into()),
+            Matcher::DomainKeyword("a".into()),
+            Matcher::DomainKeyword("bc".into()),
+        ];
+        let matcher = DomainMatcher::compile(
+            patterns
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m, decision(i as u16))),
+        )
+        .unwrap();
+        assert_eq!(matcher.decide("abc.test"), Some(decision(0)));
+    }
+
+    #[test]
+    fn shorter_suffix_can_win_over_longer_match() {
+        let patterns = [
+            Matcher::DomainSuffix("com".into()),
+            Matcher::DomainSuffix("example.com".into()),
+        ];
+        let matcher = DomainMatcher::compile(
+            patterns
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m, decision(i as u16))),
+        )
+        .unwrap();
+        assert_eq!(matcher.decide("a.example.com"), Some(decision(0)));
+    }
+
+    #[test]
+    fn malformed_domains_keywords_and_regexes_fail() {
+        for pattern in [
+            Matcher::Domain("a..example".into()),
+            Matcher::DomainKeyword("".into()),
+            Matcher::DomainRegex("(".into()),
+        ] {
+            assert!(DomainMatcher::compile([(&pattern, decision(0))]).is_err());
+        }
+    }
+}

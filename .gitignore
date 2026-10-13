@@ -1,0 +1,6 @@
+/target/
+/.cargo/
+/.rustup/
+*.db
+*.db-shm
+*.db-wal

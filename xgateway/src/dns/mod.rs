@@ -1,0 +1,610 @@
+//! DNS forwarding and routing. Cached answers contain DNS data only; every reply
+//! recomputes routing using the current rules and writes the map before release.
+mod server;
+mod transport;
+
+pub use server::DnsServer;
+pub use transport::{DirectDnsTransport, DnsTransport, ExchangeFuture};
+
+use crate::config::DnsConfig;
+use anyhow::{Context, Result, anyhow, bail};
+use arc_swap::ArcSwap;
+use hickory_proto::{
+    op::{Message, MessageType, OpCode, ResponseCode},
+    rr::{DNSClass, RData, RecordType},
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::{Ipv4Addr, SocketAddr},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use xgateway_common::Target;
+
+/// All routing rules, including IP rules, must be evaluated in configured order.
+pub trait DnsDecisionResolver: Send + Sync {
+    fn decide(&self, domain: &str, ip: Ipv4Addr) -> Result<DnsRoute>;
+    fn matches_policy(&self, pattern: &str, domain: &str) -> Result<bool>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DnsRoute {
+    pub target: Target,
+    pub rule_id: u16,
+}
+
+#[derive(Clone, Debug)]
+pub struct DnsIpRecord {
+    pub domain: String,
+    pub target: Target,
+    pub rule_id: u16,
+    /// Monotonic deadline. Hot rule updates must not extend this deadline.
+    pub expires_at: Instant,
+}
+
+/// This operation is deliberately synchronous: the response cannot be sent until
+/// the data plane has accepted every A record's decision.
+pub trait DnsMapSink: Send + Sync {
+    fn upsert(&self, ip: Ipv4Addr, record: &DnsIpRecord) -> Result<()>;
+}
+
+/// Adapter for the compiled ordered rule engine and DNS policy providers.
+pub struct RulesResolver {
+    pub rules: Arc<crate::rules::Rules>,
+    pub providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
+    selectors: Mutex<BTreeMap<String, Arc<crate::rules::DomainSelector>>>,
+}
+impl RulesResolver {
+    pub fn new(
+        rules: Arc<crate::rules::Rules>,
+        providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
+    ) -> Self {
+        Self {
+            rules,
+            providers,
+            selectors: Mutex::new(BTreeMap::new()),
+        }
+    }
+}
+impl DnsDecisionResolver for RulesResolver {
+    fn decide(&self, domain: &str, ip: Ipv4Addr) -> Result<DnsRoute> {
+        let decision = self.rules.decide(Some(domain), ip);
+        Ok(DnsRoute {
+            target: decision.target,
+            rule_id: decision.rule_id,
+        })
+    }
+    fn matches_policy(&self, pattern: &str, domain: &str) -> Result<bool> {
+        let mut selectors = self
+            .selectors
+            .lock()
+            .map_err(|_| anyhow!("DNS policy selector lock poisoned"))?;
+        if let Some(selector) = selectors.get(pattern) {
+            return Ok(selector.matches(domain));
+        }
+        let selector = Arc::new(crate::rules::DomainSelector::compile(
+            pattern,
+            &self.providers,
+        )?);
+        let result = selector.matches(domain);
+        selectors.insert(pattern.to_string(), selector);
+        Ok(result)
+    }
+}
+
+pub struct DnsSnapshot {
+    pub config: DnsConfig,
+    pub resolver: Arc<dyn DnsDecisionResolver>,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct CacheKey {
+    name: String,
+    record_type: RecordType,
+    class: DNSClass,
+    recursion_desired: bool,
+    checking_disabled: bool,
+    dnssec_ok: bool,
+    edns_present: bool,
+}
+
+#[derive(Clone)]
+struct CachedAnswer {
+    message: Message,
+    upstream: String,
+    inserted: Instant,
+    lifetime: Duration,
+}
+
+pub struct DnsState {
+    snapshot: ArcSwap<DnsSnapshot>,
+    sink: Arc<dyn DnsMapSink>,
+    transport: Arc<dyn DnsTransport>,
+    cache: Mutex<HashMap<CacheKey, CachedAnswer>>,
+    /// Serializes publication and rule replacement so an old decision cannot
+    /// overwrite the newly installed rule's decision.
+    publication: Mutex<()>,
+    reverse: Mutex<HashMap<Ipv4Addr, DnsIpRecord>>,
+    query_id: AtomicU16,
+    conflicts: AtomicU64,
+    cache_limit: usize,
+    query_totals: Mutex<BTreeMap<(String, u16), u64>>,
+}
+
+impl DnsState {
+    pub fn new(
+        snapshot: DnsSnapshot,
+        sink: Arc<dyn DnsMapSink>,
+        transport: Arc<dyn DnsTransport>,
+    ) -> Result<Self> {
+        validate_snapshot(&snapshot)?;
+        Ok(Self {
+            snapshot: ArcSwap::from_pointee(snapshot),
+            sink,
+            transport,
+            cache: Mutex::new(HashMap::new()),
+            publication: Mutex::new(()),
+            reverse: Mutex::new(HashMap::new()),
+            query_id: AtomicU16::new(1),
+            conflicts: AtomicU64::new(0),
+            cache_limit: 65_536,
+            query_totals: Mutex::new(BTreeMap::new()),
+        })
+    }
+
+    /// Keep both the DNS cache and the IP reverse table during a reload.
+    /// Each live IP is re-evaluated with its most recently observed domain.
+    pub fn update_snapshot(&self, next: DnsSnapshot) -> Result<()> {
+        validate_snapshot(&next)?;
+        let _publication = self
+            .publication
+            .lock()
+            .map_err(|_| anyhow!("DNS publication lock poisoned"))?;
+        let mut reverse = self
+            .reverse
+            .lock()
+            .map_err(|_| anyhow!("DNS reverse lock poisoned"))?;
+        let now = Instant::now();
+        let mut updates = Vec::new();
+        for (&ip, record) in reverse.iter() {
+            if record.expires_at <= now {
+                continue;
+            }
+            let route = next.resolver.decide(&record.domain, ip)?;
+            let mut updated = record.clone();
+            updated.target = route.target;
+            updated.rule_id = route.rule_id;
+            updates.push((ip, updated));
+        }
+        for (index, (ip, record)) in updates.iter().enumerate() {
+            if let Err(error) = self.sink.upsert(*ip, record) {
+                // The old snapshot and reverse table remain published. Restore
+                // all attempted writes, including a sink that failed after write.
+                let mut rollback_error = None;
+                for (attempted, _) in updates[..=index].iter().rev() {
+                    if let Err(error) = self.sink.upsert(*attempted, &reverse[attempted]) {
+                        rollback_error = Some(error);
+                    }
+                }
+                if let Some(rollback) = rollback_error {
+                    return Err(error.context(format!("DNS reload rollback failed: {rollback}")));
+                }
+                return Err(error.context("DNS reload failed; previous routing restored"));
+            }
+        }
+        for (ip, record) in updates {
+            reverse.insert(ip, record);
+        }
+        self.snapshot.store(Arc::new(next));
+        Ok(())
+    }
+
+    pub fn query_totals(&self) -> Result<BTreeMap<(String, u16), u64>> {
+        Ok(self
+            .query_totals
+            .lock()
+            .map_err(|_| anyhow!("DNS metrics lock poisoned"))?
+            .clone())
+    }
+
+    fn count_query(&self, upstream: &str, rcode: ResponseCode) {
+        if let Ok(mut totals) = self.query_totals.lock() {
+            *totals
+                .entry((upstream.to_string(), u16::from(rcode)))
+                .or_default() += 1;
+        }
+    }
+
+    pub fn conflict_count(&self) -> u64 {
+        self.conflicts.load(Ordering::Relaxed)
+    }
+
+    pub fn reverse_records(&self) -> Result<BTreeMap<Ipv4Addr, DnsIpRecord>> {
+        Ok(self
+            .reverse
+            .lock()
+            .map_err(|_| anyhow!("DNS reverse lock poisoned"))?
+            .iter()
+            .map(|(&ip, record)| (ip, record.clone()))
+            .collect())
+    }
+
+    /// Connection selection needs one address, not a clone of the whole table.
+    pub fn domain_for_ip(&self, ip: Ipv4Addr) -> Result<Option<String>> {
+        Ok(self
+            .reverse
+            .lock()
+            .map_err(|_| anyhow!("DNS reverse lock poisoned"))?
+            .get(&ip)
+            .filter(|record| record.expires_at > Instant::now())
+            .map(|record| record.domain.clone()))
+    }
+
+    pub fn clean_expired(&self) -> Result<()> {
+        let now = Instant::now();
+        self.cache
+            .lock()
+            .map_err(|_| anyhow!("DNS cache lock poisoned"))?
+            .retain(|_, answer| now.duration_since(answer.inserted) < answer.lifetime);
+        self.reverse
+            .lock()
+            .map_err(|_| anyhow!("DNS reverse lock poisoned"))?
+            .retain(|_, record| record.expires_at > now);
+        Ok(())
+    }
+
+    /// Decodes one query and returns a response. Malformed wire data is rejected;
+    /// valid requests with unsupported question counts receive FORMERR.
+    pub async fn query(&self, packet: &[u8], tcp: bool) -> Result<Vec<u8>> {
+        let request = Message::from_vec(packet).context("decode DNS request")?;
+        if request.message_type() != MessageType::Query {
+            bail!("DNS packet is not a query");
+        }
+        if request.op_code() != OpCode::Query {
+            self.count_query("local", ResponseCode::NotImp);
+            return error_response(&request, ResponseCode::NotImp)
+                .to_vec()
+                .context("encode DNS NOTIMP");
+        }
+        if request.queries().len() != 1 {
+            self.count_query("local", ResponseCode::FormErr);
+            return error_response(&request, ResponseCode::FormErr)
+                .to_vec()
+                .context("encode DNS FORMERR");
+        }
+        if request.query().unwrap().query_type() == RecordType::AAAA {
+            self.count_query("local", ResponseCode::NoError);
+            return error_response(&request, ResponseCode::NoError)
+                .to_vec()
+                .context("encode empty AAAA response");
+        }
+        match self.resolve(&request, tcp).await {
+            Ok((message, upstream)) => {
+                self.count_query(&upstream, message.response_code());
+                message.to_vec().context("encode DNS answer")
+            }
+            Err(error) => {
+                tracing::warn!(%error, "DNS forwarding failed");
+                let snapshot = self.snapshot.load_full();
+                let domain = request.query().unwrap().name().to_ascii();
+                let upstream = select_upstream(&snapshot, domain.trim_end_matches('.'))
+                    .unwrap_or(&snapshot.config.default_upstream);
+                self.count_query(upstream, ResponseCode::ServFail);
+                error_response(&request, ResponseCode::ServFail)
+                    .to_vec()
+                    .context("encode DNS SERVFAIL")
+            }
+        }
+    }
+
+    async fn resolve(&self, request: &Message, tcp: bool) -> Result<(Message, String)> {
+        let query = request.query().context("DNS question missing")?;
+        let domain = query
+            .name()
+            .to_ascii()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let key = CacheKey {
+            name: domain.clone(),
+            record_type: query.query_type(),
+            class: query.query_class(),
+            recursion_desired: request.recursion_desired(),
+            checking_disabled: request.checking_disabled(),
+            dnssec_ok: request
+                .extensions()
+                .as_ref()
+                .is_some_and(|edns| edns.flags().dnssec_ok),
+            edns_present: request.extensions().is_some(),
+        };
+        // EDNS cookies and client-subnet options are client-specific.
+        let can_cache = request
+            .extensions()
+            .as_ref()
+            .is_none_or(|edns| edns.version() == 0 && edns.options().as_ref().is_empty());
+        let cached = {
+            let mut cache = self
+                .cache
+                .lock()
+                .map_err(|_| anyhow!("DNS cache lock poisoned"))?;
+            match cache.get(&key).filter(|_| can_cache) {
+                Some(answer) if answer.inserted.elapsed() < answer.lifetime => Some(answer.clone()),
+                Some(_) => {
+                    cache.remove(&key);
+                    None
+                }
+                None => None,
+            }
+        };
+        let (mut answer, upstream_label) = if let Some(cached) = cached {
+            let mut message = cached.message;
+            age_ttls(&mut message, cached.inserted.elapsed().as_secs());
+            (message, cached.upstream)
+        } else {
+            let snapshot = self.snapshot.load_full();
+            let upstream_name = select_upstream(&snapshot, &domain)?;
+            let upstream = snapshot
+                .config
+                .upstreams
+                .iter()
+                .find(|upstream| upstream.name == upstream_name)
+                .context("DNS upstream missing")?;
+            let mut upstream_request = request.clone();
+            upstream_request.set_id(self.query_id.fetch_add(1, Ordering::Relaxed));
+            let bytes = upstream_request.to_vec()?;
+            let mut last_error = anyhow!("DNS upstream has no servers");
+            let mut received = None;
+            for address in &upstream.servers {
+                let server = match parse_server(address) {
+                    Ok(server) => server,
+                    Err(error) => {
+                        last_error = error;
+                        continue;
+                    }
+                };
+                let result = self
+                    .transport
+                    .exchange(server, &upstream.via, bytes.clone(), tcp)
+                    .await;
+                let decoded =
+                    match result.and_then(|bytes| decode_upstream(&bytes, &upstream_request)) {
+                        Ok(message) => message,
+                        Err(error) => {
+                            last_error = error;
+                            continue;
+                        }
+                    };
+                let decoded = if !tcp && decoded.truncated() {
+                    match self
+                        .transport
+                        .exchange(server, &upstream.via, bytes.clone(), true)
+                        .await
+                        .and_then(|bytes| decode_upstream(&bytes, &upstream_request))
+                    {
+                        Ok(message) => message,
+                        Err(error) => {
+                            last_error = error;
+                            continue;
+                        }
+                    }
+                } else {
+                    decoded
+                };
+                if decoded.truncated() {
+                    last_error = anyhow!("upstream returned truncated TCP DNS answer");
+                    continue;
+                }
+                received = Some(decoded);
+                break;
+            }
+            let received = received.ok_or(last_error)?;
+            // Only complete, successful or authoritative negative answers are cacheable.
+            if let Some(lifetime) = cache_lifetime(&received).filter(|_| can_cache) {
+                let mut cache = self
+                    .cache
+                    .lock()
+                    .map_err(|_| anyhow!("DNS cache lock poisoned"))?;
+                if cache.len() >= self.cache_limit {
+                    cache.retain(|_, answer| answer.inserted.elapsed() < answer.lifetime);
+                }
+                if cache.len() >= self.cache_limit
+                    && let Some(oldest) = cache
+                        .iter()
+                        .min_by_key(|(_, answer)| answer.inserted)
+                        .map(|(key, _)| key.clone())
+                {
+                    cache.remove(&oldest);
+                }
+                cache.insert(
+                    key,
+                    CachedAnswer {
+                        message: received.clone(),
+                        upstream: upstream_name.to_string(),
+                        inserted: Instant::now(),
+                        lifetime,
+                    },
+                );
+            }
+            (received, upstream_name.to_string())
+        };
+        // Load current rules after the asynchronous exchange. Rule changes that
+        // occurred while waiting for the upstream apply to this reply as well.
+        {
+            let _publication = self
+                .publication
+                .lock()
+                .map_err(|_| anyhow!("DNS publication lock poisoned"))?;
+            let snapshot = self.snapshot.load_full();
+            let now = Instant::now();
+            let mut addresses = BTreeMap::<Ipv4Addr, u32>::new();
+            for record in answer.answers() {
+                if let RData::A(address) = record.data() {
+                    addresses
+                        .entry(address.0)
+                        .and_modify(|ttl| *ttl = (*ttl).min(record.ttl()))
+                        .or_insert(record.ttl());
+                }
+            }
+            let mut decisions = Vec::new();
+            for (ip, ttl) in addresses {
+                let route = snapshot.resolver.decide(&domain, ip)?;
+                let lifetime = Duration::from_secs(u64::from(ttl))
+                    .checked_add(snapshot.config.grace)
+                    .context("DNS TTL + grace overflow")?;
+                decisions.push((
+                    ip,
+                    DnsIpRecord {
+                        domain: domain.clone(),
+                        target: route.target,
+                        rule_id: route.rule_id,
+                        expires_at: now.checked_add(lifetime).context("DNS expiry overflow")?,
+                    },
+                ));
+            }
+            let mut reverse = self
+                .reverse
+                .lock()
+                .map_err(|_| anyhow!("DNS reverse lock poisoned"))?;
+            for (ip, record) in decisions {
+                self.sink.upsert(ip, &record)?;
+                if reverse
+                    .get(&ip)
+                    .is_some_and(|previous| previous.domain != domain && previous.expires_at > now)
+                {
+                    self.conflicts.fetch_add(1, Ordering::Relaxed);
+                    tracing::debug!(%ip,domain,"DNS IP shared by different domains; most recent domain wins");
+                }
+                reverse.insert(ip, record);
+            }
+        }
+        answer
+            .set_id(request.id())
+            .set_recursion_desired(request.recursion_desired());
+        answer.queries_mut().clear();
+        answer.add_query(query.clone());
+        Ok((answer, upstream_label))
+    }
+}
+
+fn validate_snapshot(snapshot: &DnsSnapshot) -> Result<()> {
+    if !snapshot
+        .config
+        .upstreams
+        .iter()
+        .any(|upstream| upstream.name == snapshot.config.default_upstream)
+    {
+        bail!("DNS default upstream does not exist");
+    }
+    for upstream in &snapshot.config.upstreams {
+        if upstream.servers.is_empty() {
+            bail!("DNS upstream {} has no servers", upstream.name);
+        }
+        for server in &upstream.servers {
+            parse_server(server)?;
+        }
+    }
+    for (pattern, upstream) in &snapshot.config.policy {
+        // Validate and compile policy selectors before accepting the snapshot.
+        snapshot.resolver.matches_policy(pattern, "")?;
+        if !snapshot
+            .config
+            .upstreams
+            .iter()
+            .any(|candidate| &candidate.name == upstream)
+        {
+            bail!("DNS policy references unknown upstream {upstream}");
+        }
+    }
+    Ok(())
+}
+
+fn select_upstream<'a>(snapshot: &'a DnsSnapshot, domain: &str) -> Result<&'a str> {
+    for (pattern, upstream) in &snapshot.config.policy {
+        if snapshot.resolver.matches_policy(pattern, domain)? {
+            return Ok(upstream);
+        }
+    }
+    Ok(&snapshot.config.default_upstream)
+}
+
+pub fn parse_server(address: &str) -> Result<SocketAddr> {
+    if let Ok(address) = address.parse::<SocketAddr>() {
+        return Ok(address);
+    }
+    if let Ok(address) = address.parse::<std::net::IpAddr>() {
+        return Ok(SocketAddr::new(address, 53));
+    }
+    bail!("DNS server must be an IP address or IP:port: {address}")
+}
+
+fn decode_upstream(bytes: &[u8], request: &Message) -> Result<Message> {
+    let answer = Message::from_vec(bytes).context("decode upstream DNS answer")?;
+    if answer.message_type() != MessageType::Response
+        || answer.id() != request.id()
+        || answer.op_code() != request.op_code()
+        || answer.queries() != request.queries()
+    {
+        bail!("upstream DNS response does not match request");
+    }
+    Ok(answer)
+}
+
+fn error_response(request: &Message, code: ResponseCode) -> Message {
+    let mut response = Message::new();
+    response
+        .set_id(request.id())
+        .set_message_type(MessageType::Response)
+        .set_op_code(request.op_code())
+        .set_recursion_desired(request.recursion_desired())
+        .set_recursion_available(true)
+        .set_response_code(code);
+    response.add_queries(request.queries().iter().cloned());
+    response
+}
+
+fn age_ttls(message: &mut Message, elapsed: u64) {
+    let elapsed = u32::try_from(elapsed).unwrap_or(u32::MAX);
+    for record in message.answers_mut() {
+        record.set_ttl(record.ttl().saturating_sub(elapsed));
+    }
+    for record in message.name_servers_mut() {
+        record.set_ttl(record.ttl().saturating_sub(elapsed));
+    }
+    for record in message.additionals_mut() {
+        record.set_ttl(record.ttl().saturating_sub(elapsed));
+    }
+}
+
+fn cache_lifetime(message: &Message) -> Option<Duration> {
+    if !matches!(
+        message.response_code(),
+        ResponseCode::NoError | ResponseCode::NXDomain
+    ) || message.truncated()
+    {
+        return None;
+    }
+    let ttl = if !message.answers().is_empty() && message.response_code() == ResponseCode::NoError {
+        message
+            .answers()
+            .iter()
+            .chain(message.name_servers())
+            .chain(message.additionals())
+            .map(|record| record.ttl())
+            .min()?
+    } else {
+        message
+            .name_servers()
+            .iter()
+            .filter_map(|record| match record.data() {
+                RData::SOA(soa) => Some(record.ttl().min(soa.minimum())),
+                _ => None,
+            })
+            .min()?
+    };
+    (ttl > 0).then(|| Duration::from_secs(u64::from(ttl)))
+}
+
+#[cfg(test)]
+mod tests;

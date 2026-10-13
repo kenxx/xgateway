@@ -1,0 +1,8 @@
+The .proto files and LICENSE in this directory are copied without changes from
+https://github.com/v2fly/v2ray-core
+Tag: v5.38.0
+Commit: e880c61f86dd9098299ccf5ab6709a1896488226
+
+app/router/routercommon/common.proto defines the official GeoIPList and
+GeoSiteList wire format. common/protoext/extensions.proto is its dependency.
+The build generates Rust types with prost-build and a vendored protoc.

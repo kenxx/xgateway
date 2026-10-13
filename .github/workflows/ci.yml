@@ -1,0 +1,31 @@
+name: core
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --all-targets --locked
+      - run: cargo build -p xgateway --bin xgatewayd --locked
+      - run: rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
+      - name: Install official bpf-linker
+        run: |
+          curl -fL https://github.com/aya-rs/bpf-linker/releases/download/v0.11.1/bpf-linker-x86_64-unknown-linux-musl.tar.zst -o /tmp/bpf-linker.tar.zst
+          tar --zstd -xf /tmp/bpf-linker.tar.zst -C "$HOME/.cargo/bin"
+      - run: ./scripts/build-ebpf.sh
+      - run: cargo test -p xgateway --lib bpf_object_schema -- --ignored
+        env:
+          XGATEWAY_EBPF_OBJECT: ${{ github.workspace }}/target/bpfel-unknown-none/release/xgateway-ebpf
+      - name: Linux 6.12 kernel and daemon tests in isolated VM
+        run: python3 scripts/kernel-vm.py --daemon target/debug/xgatewayd

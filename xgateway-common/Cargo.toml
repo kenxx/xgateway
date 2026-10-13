@@ -1,0 +1,11 @@
+[package]
+name = "xgateway-common"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+aya = ["dep:aya"]
+
+[dependencies]
+aya = { version = "0.13", optional = true }

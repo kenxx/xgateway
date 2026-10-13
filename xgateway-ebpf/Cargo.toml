@@ -1,0 +1,19 @@
+[package]
+name = "xgateway-ebpf"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "xgateway-ebpf"
+path = "src/main.rs"
+test = false
+bench = false
+required-features = ["ebpf"]
+
+[features]
+default = []
+ebpf = []
+
+[dependencies]
+aya-ebpf = "0.1"
+xgateway-common.workspace = true
