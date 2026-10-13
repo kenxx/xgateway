@@ -4,6 +4,8 @@
 
 核心实现按 [设计稿 v0.3](docs/design-v0.3.md) 编写。项目处于早期实现与验证阶段；当前没有前端或管理 API。`GET /metrics` 是设计规定的可选 Prometheus 出口。
 
+管理接口提案见 [API 设计 v0.2](docs/api-v0.2.md)，覆盖不可变配置候选、操作与审计、持久 select 选择、安全代理终止、统计归属、分页和 SSE 恢复。文档列明所需核心扩展，尚未实现这些接口；[原稿 v0.1](docs/api-v0.1.md) 保留供对照。
+
 ## 核心能力
 
 - **有序规则**：从上到下首次匹配。域名规则与 IP 规则按原始序号比较；LPM 编译保留首次匹配语义。
@@ -99,7 +101,8 @@ xgateway/src/           # xgatewayd、配置、规则、DNS、DHCP、组、代�
 xgateway/proto/         # 固定版本官方 GeoIP/GeoSite protobuf schema
 xgateway/tests/         # 特权包路径集成测试
 scripts/                # eBPF 构建与隔离内核测试
-docs/design-v0.3.md     # 最新设计稿
+docs/design-v0.3.md     # 核心设计稿
+docs/api-v0.2.md        # 管理 API 提案（尚未实现）
 deploy/                 # systemd 单元
 ```
 
