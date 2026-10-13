@@ -1,7 +1,9 @@
 [Unit]
 Description=xgateway IPv4 VLAN proxy gateway
-After=network-online.target
+After=network-online.target sys-fs-bpf.mount
 Wants=network-online.target
+RequiresMountsFor=/sys/fs/bpf
+ConditionPathIsMountPoint=/sys/fs/bpf
 
 [Service]
 Type=simple
@@ -10,9 +12,12 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=1
 RuntimeDirectory=xgateway
+RuntimeDirectoryMode=0700
 StateDirectory=xgateway
+StateDirectoryMode=0700
+UMask=0077
 ProtectSystem=strict
-ReadWritePaths=/var/lib/xgateway /run/xgateway
+ReadWritePaths=/var/lib/xgateway /run/xgateway /etc/xgateway /sys/fs/bpf
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

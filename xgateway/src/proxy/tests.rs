@@ -1067,3 +1067,851 @@ async fn privileged_transparent_listener_marks_and_cancellation() {
         .unwrap()
         .unwrap();
 }
+
+#[derive(Default)]
+struct FixtureFlowControl {
+    cookies: Mutex<HashMap<(SessionProtocol, SocketAddr, SocketAddr), u64>>,
+    next_cookie: std::sync::atomic::AtomicU64,
+    guard_capacity: AtomicUsize,
+    guards: Mutex<HashMap<u64, bool>>,
+}
+impl FixtureFlowControl {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            next_cookie: std::sync::atomic::AtomicU64::new(1),
+            guard_capacity: AtomicUsize::new(32),
+            ..Default::default()
+        })
+    }
+}
+impl FlowControl for FixtureFlowControl {
+    fn flow_cookie(
+        &self,
+        protocol: SessionProtocol,
+        client: SocketAddr,
+        destination: SocketAddr,
+        _: u16,
+    ) -> Result<Option<u64>> {
+        let mut cookies = self.cookies.lock().unwrap();
+        Ok(Some(
+            *cookies
+                .entry((protocol, client, destination))
+                .or_insert_with(|| self.next_cookie.fetch_add(1, Ordering::SeqCst)),
+        ))
+    }
+    fn tcp_termination_supported(&self) -> bool {
+        true
+    }
+    fn udp_termination_supported(&self) -> bool {
+        true
+    }
+    fn prepare_tcp_termination(&self, identity: &FlowIdentity) -> Result<()> {
+        let mut guards = self.guards.lock().unwrap();
+        if guards.len() >= self.guard_capacity.load(Ordering::SeqCst) {
+            bail!("guard_capacity_exhausted")
+        }
+        let cookies = self.cookies.lock().unwrap();
+        if cookies.get(&(identity.protocol, identity.client, identity.destination))
+            != Some(&identity.cookie)
+        {
+            bail!("stale_flow_cookie")
+        }
+        guards.insert(identity.cookie, false);
+        Ok(())
+    }
+    fn prepare_tcp_termination_owned(&self, identity: &FlowIdentity) -> Result<bool> {
+        if self.guards.lock().unwrap().contains_key(&identity.cookie) {
+            return Ok(false);
+        }
+        self.prepare_tcp_termination(identity)?;
+        Ok(true)
+    }
+    fn cancel_tcp_reservation(&self, identity: &FlowIdentity) -> Result<bool> {
+        let mut guards = self.guards.lock().unwrap();
+        if guards.get(&identity.cookie) == Some(&false) {
+            guards.remove(&identity.cookie);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    fn invalidate_flow(&self, identity: &FlowIdentity) -> Result<bool> {
+        let mut cookies = self.cookies.lock().unwrap();
+        let key = (identity.protocol, identity.client, identity.destination);
+        if cookies.get(&key) != Some(&identity.cookie) {
+            return Ok(false);
+        }
+        cookies.remove(&key);
+        Ok(true)
+    }
+    fn finish_tcp_termination(&self, identity: &FlowIdentity) -> Result<()> {
+        *self
+            .guards
+            .lock()
+            .unwrap()
+            .get_mut(&identity.cookie)
+            .unwrap() = true;
+        Ok(())
+    }
+}
+
+async fn managed_tcp_fixture(
+    registry: &Arc<SessionRegistry>,
+    control: Arc<dyn FlowControl>,
+    node: &NodeConfig,
+    destination: SocketAddr,
+) -> (TcpStream, String, JoinHandle<Result<()>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let downstream = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (stream, client) = listener.accept().await.unwrap();
+    let selected = StaticSelector(Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(node), LbStrategy::RoundRobin),
+            std::slice::from_ref(node),
+        )
+        .unwrap(),
+    ))
+    .select("proxy", client, destination)
+    .unwrap();
+    let owner = registry
+        .register(
+            SessionProtocol::Tcp,
+            client,
+            destination,
+            xgateway_common::group_target(0),
+            "proxy",
+            node,
+            SessionAttribution {
+                config_generation: Some(17),
+                ..Default::default()
+            },
+            control,
+        )
+        .unwrap();
+    let id = registry
+        .snapshot(false)
+        .into_iter()
+        .find(|row| row.client == client)
+        .unwrap()
+        .id;
+    let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
+    let traffic = Traffic::selected("managed-tcp-fixture", &node.name);
+    let handle = owner.handle();
+    let task = tokio::spawn(
+        SessionTask::new(
+            owner,
+            tcp_session(
+                stream,
+                destination,
+                selected,
+                SsClient::default(),
+                traffic,
+                handle,
+            ),
+        )
+        .run(),
+    );
+    (downstream, id, task)
+}
+async fn echo_tcp(stream: &mut TcpStream, data: &[u8]) {
+    stream.write_all(data).await.unwrap();
+    let mut response = vec![0; data.len()];
+    timeout(Duration::from_secs(3), stream.read_exact(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response, data);
+}
+
+#[tokio::test]
+async fn managed_tcp_termination_resets_only_selected_socket_and_keeps_other_relay() {
+    let node = ss_server("managed-tcp", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = tcp_echo().await;
+    let registry = SessionRegistry::new("managedtcp");
+    let control = FixtureFlowControl::new();
+    let (mut first, first_id, first_task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    let (mut second, second_id, second_task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    echo_tcp(&mut first, b"first").await;
+    echo_tcp(&mut second, b"second").await;
+    assert_eq!(
+        registry.get(&first_id).unwrap().payload_from_client_total,
+        5
+    );
+    assert_eq!(registry.get(&first_id).unwrap().payload_to_client_total, 5);
+    let result = timeout(Duration::from_secs(3), registry.terminate(&first_id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(result.guard_installed);
+    let mut byte = [0; 1];
+    let read = timeout(Duration::from_secs(3), first.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(
+        matches!(read, Ok(0))
+            || matches!(read, Err(ref error) if error.kind() == std::io::ErrorKind::ConnectionReset)
+    );
+    first_task.await.unwrap().unwrap();
+    echo_tcp(&mut second, b"still-live").await;
+    assert_eq!(
+        registry.get(&second_id).unwrap().state,
+        SessionState::Active
+    );
+    assert_eq!(registry.counters().open, 1);
+    registry.terminate(&second_id).await.unwrap();
+    second_task.await.unwrap().unwrap();
+    assert!(
+        control
+            .guards
+            .lock()
+            .unwrap()
+            .values()
+            .all(|closed| *closed)
+    );
+}
+
+#[tokio::test]
+async fn managed_tcp_guard_overflow_leaves_encrypted_relay_functional() {
+    let node = ss_server("managed-overflow", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = tcp_echo().await;
+    let registry = SessionRegistry::new("managedoverflow");
+    let control = FixtureFlowControl::new();
+    control.guard_capacity.store(0, Ordering::SeqCst);
+    let (mut client, id, task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    echo_tcp(&mut client, b"before").await;
+    assert!(
+        registry
+            .terminate(&id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("guard_capacity")
+    );
+    echo_tcp(&mut client, b"after-overflow").await;
+    assert_eq!(registry.get(&id).unwrap().state, SessionState::Active);
+    control.guard_capacity.store(1, Ordering::SeqCst);
+    registry.terminate(&id).await.unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn managed_udp_termination_preserves_shared_replies_and_reused_tuple_gets_new_id() {
+    let node = ss_server("managed-udp", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = udp_echo().await;
+    let selector: Arc<dyn NodeSelector> = Arc::new(StaticSelector(Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(&node.config), LbStrategy::RoundRobin),
+            std::slice::from_ref(&node.config),
+        )
+        .unwrap(),
+    )));
+    let registry = SessionRegistry::new("managedudp");
+    let control = FixtureFlowControl::new();
+    let (send, mut receive) = mpsc::unbounded_channel();
+    let replies: Arc<dyn UdpReplies> = Arc::new(CapturedReplies(send));
+    let mut associations = HashMap::new();
+    let mut tasks = JoinSet::new();
+    let ss = SsClient::default();
+    let first: SocketAddr = "10.88.0.12:4001".parse().unwrap();
+    let second: SocketAddr = "10.88.0.12:4002".parse().unwrap();
+    for client in [first, second] {
+        dispatch_udp_managed(
+            OriginalDatagram {
+                client,
+                destination,
+                packet: b"start".to_vec(),
+            },
+            "proxy",
+            xgateway_common::group_target(0),
+            selector.clone(),
+            &ss,
+            Duration::from_secs(30),
+            replies.clone(),
+            &mut associations,
+            &mut tasks,
+            Some(registry.clone()),
+            control.clone(),
+        );
+        assert_eq!(
+            timeout(Duration::from_secs(3), receive.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .1,
+            client
+        );
+    }
+    let first_row = registry
+        .snapshot(false)
+        .into_iter()
+        .find(|row| row.client == first)
+        .unwrap();
+    let second_id = registry
+        .snapshot(false)
+        .into_iter()
+        .find(|row| row.client == second)
+        .unwrap()
+        .id;
+    registry.terminate(&first_row.id).await.unwrap();
+    assert_eq!(
+        registry.get(&first_row.id).unwrap().state,
+        SessionState::Closed
+    );
+    assert_eq!(
+        registry.get(&second_id).unwrap().state,
+        SessionState::Active
+    );
+    for client in [second, first] {
+        dispatch_udp_managed(
+            OriginalDatagram {
+                client,
+                destination,
+                packet: b"after".to_vec(),
+            },
+            "proxy",
+            xgateway_common::group_target(0),
+            selector.clone(),
+            &ss,
+            Duration::from_secs(30),
+            replies.clone(),
+            &mut associations,
+            &mut tasks,
+            Some(registry.clone()),
+            control.clone(),
+        );
+        let reply = timeout(Duration::from_secs(3), receive.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply, (destination, client, b"after".to_vec()));
+    }
+    let renewed = registry
+        .snapshot(false)
+        .into_iter()
+        .find(|row| row.client == first)
+        .unwrap();
+    assert_ne!(renewed.id, first_row.id);
+    assert_ne!(renewed.flow_cookie, first_row.flow_cookie);
+    assert!(
+        registry
+            .terminate(&first_row.id)
+            .await
+            .unwrap()
+            .already_closed
+    );
+    assert_eq!(
+        registry.get(&renewed.id).unwrap().state,
+        SessionState::Active
+    );
+    assert_eq!(registry.counters().open, 2);
+    tasks.abort_all();
+    while tasks.join_next().await.is_some() {}
+    assert_eq!(registry.counters().open, 0);
+}
+
+struct BlockedReplies {
+    entered: mpsc::UnboundedSender<()>,
+    release: Arc<tokio::sync::Semaphore>,
+    sent: mpsc::UnboundedSender<Vec<u8>>,
+}
+impl UdpReplies for BlockedReplies {
+    fn send<'a>(
+        &'a self,
+        _: SocketAddr,
+        _: SocketAddr,
+        packet: &'a [u8],
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let _ = self.entered.send(());
+            let _permit = self.release.acquire().await.unwrap();
+            let _ = self.sent.send(packet.to_vec());
+            Ok(())
+        })
+    }
+}
+#[tokio::test]
+async fn managed_udp_cancel_discards_callback_already_waiting_on_shared_reply_socket() {
+    let node = ss_server("managed-late-udp", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = udp_echo().await;
+    let selector: Arc<dyn NodeSelector> = Arc::new(StaticSelector(Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(&node.config), LbStrategy::RoundRobin),
+            std::slice::from_ref(&node.config),
+        )
+        .unwrap(),
+    )));
+    let registry = SessionRegistry::new("managedlate");
+    let control = FixtureFlowControl::new();
+    let (entered, mut entering) = mpsc::unbounded_channel();
+    let (sent, mut delivered) = mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Semaphore::new(0));
+    let replies: Arc<dyn UdpReplies> = Arc::new(BlockedReplies {
+        entered,
+        release: release.clone(),
+        sent,
+    });
+    let mut associations = HashMap::new();
+    let mut tasks = JoinSet::new();
+    let ss = SsClient::default();
+    let client = "10.88.0.12:4003".parse().unwrap();
+    let packet = |data: &[u8]| OriginalDatagram {
+        client,
+        destination,
+        packet: data.to_vec(),
+    };
+    dispatch_udp_managed(
+        packet(b"old"),
+        "proxy",
+        xgateway_common::group_target(0),
+        selector.clone(),
+        &ss,
+        Duration::from_secs(30),
+        replies.clone(),
+        &mut associations,
+        &mut tasks,
+        Some(registry.clone()),
+        control.clone(),
+    );
+    timeout(Duration::from_secs(3), entering.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let old_id = registry.snapshot(false)[0].id.clone();
+    registry.terminate(&old_id).await.unwrap();
+    release.add_permits(1);
+    assert!(delivered.try_recv().is_err());
+    dispatch_udp_managed(
+        packet(b"new"),
+        "proxy",
+        xgateway_common::group_target(0),
+        selector,
+        &ss,
+        Duration::from_secs(30),
+        replies,
+        &mut associations,
+        &mut tasks,
+        Some(registry.clone()),
+        control,
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(3), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        b"new"
+    );
+    assert_ne!(registry.snapshot(false)[0].id, old_id);
+    tasks.abort_all();
+    while tasks.join_next().await.is_some() {}
+}
+
+#[tokio::test]
+async fn managed_udp_kernel_incarnation_change_replaces_actor_before_idle_timeout() {
+    let node = ss_server("managed-cookie-change", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = udp_echo().await;
+    let selector: Arc<dyn NodeSelector> = Arc::new(StaticSelector(Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(&node.config), LbStrategy::RoundRobin),
+            std::slice::from_ref(&node.config),
+        )
+        .unwrap(),
+    )));
+    let registry = SessionRegistry::new("managedcookie");
+    let control = FixtureFlowControl::new();
+    let (send, mut receive) = mpsc::unbounded_channel();
+    let replies: Arc<dyn UdpReplies> = Arc::new(CapturedReplies(send));
+    let mut associations = HashMap::new();
+    let mut tasks = JoinSet::new();
+    let ss = SsClient::default();
+    let client: SocketAddr = "10.88.0.12:4004".parse().unwrap();
+    let packet = |data: &[u8]| OriginalDatagram {
+        client,
+        destination,
+        packet: data.to_vec(),
+    };
+    dispatch_udp_managed(
+        packet(b"old"),
+        "proxy",
+        xgateway_common::group_target(0),
+        selector.clone(),
+        &ss,
+        Duration::from_secs(30),
+        replies.clone(),
+        &mut associations,
+        &mut tasks,
+        Some(registry.clone()),
+        control.clone(),
+    );
+    timeout(Duration::from_secs(3), receive.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let old = registry.snapshot(false)[0].clone();
+    control
+        .cookies
+        .lock()
+        .unwrap()
+        .insert((SessionProtocol::Udp, client, destination), 900);
+    dispatch_udp_managed(
+        packet(b"new"),
+        "proxy",
+        xgateway_common::group_target(0),
+        selector,
+        &ss,
+        Duration::from_secs(30),
+        replies,
+        &mut associations,
+        &mut tasks,
+        Some(registry.clone()),
+        control.clone(),
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(3), receive.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .2,
+        b"new"
+    );
+    let current = registry
+        .snapshot(false)
+        .into_iter()
+        .find(|row| row.flow_cookie == Some(900))
+        .unwrap();
+    assert_ne!(old.id, current.id);
+    assert_eq!(
+        control
+            .cookies
+            .lock()
+            .unwrap()
+            .get(&(SessionProtocol::Udp, client, destination)),
+        Some(&900)
+    );
+    assert!(
+        associations[&(client, destination)]
+            .handle
+            .as_ref()
+            .unwrap()
+            .accepting()
+    );
+    tasks.abort_all();
+    while tasks.join_next().await.is_some() {}
+}
+
+#[tokio::test]
+async fn group_dns_preview_uses_real_ss_without_advancing_live_round_robin_or_health() {
+    let first = ss_server("preview-first", "2022-blake3-aes-128-gcm").await;
+    let second = ss_server("preview-second", "2022-blake3-aes-128-gcm").await;
+    let nodes = [first.config.clone(), second.config.clone()];
+    let manager =
+        Arc::new(GroupManager::new(&groups(&nodes, LbStrategy::RoundRobin), &nodes).unwrap());
+    let (tcp_destination, _tcp) = tcp_echo().await;
+    let (udp_destination, _udp) = udp_echo().await;
+    // Advance the live scheduler once. A diagnostic copy should start at the
+    // captured second candidate and leave this next live choice untouched.
+    assert_eq!(
+        manager
+            .select_node("proxy", Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None)
+            .unwrap()
+            .name,
+        "preview-first"
+    );
+    manager.passive_failure("preview-second");
+    manager.passive_failure("preview-second");
+    let before = manager.health("preview-second").unwrap();
+    let dns = ProxyDnsTransport::new_recording(Arc::new(StaticSelector(manager.clone())));
+    let query = vec![1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (server, tcp) in [(tcp_destination, true), (udp_destination, false)] {
+        assert_eq!(
+            dns.exchange_preview(server, "proxy", query.clone(), tcp)
+                .await
+                .unwrap(),
+            query
+        );
+    }
+    let (attempts, truncated) = dns.preview_trace();
+    assert!(!truncated);
+    assert_eq!(attempts.len(), 2);
+    for attempt in &attempts {
+        assert_eq!(attempt.node.as_deref(), Some("preview-second"));
+        assert_eq!(attempt.via, "proxy");
+        assert_eq!(attempt.status, "succeeded");
+        assert_eq!(attempt.error_code, None);
+        assert_eq!(
+            attempt.node_definition_id.as_deref(),
+            Some(node_definition_id(&second.config).as_str())
+        );
+    }
+    assert_eq!(
+        (attempts[0].server, attempts[0].protocol),
+        (tcp_destination, "tcp")
+    );
+    assert_eq!(
+        (attempts[1].server, attempts[1].protocol),
+        (udp_destination, "udp")
+    );
+    let serialized = serde_json::to_string(&attempts).unwrap();
+    assert!(!serialized.contains(&second.config.password));
+    let after = manager.health("preview-second").unwrap();
+    assert_eq!(
+        (after.available, after.consecutive_failures, after.latency),
+        (
+            before.available,
+            before.consecutive_failures,
+            before.latency
+        )
+    );
+    assert_eq!(
+        manager
+            .select_node("proxy", Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None)
+            .unwrap()
+            .name,
+        "preview-second"
+    );
+    assert_eq!(first.tcp_count.load(Ordering::SeqCst), 0);
+    assert_eq!(first.udp_count.load(Ordering::SeqCst), 0);
+    assert_eq!(second.tcp_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second.udp_count.load(Ordering::SeqCst), 1);
+    assert!(
+        !traffic_snapshot()
+            .iter()
+            .any(|row| row.node == "preview-first" || row.node == "preview-second")
+    );
+}
+
+#[tokio::test]
+async fn group_dns_preview_connection_failure_does_not_publish_passive_health() {
+    let node = ss_server("preview-failed", "2022-blake3-aes-128-gcm").await;
+    let mut config = node.config.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    config.address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let manager = Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(&config), LbStrategy::RoundRobin),
+            std::slice::from_ref(&config),
+        )
+        .unwrap(),
+    );
+    let dns = ProxyDnsTransport::new_recording(Arc::new(StaticSelector(manager.clone())));
+    assert!(
+        dns.exchange_preview("127.0.0.1:53".parse().unwrap(), "proxy", vec![0; 12], true)
+            .await
+            .is_err()
+    );
+    let health = manager.health("preview-failed").unwrap();
+    assert!(health.available);
+    assert_eq!(health.consecutive_failures, 0);
+    let (attempts, truncated) = dns.preview_trace();
+    assert!(!truncated);
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].node.as_deref(), Some("preview-failed"));
+    assert_eq!(attempts[0].status, "failed");
+    assert_eq!(attempts[0].error_code, Some("transport_failed"));
+}
+
+#[tokio::test]
+async fn recording_dns_transport_records_direct_diagnostics_and_excludes_business_exchanges() {
+    let nodes = [
+        crate::config::Config::parse(include_str!("../../../config.example.yaml"))
+            .unwrap()
+            .nodes
+            .remove(0),
+    ];
+    let manager =
+        Arc::new(GroupManager::new(&groups(&nodes, LbStrategy::RoundRobin), &nodes).unwrap());
+    let dns = ProxyDnsTransport::new_recording(Arc::new(StaticSelector(manager)));
+    let (server, _echo) = tcp_echo().await;
+    let query = vec![1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(
+        dns.exchange(server, "DIRECT", query.clone(), true)
+            .await
+            .unwrap(),
+        query
+    );
+    assert!(dns.preview_trace().0.is_empty());
+    assert_eq!(
+        dns.exchange_preview(server, "DIRECT", query.clone(), true)
+            .await
+            .unwrap(),
+        query
+    );
+    let (attempts, truncated) = dns.preview_trace();
+    assert!(!truncated);
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].via, "DIRECT");
+    assert_eq!(attempts[0].protocol, "tcp");
+    assert_eq!(attempts[0].status, "succeeded");
+    assert!(attempts[0].node.is_none());
+    assert!(attempts[0].node_definition_id.is_none());
+}
+
+#[tokio::test]
+async fn cancelled_dns_preview_keeps_actual_node_without_changing_live_health_or_rr() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut nodes = crate::config::Config::parse(include_str!("../../../config.example.yaml"))
+        .unwrap()
+        .nodes;
+    nodes[0].address = listener.local_addr().unwrap().to_string();
+    let manager =
+        Arc::new(GroupManager::new(&groups(&nodes, LbStrategy::RoundRobin), &nodes).unwrap());
+    let dns = Arc::new(ProxyDnsTransport::new_recording(Arc::new(StaticSelector(
+        manager.clone(),
+    ))));
+    let (ready, accepted) = tokio::sync::oneshot::channel();
+    let upstream = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let _ = ready.send(());
+        let mut buffer = [0u8; 4096];
+        while socket.read(&mut buffer).await.unwrap_or(0) > 0 {}
+    });
+    let diagnostic = dns.clone();
+    let task = tokio::spawn(async move {
+        diagnostic
+            .exchange_preview("1.1.1.1:53".parse().unwrap(), "proxy", vec![0; 12], true)
+            .await
+    });
+    timeout(Duration::from_secs(3), accepted)
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    let (attempts, truncated) = dns.preview_trace();
+    assert!(!truncated);
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].node.as_deref(), Some(nodes[0].name.as_str()));
+    assert_eq!(attempts[0].status, "failed");
+    assert_eq!(attempts[0].error_code, Some("diagnostic_cancelled"));
+    assert_eq!(
+        manager
+            .select_node("proxy", Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None)
+            .unwrap()
+            .name,
+        nodes[0].name
+    );
+    assert_eq!(
+        manager.health(&nodes[0].name).unwrap().consecutive_failures,
+        0
+    );
+    upstream.abort();
+    let _ = upstream.await;
+}
+
+#[tokio::test]
+async fn diagnostic_requires_explicit_selector_and_never_uses_mutating_select_as_fallback() {
+    let node = ss_server("preview-selector", "2022-blake3-aes-128-gcm").await;
+    let manager = Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(&node.config), LbStrategy::RoundRobin),
+            std::slice::from_ref(&node.config),
+        )
+        .unwrap(),
+    );
+    let selector = Arc::new(ReloadableSelector(
+        arc_swap::ArcSwap::from(manager),
+        AtomicUsize::new(0),
+    ));
+    let dns = ProxyDnsTransport::new_recording(selector.clone());
+    let error = dns
+        .exchange_preview("127.0.0.1:53".parse().unwrap(), "proxy", vec![0; 12], false)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("diagnostic_transport_unavailable")
+    );
+    assert_eq!(selector.1.load(Ordering::SeqCst), 0);
+    let (attempts, truncated) = dns.preview_trace();
+    assert!(!truncated);
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].node, None);
+    assert_eq!(attempts[0].error_code, Some("node_selection_failed"));
+}
+
+#[tokio::test]
+async fn tcp_batch_guard_overflow_rolls_back_first_reservation_and_both_relays_continue() {
+    let node = ss_server("batch-overflow", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = tcp_echo().await;
+    let registry = SessionRegistry::new("batchoverflow");
+    let control = FixtureFlowControl::new();
+    control.guard_capacity.store(1, Ordering::SeqCst);
+    let (mut first, first_id, first_task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    let (mut second, second_id, second_task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    echo_tcp(&mut first, b"first-before").await;
+    echo_tcp(&mut second, b"second-before").await;
+    let error = registry
+        .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("guard_capacity"));
+    assert!(control.guards.lock().unwrap().is_empty());
+    assert_eq!(registry.protocol_open(), (2, 0));
+    echo_tcp(&mut first, b"first-after").await;
+    echo_tcp(&mut second, b"second-after").await;
+    control.guard_capacity.store(2, Ordering::SeqCst);
+    let reservation = registry
+        .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
+        .await
+        .unwrap();
+    assert_eq!(control.guards.lock().unwrap().len(), 2);
+    registry.terminate(&first_id).await.unwrap();
+    registry.terminate(&second_id).await.unwrap();
+    drop(reservation);
+    assert!(
+        control
+            .guards
+            .lock()
+            .unwrap()
+            .values()
+            .all(|closed| *closed)
+    );
+    first_task.await.unwrap().unwrap();
+    second_task.await.unwrap().unwrap();
+}
+#[tokio::test]
+async fn tcp_batch_later_stale_cookie_preserves_first_connection_and_releases_its_guard() {
+    let node = ss_server("batch-stale", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = tcp_echo().await;
+    let registry = SessionRegistry::new("batchstale");
+    let control = FixtureFlowControl::new();
+    let (mut first, first_id, first_task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    let (mut second, second_id, second_task) =
+        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
+    echo_tcp(&mut first, b"first-before").await;
+    echo_tcp(&mut second, b"second-before").await;
+    let second_row = registry.get(&second_id).unwrap();
+    let key = (
+        second_row.protocol,
+        second_row.client,
+        second_row.destination,
+    );
+    let old = control.cookies.lock().unwrap().insert(key, 900).unwrap();
+    let error = registry
+        .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("flow_incarnation_changed"));
+    assert!(control.guards.lock().unwrap().is_empty());
+    assert_eq!(registry.protocol_open(), (2, 0));
+    echo_tcp(&mut first, b"not-cancelled").await;
+    control.cookies.lock().unwrap().insert(key, old);
+    // Recover the fixture's original kernel identity, then demonstrate that
+    // the later TCP task too was never cancelled during preparation failure.
+    echo_tcp(&mut second, b"also-not-cancelled").await;
+    registry.terminate(&first_id).await.unwrap();
+    registry.terminate(&second_id).await.unwrap();
+    first_task.await.unwrap().unwrap();
+    second_task.await.unwrap().unwrap();
+}

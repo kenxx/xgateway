@@ -1,21 +1,30 @@
 #![no_std]
 #![no_main]
+#![feature(core_intrinsics)]
+#![allow(internal_features)]
 
 use aya_ebpf::{
     EbpfContext,
-    bindings::{TC_ACT_OK, TC_ACT_SHOT, bpf_sock, bpf_sock_tuple},
-    helpers::{
-        bpf_ktime_get_ns, bpf_sk_assign, bpf_sk_fullsock, bpf_sk_lookup_tcp, bpf_sk_lookup_udp,
-        bpf_sk_release, bpf_skb_load_bytes, bpf_skc_lookup_tcp,
+    bindings::{
+        BPF_FIB_LKUP_RET_NOT_FWDED, BPF_FIB_LOOKUP_SKIP_NEIGH, TC_ACT_OK, TC_ACT_SHOT,
+        bpf_fib_lookup as FibLookup, bpf_sock, bpf_sock_tuple,
     },
-    macros::{classifier, map},
-    maps::{Array, LpmTrie, LruHashMap, PerCpuHashMap, lpm_trie::Key},
-    programs::TcContext,
+    helpers::{
+        bpf_fib_lookup, bpf_ktime_get_ns, bpf_sk_assign, bpf_sk_fullsock, bpf_sk_lookup_tcp,
+        bpf_sk_lookup_udp, bpf_sk_release, bpf_skb_load_bytes, bpf_skc_lookup_tcp,
+    },
+    macros::{classifier, map, socket_filter},
+    maps::{Array, HashMap, LpmTrie, LruHashMap, PerCpuArray, PerCpuHashMap, lpm_trie::Key},
+    programs::{SkBuffContext, TcContext},
 };
-use core::{ffi::c_void, mem};
+use core::{ffi::c_void, mem, sync::atomic::Ordering};
+use xgateway_common::LocalTcpKey;
 use xgateway_common::{
-    Action, CidrEntry, Config, DnsEntry, FlowEntry, FlowKey, MAX_GROUPS, Stats, StatsKey,
-    flow_action, new_flow,
+    Action, CONTROL_CANCEL, CONTROL_CLOSE, CONTROL_EVICT, CONTROL_INVALIDATE, CONTROL_OWNER,
+    CONTROL_RECLAIM, CONTROL_RECLAIM_SESSION, CONTROL_RECOVER, CONTROL_REGISTER, CONTROL_RESERVE,
+    CONTROL_UNREGISTER, COOKIE_MAX, CidrEntry, Config, DnsEntry, FLOW_LOCK_BUCKETS, FlowCommand,
+    FlowEntry, FlowKey, GUARD_CAPACITY, GUARD_CLOSED, GUARD_RELEASED, GUARD_TERMINATING, GuardMeta,
+    MAX_GROUPS, Stats, StatsKey, TcpGuard, flow_action, flow_lock_index, new_flow,
     packet::{self, PacketReader, ParseError},
     recover_flow, socket_mark_target,
 };
@@ -29,9 +38,383 @@ static CIDR: LpmTrie<u32, CidrEntry> = LpmTrie::with_max_entries(131_072, 1);
 #[map]
 static GROUP_PORT: Array<u16> = Array::with_max_entries(MAX_GROUPS, 0);
 #[map]
+static LOCAL_TCP: HashMap<LocalTcpKey, u32> = HashMap::with_max_entries(4096, 1);
+#[map]
 static CONFIG: Array<Config> = Array::with_max_entries(1, 0);
 #[map]
+static FLOW_LOCK: Array<u64> = Array::with_max_entries(FLOW_LOCK_BUCKETS, 0);
+#[map]
 static STATS: PerCpuHashMap<StatsKey, Stats> = PerCpuHashMap::with_max_entries(8_192, 0);
+#[map]
+static STATS_LOST: PerCpuArray<Stats> = PerCpuArray::with_max_entries(1, 0);
+
+// Only the protection state is pinned. Ordinary classification and its maps
+// retain process lifetime, preserving pre-existing DIRECT connections.
+#[map]
+static TCP_GUARD: HashMap<FlowKey, TcpGuard> = HashMap::pinned(GUARD_CAPACITY, 1);
+#[map]
+static GUARD_META: Array<GuardMeta> = Array::pinned(1, 0);
+#[map]
+static SESSION_META: HashMap<FlowKey, FlowEntry> = HashMap::with_max_entries(262_144, 1);
+#[map]
+static CONTROL: Array<FlowCommand> = Array::with_max_entries(1, 0);
+#[map]
+static OWNER: Array<u64> = Array::with_max_entries(1, 0);
+
+#[inline(always)]
+fn atomic(pointer: *mut u64) -> AtomicWord {
+    AtomicWord(pointer)
+}
+struct AtomicWord(*mut u64);
+impl AtomicWord {
+    #[inline(always)]
+    fn compare_exchange(
+        self,
+        old: u64,
+        new: u64,
+        _success: Ordering,
+        _failure: Ordering,
+    ) -> Result<u64, u64> {
+        let (value, success) = unsafe {
+            core::intrinsics::atomic_cxchg::<
+                u64,
+                { core::intrinsics::AtomicOrdering::SeqCst },
+                { core::intrinsics::AtomicOrdering::SeqCst },
+            >(self.0, old, new)
+        };
+        if success { Ok(value) } else { Err(value) }
+    }
+    #[inline(always)]
+    fn store(self, value: u64, _ordering: Ordering) {
+        unsafe { core::ptr::write_volatile(self.0, value) }
+    }
+}
+
+/// No userspace read/delete gap and no packet can publish an old recovery after
+/// a control transition. A bounded attempt never spins behind a preempted CPU.
+struct FlowLock(*mut u64);
+impl FlowLock {
+    #[inline(always)]
+    fn acquire(key: FlowKey) -> Result<Self, ()> {
+        let pointer = FLOW_LOCK.get_ptr_mut(flow_lock_index(key)).ok_or(())?;
+        for _ in 0..32 {
+            if atomic(pointer)
+                .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Ok(Self(pointer));
+            }
+        }
+        Err(())
+    }
+}
+impl Drop for FlowLock {
+    #[inline(always)]
+    fn drop(&mut self) {
+        let _ = atomic(self.0).compare_exchange(1, 0, Ordering::Release, Ordering::Relaxed);
+    }
+}
+
+#[inline(always)]
+fn allocate(pointer: *mut u64, maximum: u64) -> Result<u64, ()> {
+    // Bounded CAS never wraps after exhaustion and provides a unique value
+    // under concurrent ingress CPUs. Contention fails closed, then TCP retries.
+    for _ in 0..32 {
+        let old = unsafe { core::ptr::read_volatile(pointer) };
+        if old >= maximum {
+            return Err(());
+        }
+        if atomic(pointer)
+            .compare_exchange(old, old + 1, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            return Ok(old + 1);
+        }
+    }
+    Err(())
+}
+#[inline(always)]
+fn next_cookie() -> Result<u64, ()> {
+    let meta = GUARD_META.get_ptr_mut(0).ok_or(())?;
+    allocate(unsafe { &mut (*meta).next_cookie }, COOKIE_MAX)
+}
+
+/// Executed by BPF_PROG_TEST_RUN, so the compare and mutation occur inside the
+/// kernel. The process serializes commands; kernel packets may run concurrently.
+#[socket_filter]
+pub fn xgateway_control(_ctx: SkBuffContext) -> i64 {
+    match control() {
+        Ok(value) => value,
+        Err(()) => 4,
+    }
+}
+
+#[inline(always)]
+fn control() -> Result<i64, ()> {
+    let command = *CONTROL.get(0).ok_or(())?;
+    if command.operation == CONTROL_OWNER {
+        let meta = GUARD_META.get_ptr_mut(0).ok_or(())?;
+        let allocated = allocate(unsafe { &mut (*meta).next_owner }, u64::MAX)?;
+        let owner = OWNER.get_ptr_mut(0).ok_or(())?;
+        atomic(owner).store(allocated, Ordering::Relaxed);
+        return Ok(0);
+    }
+    let _critical = match FlowLock::acquire(command.key) {
+        Ok(guard) => guard,
+        Err(()) => return Ok(6), // No mutation occurred; userspace retries briefly.
+    };
+    let owner = *OWNER.get(0).ok_or(())?;
+    if owner == 0 || owner != command.owner {
+        return Ok(3);
+    }
+    if command.operation == CONTROL_REGISTER {
+        let Some(flow) = FLOW.get_ptr_mut(&command.key) else {
+            return Ok(1);
+        };
+        let value = unsafe { *flow };
+        if value.cookie == 0 || value.cookie != command.cookie {
+            return Ok(1);
+        }
+        if SESSION_META.insert(&command.key, &value, 0).is_err() {
+            return Ok(2);
+        }
+        if atomic(unsafe { &mut (*flow).cookie })
+            .compare_exchange(
+                value.cookie,
+                value.cookie,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            if let Some(meta) = SESSION_META.get_ptr_mut(&command.key) {
+                let _ = atomic(unsafe { &mut (*meta).cookie }).compare_exchange(
+                    value.cookie,
+                    0,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
+            return Ok(1);
+        }
+        return Ok(0);
+    }
+    if command.operation == CONTROL_RECLAIM_SESSION {
+        if let Some(meta) = SESSION_META.get_ptr_mut(&command.key) {
+            if unsafe { (*meta).cookie } == 0 {
+                SESSION_META.remove(&command.key).map_err(|_| ())?;
+                return Ok(0);
+            }
+        }
+        return Ok(1);
+    }
+    if command.operation == CONTROL_INVALIDATE
+        || command.operation == CONTROL_UNREGISTER
+        || command.operation == CONTROL_EVICT
+    {
+        let mut matched = false;
+        if command.operation != CONTROL_UNREGISTER {
+            if let Some(flow) = FLOW.get_ptr_mut(&command.key) {
+                matched = atomic(unsafe { &mut (*flow).cookie })
+                    .compare_exchange(command.cookie, 0, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok();
+            }
+        }
+        if command.operation != CONTROL_EVICT {
+            if let Some(meta) = SESSION_META.get_ptr_mut(&command.key) {
+                matched = atomic(unsafe { &mut (*meta).cookie })
+                    .compare_exchange(command.cookie, 0, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+                    || matched;
+            }
+        }
+        return Ok(if matched { 0 } else { 1 });
+    }
+    if command.operation == CONTROL_RESERVE {
+        if command.cookie == 0 || command.cookie > COOKIE_MAX || command.key.proto != packet::TCP {
+            return Ok(3);
+        }
+        if let Some(guard) = TCP_GUARD.get_ptr_mut(&command.key) {
+            let old = unsafe { *guard };
+            if old.cookie() == command.cookie
+                && old.owner == owner
+                && old.state() == GUARD_TERMINATING
+            {
+                return Ok(5);
+            }
+            if old.state() != GUARD_RELEASED {
+                return Ok(1);
+            }
+            // Only this serialized control path reserves entries. Classifiers
+            // never change RELEASED into a protected state, so reclaim is safe.
+            TCP_GUARD.remove(&command.key).map_err(|_| ())?;
+        }
+        let proof = unsafe { FLOW.get(&command.key) }
+            .copied()
+            .filter(|flow| flow.cookie == command.cookie)
+            .or_else(|| {
+                unsafe { SESSION_META.get(&command.key) }
+                    .copied()
+                    .filter(|flow| flow.cookie == command.cookie)
+            });
+        let Some(proof) = proof else {
+            return Ok(1);
+        };
+        let guard = TcpGuard::for_flow(proof, GUARD_TERMINATING, owner);
+        if TCP_GUARD.insert(&command.key, &guard, 1).is_err() {
+            return Ok(2);
+        }
+        let flow_cookie = FLOW
+            .get_ptr_mut(&command.key)
+            .map(|flow| unsafe { (*flow).cookie })
+            .unwrap_or(0);
+        let meta_cookie = SESSION_META
+            .get_ptr_mut(&command.key)
+            .map(|meta| unsafe { (*meta).cookie })
+            .unwrap_or(0);
+        let mut matched = (flow_cookie == command.cookie || meta_cookie == command.cookie)
+            && (flow_cookie == 0 || flow_cookie == command.cookie)
+            && (meta_cookie == 0 || meta_cookie == command.cookie);
+        if matched && flow_cookie != 0 {
+            if let Some(flow) = FLOW.get_ptr_mut(&command.key) {
+                matched = atomic(unsafe { &mut (*flow).cookie })
+                    .compare_exchange(command.cookie, 0, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok();
+            }
+        }
+        if !matched {
+            // No cancellation has happened. Retire our own unsuccessful guard.
+            if let Some(current) = TCP_GUARD.get_ptr_mut(&command.key) {
+                let _ = atomic(unsafe { &mut (*current).state_cookie }).compare_exchange(
+                    guard.state_cookie,
+                    TcpGuard::new(command.cookie, GUARD_RELEASED, owner).state_cookie,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
+            return Ok(1);
+        }
+        return Ok(0);
+    }
+    let Some(guard) = TCP_GUARD.get_ptr_mut(&command.key) else {
+        return Ok(1);
+    };
+    let old = unsafe { *guard };
+    if command.operation == CONTROL_RECLAIM {
+        if old.state() == GUARD_RELEASED {
+            TCP_GUARD.remove(&command.key).map_err(|_| ())?;
+            return Ok(0);
+        }
+        return Ok(1);
+    }
+    if command.operation == CONTROL_CANCEL {
+        if old.owner != owner || old.cookie() != command.cookie || old.state() != GUARD_TERMINATING
+        {
+            return Ok(1);
+        }
+        // A failed batch has never cancelled this session. Restore its exact
+        // GROUP cache before releasing protection, including when the socket
+        // naturally closes immediately afterwards. Missing/new proof stays shut.
+        let mut restored = old.recovery();
+        if restored.cookie != command.cookie || restored.target < 2 {
+            return Ok(1);
+        }
+        if let Some(meta) = SESSION_META.get_ptr_mut(&command.key) {
+            let cookie = unsafe { (*meta).cookie };
+            if cookie != 0 && cookie != command.cookie {
+                return Ok(1);
+            }
+        }
+        if let Some(current) = FLOW.get_ptr_mut(&command.key) {
+            let cached = unsafe { *current };
+            if cached.cookie != 0 && cached.cookie != command.cookie {
+                return Ok(1);
+            }
+            if cached.target == restored.target
+                && cached.rule_id == restored.rule_id
+                && cached.generation == restored.generation
+            {
+                restored.last_seen_ns = cached.last_seen_ns;
+            }
+        }
+        if FLOW.insert(&command.key, &restored, 0).is_err() {
+            return Ok(2);
+        }
+        let from = TcpGuard::new(command.cookie, GUARD_TERMINATING, owner).state_cookie;
+        let to = TcpGuard::new(command.cookie, GUARD_RELEASED, owner).state_cookie;
+        return Ok(
+            if atomic(unsafe { &mut (*guard).state_cookie })
+                .compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                0
+            } else {
+                1
+            },
+        );
+    }
+    if command.operation == CONTROL_CLOSE {
+        if old.owner != owner || old.cookie() != command.cookie {
+            return Ok(1);
+        }
+        let from = TcpGuard::new(command.cookie, GUARD_TERMINATING, owner).state_cookie;
+        let to = TcpGuard::new(command.cookie, GUARD_CLOSED, owner).state_cookie;
+        return Ok(
+            if old.state_cookie == to
+                || atomic(unsafe { &mut (*guard).state_cookie })
+                    .compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+            {
+                0
+            } else {
+                1
+            },
+        );
+    }
+    if command.operation == CONTROL_RECOVER {
+        // Exclusive namespace process lock establishes that previous_owner died.
+        if old.owner != command.previous_owner
+            || old.owner == owner
+            || old.cookie() != command.cookie
+        {
+            return Ok(1);
+        }
+        let from = TcpGuard::new(command.cookie, GUARD_TERMINATING, old.owner).state_cookie;
+        let to = TcpGuard::new(command.cookie, GUARD_CLOSED, old.owner).state_cookie;
+        return Ok(
+            if atomic(unsafe { &mut (*guard).state_cookie })
+                .compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                0
+            } else {
+                1
+            },
+        );
+    }
+    Ok(3)
+}
+
+/// Runs after the ordinary classifier. TCX_NEXT from that classifier reaches
+/// this pinned hook; when the classifier dies, CLOSED also drops fresh SYN.
+#[classifier]
+pub fn xgateway_guard(ctx: TcContext) -> i32 {
+    let p = match packet::parse(&Reader(&ctx)) {
+        Ok(p) => p,
+        Err(_) => return TC_ACT_OK,
+    };
+    if p.fragmented {
+        return TC_ACT_SHOT;
+    }
+    if p.key.proto == packet::TCP {
+        if let Some(guard) = unsafe { TCP_GUARD.get(&p.key) } {
+            if guard.state() != GUARD_RELEASED {
+                return TC_ACT_SHOT;
+            }
+        }
+    }
+    TC_ACT_OK
+}
 
 struct Reader<'a>(&'a TcContext);
 impl PacketReader for Reader<'_> {
@@ -52,7 +435,13 @@ impl PacketReader for Reader<'_> {
 #[classifier]
 pub fn xgateway_ingress(ctx: TcContext) -> i32 {
     match ingress(&ctx) {
-        Ok(action) => action,
+        Ok(action) => {
+            if action == TC_ACT_OK {
+                -1
+            } else {
+                action
+            }
+        }
         Err(()) => TC_ACT_SHOT,
     }
 }
@@ -64,9 +453,51 @@ fn ingress(ctx: &TcContext) -> Result<i32, ()> {
         Err(ParseError::Unsupported) => return Ok(TC_ACT_OK),
         Err(_) => return Err(()),
     };
+    let _critical = FlowLock::acquire(p.key)?;
+    let guard = if p.key.proto == packet::TCP {
+        unsafe { TCP_GUARD.get(&p.key) }.copied()
+    } else {
+        None
+    };
+    if let Some(guard) = guard {
+        if guard.state() == GUARD_TERMINATING || (guard.state() == GUARD_CLOSED && !p.pure_syn()) {
+            return Err(());
+        }
+    }
+    let handoff = p.pure_syn() && guard.is_some_and(|guard| guard.state() == GUARD_CLOSED);
+    let action = classify(ctx, p, handoff)?;
+    if action == TC_ACT_OK && handoff {
+        let previous = guard.ok_or(())?;
+        let current = TCP_GUARD.get_ptr_mut(&p.key).ok_or(())?;
+        let released =
+            TcpGuard::new(previous.cookie(), GUARD_RELEASED, previous.owner).state_cookie;
+        atomic(unsafe { &mut (*current).state_cookie })
+            .compare_exchange(
+                previous.state_cookie,
+                released,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .map_err(|_| ())?;
+    }
+    Ok(action)
+}
+
+#[inline(never)]
+fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()> {
     let config = *CONFIG.get(0).ok_or(())?;
     if p.key.daddr == config.lan_addr {
         return Ok(TC_ACT_OK);
+    }
+    if p.key.proto == packet::TCP && !p.fragmented {
+        let endpoint = LocalTcpKey {
+            address: p.key.daddr,
+            port: p.key.dport,
+            _pad: 0,
+        };
+        if unsafe { LOCAL_TCP.get(&endpoint) }.is_some() && local_destination(ctx, p.key) {
+            return Ok(TC_ACT_OK);
+        }
     }
     // Later IP fragments have no transport tuple. Never forward them past an
     // unclassified proxy/reject policy; PMTU and TCP avoid fragmentation.
@@ -88,12 +519,46 @@ fn ingress(ctx: &TcContext) -> Result<i32, ()> {
 
     let now = unsafe { bpf_ktime_get_ns() };
     let mut established = SocketRef::empty();
-    let mut flow = if let Some(entry) = unsafe { FLOW.get(&p.key) } {
-        *entry
+    let mut cached = unsafe { FLOW.get(&p.key) }
+        .copied()
+        .filter(|entry| entry.cookie != 0);
+    if p.pure_syn() && (handoff || cached.is_some_and(|entry| entry.closing() || entry.target >= 2))
+    {
+        let prior = lookup(ctx, p.key, None);
+        let live = !handoff
+            && !prior.is_null()
+            && cached.is_some_and(|entry| socket_mark_target(prior.mark) == Some(entry.target));
+        release(prior);
+        if !live {
+            if let Some(old) = cached {
+                if let Some(current) = FLOW.get_ptr_mut(&p.key) {
+                    let _ = atomic(unsafe { &mut (*current).cookie }).compare_exchange(
+                        old.cookie,
+                        0,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                }
+                if let Some(meta) = SESSION_META.get_ptr_mut(&p.key) {
+                    let _ = atomic(unsafe { &mut (*meta).cookie }).compare_exchange(
+                        old.cookie,
+                        0,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                }
+            }
+            cached = None;
+        }
+    }
+    let created = cached.is_none();
+    let mut flow = if let Some(entry) = cached {
+        entry
     } else if p.key.proto == packet::UDP || p.pure_syn() {
         let dns = unsafe { DNS_IP.get(&p.key.daddr) }.copied();
         let cidr = CIDR.get(&Key::new(32, p.key.daddr)).copied();
-        let entry = new_flow(config, dns, cidr, now);
+        let mut entry = new_flow(config, dns, cidr, now);
+        entry.cookie = next_cookie()?;
         FLOW.insert(&p.key, &entry, 0).map_err(|_| ())?;
         entry
     } else {
@@ -116,7 +581,20 @@ fn ingress(ctx: &TcContext) -> Result<i32, ()> {
                 }
             }
         };
-        let entry = recover_flow(config, socket_mark, now);
+        let metadata = unsafe { SESSION_META.get(&p.key) }.copied().filter(|meta| {
+            meta.cookie != 0 && Some(meta.target) == socket_mark.and_then(socket_mark_target)
+        });
+        let mut entry = metadata.unwrap_or_else(|| recover_flow(config, socket_mark, now));
+        entry.last_seen_ns = now;
+        if entry.cookie == 0 {
+            entry.cookie = match next_cookie() {
+                Ok(cookie) => cookie,
+                Err(()) => {
+                    release(established);
+                    return Err(());
+                }
+            };
+        }
         if FLOW.insert(&p.key, &entry, 0).is_err() {
             release(established);
             return Err(());
@@ -126,9 +604,15 @@ fn ingress(ctx: &TcContext) -> Result<i32, ()> {
 
     if flow.touch(now, p.fin()) && !p.rst() {
         // A failed last_seen refresh must not change an established decision.
-        let _ = FLOW.insert(&p.key, &flow, 0);
+        if let Some(current) = FLOW.get_ptr_mut(&p.key) {
+            // Updating only the timestamp cannot resurrect an invalidated cookie.
+            if unsafe { (*current).cookie } == flow.cookie {
+                atomic(unsafe { &mut (*current).last_seen_ns })
+                    .store(flow.last_seen_ns, Ordering::Relaxed);
+            }
+        }
     }
-    count(flow, ctx.len() as u64);
+    count(flow, u64::from(p.ip_len), created);
     if flow.target >= 2 && p.key.proto == packet::TCP && !p.pure_syn() {
         if established.is_null() {
             established = lookup(ctx, p.key, None);
@@ -167,14 +651,22 @@ fn ingress(ctx: &TcContext) -> Result<i32, ()> {
         Action::AssignEstablished => assign(ctx, established, config.fwmark),
     };
     if p.rst() {
-        let _ = FLOW.remove(&p.key);
+        if let Some(current) = FLOW.get_ptr_mut(&p.key) {
+            let _ = atomic(unsafe { &mut (*current).cookie }).compare_exchange(
+                flow.cookie,
+                0,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
     }
     action
 }
 
 #[inline(always)]
-fn count(flow: FlowEntry, bytes: u64) {
+fn count(flow: FlowEntry, bytes: u64, created: bool) {
     let key = StatsKey {
+        generation: flow.generation,
         rule_id: flow.rule_id,
         target: flow.target,
     };
@@ -182,9 +674,54 @@ fn count(flow: FlowEntry, bytes: u64) {
         unsafe {
             (*counter).packets = (*counter).packets.wrapping_add(1);
             (*counter).bytes = (*counter).bytes.wrapping_add(bytes);
+            (*counter).flows_created = (*counter).flows_created.wrapping_add(u64::from(created));
         }
     } else {
-        let _ = STATS.insert(&key, &Stats { packets: 1, bytes }, 0);
+        if STATS
+            .insert(
+                &key,
+                &Stats {
+                    packets: 1,
+                    bytes,
+                    flows_created: u64::from(created),
+                },
+                0,
+            )
+            .is_err()
+        {
+            // Global totals remain accountable if generation/rule keys exhaust
+            // capacity. Attribution becomes incomplete, explicitly observable.
+            if let Some(lost) = STATS_LOST.get_ptr_mut(0) {
+                unsafe {
+                    (*lost).packets = (*lost).packets.wrapping_add(1);
+                    (*lost).bytes = (*lost).bytes.wrapping_add(bytes);
+                    (*lost).flows_created = (*lost).flows_created.wrapping_add(u64::from(created));
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn local_destination(ctx: &TcContext, key: FlowKey) -> bool {
+    let mut fib: FibLookup = unsafe { mem::zeroed() };
+    fib.family = 2;
+    fib.l4_protocol = packet::TCP;
+    fib.sport = key.sport.to_be();
+    fib.dport = key.dport.to_be();
+    fib.ifindex =
+        unsafe { (*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>()).ingress_ifindex };
+    fib.__bindgen_anon_3.ipv4_src = key.saddr;
+    fib.__bindgen_anon_4.ipv4_dst = key.daddr;
+    // RTN_LOCAL returns NOT_FWDED. A stale alias in LOCAL_TCP whose route has
+    // become ordinary forwarding returns SUCCESS and cannot bypass proxy rules.
+    unsafe {
+        bpf_fib_lookup(
+            ctx.as_ptr(),
+            &mut fib,
+            mem::size_of::<FibLookup>() as i32,
+            BPF_FIB_LOOKUP_SKIP_NEIGH,
+        ) == BPF_FIB_LKUP_RET_NOT_FWDED as i64
     }
 }
 

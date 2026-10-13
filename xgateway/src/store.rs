@@ -81,7 +81,7 @@ impl Store {
         })
     }
 
-    async fn with_connection<T, F>(&self, action: F) -> Result<T>
+    pub(crate) async fn with_connection<T, F>(&self, action: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,

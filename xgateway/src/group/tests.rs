@@ -378,7 +378,7 @@ async fn consistent_ring_is_independent_of_member_order_and_only_new_member_rema
 }
 
 #[tokio::test]
-async fn persistence_validates_member_and_config_default_reload_wins() {
+async fn explicit_override_survives_default_reload_and_invalid_member_is_removed() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("groups.db");
     let store = Store::open(&path).await.unwrap();
@@ -401,11 +401,12 @@ async fn persistence_validates_member_and_config_default_reload_wins() {
         .reload(&[select("proxy", &["a", "b", "c"], "c")], &nodes())
         .await
         .unwrap();
-    assert_eq!(choose(&manager, "proxy").name, "c");
+    assert_eq!(choose(&manager, "proxy").name, "b");
+    assert_eq!(manager.selected_source("proxy"), "api");
     assert_eq!(held_connection.name, "b");
     assert_eq!(
         store.get_selection("proxy").await.unwrap().as_deref(),
-        Some("c")
+        Some("b")
     );
     drop(manager);
     drop(store);
@@ -417,16 +418,13 @@ async fn persistence_validates_member_and_config_default_reload_wins() {
     )
     .await
     .unwrap();
-    assert_eq!(choose(&manager, "proxy").name, "c");
+    assert_eq!(choose(&manager, "proxy").name, "a");
     manager
         .reload(&[select("proxy", &["a"], "a")], &nodes())
         .await
         .unwrap();
     assert_eq!(choose(&manager, "proxy").name, "a");
-    assert_eq!(
-        store.get_selection("proxy").await.unwrap().as_deref(),
-        Some("a")
-    );
+    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
 }
 
 #[tokio::test]
@@ -441,10 +439,7 @@ async fn stale_persisted_choice_replaced_and_invalid_reload_preserves_live_state
     .await
     .unwrap();
     assert_eq!(choose(&manager, "proxy").name, "a");
-    assert_eq!(
-        store.get_selection("proxy").await.unwrap().as_deref(),
-        Some("a")
-    );
+    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
     assert!(
         manager
             .reload(&[select("proxy", &["missing"], "missing")], &nodes())
@@ -452,10 +447,7 @@ async fn stale_persisted_choice_replaced_and_invalid_reload_preserves_live_state
             .is_err()
     );
     assert_eq!(choose(&manager, "proxy").name, "a");
-    assert_eq!(
-        store.get_selection("proxy").await.unwrap().as_deref(),
-        Some("a")
-    );
+    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
 }
 
 #[tokio::test]
@@ -613,18 +605,12 @@ async fn prepared_snapshot_is_independent_preserves_health_and_defers_persistenc
         .unwrap();
     assert_eq!(choose(&manager, "proxy").name, "a");
     assert_eq!(choose(&candidate, "proxy").name, "b");
-    assert_eq!(
-        store.get_selection("proxy").await.unwrap().as_deref(),
-        Some("a")
-    );
+    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
     assert_eq!(candidate.health("a").unwrap().consecutive_failures, 1);
     assert_eq!(choose(&candidate, "round").name, "b");
     assert_eq!(choose(&manager, "round").name, "b");
     candidate.persist_choices().await.unwrap();
-    assert_eq!(
-        store.get_selection("proxy").await.unwrap().as_deref(),
-        Some("b")
-    );
+    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
     assert_eq!(held.name, "a");
     assert!(Arc::ptr_eq(&held, &choose(&manager, "proxy")));
     // The candidate keeps the same immutable node while owning independent
@@ -666,4 +652,64 @@ fn prepared_snapshot_preserves_auto_dwell_and_does_not_inherit_probe_inflight() 
         "b"
     );
     assert_eq!(manager.selected_member("auto").as_deref(), Some("a"));
+}
+
+#[test]
+fn explicit_override_equal_to_default_and_reset_have_distinct_sources() {
+    let manager = GroupManager::new(&[select("proxy", &["a", "b"], "a")], &nodes()).unwrap();
+    assert_eq!(manager.selected_source("proxy"), "default");
+    assert!(manager.explicit_choices().is_empty());
+    manager.set_selection_in_memory("proxy", Some("a")).unwrap();
+    assert_eq!(manager.selected_source("proxy"), "api");
+    let changed = manager
+        .prepare_reload(&[select("proxy", &["a", "b"], "b")], &nodes())
+        .unwrap();
+    assert_eq!(changed.selected_member("proxy").as_deref(), Some("a"));
+    changed.set_selection_in_memory("proxy", None).unwrap();
+    assert_eq!(changed.selected_member("proxy").as_deref(), Some("b"));
+    assert_eq!(changed.selected_source("proxy"), "default");
+    assert!(changed.explicit_choices().is_empty());
+    assert!(
+        changed
+            .set_selection_in_memory("proxy", Some("missing"))
+            .is_err()
+    );
+}
+
+#[test]
+fn capturing_probe_nodes_does_not_consume_round_robin() {
+    let manager = GroupManager::new(
+        &[lb("round", &["a", "b"], LbStrategy::RoundRobin)],
+        &nodes(),
+    )
+    .unwrap();
+    assert_eq!(manager.probe_nodes("round").unwrap().len(), 2);
+    assert_eq!(manager.node_for_probe("a").unwrap().0.name, "a");
+    assert_eq!(choose(&manager, "round").name, "a");
+    assert!(manager.probe_nodes("missing").is_err());
+}
+
+#[test]
+fn diagnostic_clone_mutates_only_its_private_rr_health_and_override_state() {
+    let manager = GroupManager::new(
+        &[
+            select("proxy", &["a", "b"], "a"),
+            lb("round", &["a", "b"], LbStrategy::RoundRobin),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    let diagnostic = manager.diagnostic_clone();
+    assert_eq!(choose(&diagnostic, "round").name, "a");
+    assert_eq!(choose(&diagnostic, "round").name, "b");
+    assert_eq!(choose(&manager, "round").name, "a");
+    diagnostic
+        .set_selection_in_memory("proxy", Some("b"))
+        .unwrap();
+    assert_eq!(manager.selected_member("proxy").as_deref(), Some("a"));
+    assert_eq!(manager.selected_source("proxy"), "default");
+    fail(&diagnostic, "a");
+    assert!(!diagnostic.health("a").unwrap().available);
+    assert!(manager.health("a").unwrap().available);
+    assert!(diagnostic.store.is_none());
 }

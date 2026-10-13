@@ -12,6 +12,7 @@ pub const TIME_MASK: u64 = !CLOSING;
 pub const REFRESH_NS: u64 = 1_000_000_000;
 pub const FIN_TIMEOUT_NS: u64 = 60_000_000_000;
 pub const RECOVERED_RULE: u16 = u16::MAX;
+pub const FLOW_LOCK_BUCKETS: u32 = 65_536;
 const GROUP_SOCKET_MARK: u32 = 0x5847_0000;
 
 /// Maps store addresses as their four bytes on the wire, including on LE hosts.
@@ -47,15 +48,28 @@ pub const fn socket_mark_target(mark: u32) -> Option<Target> {
 pub struct DnsEntry {
     pub target: Target,
     pub rule_id: u16,
-    pub _pad: u32,
+    pub generation: u32,
     pub expire_ns: u64,
 }
 impl DnsEntry {
+    pub const fn new_at_generation(
+        target: Target,
+        rule_id: u16,
+        expire_ns: u64,
+        generation: u32,
+    ) -> Self {
+        Self {
+            target,
+            rule_id,
+            generation,
+            expire_ns,
+        }
+    }
     pub const fn new(target: Target, rule_id: u16, expire_ns: u64) -> Self {
         Self {
             target,
             rule_id,
-            _pad: 0,
+            generation: 0,
             expire_ns,
         }
     }
@@ -65,12 +79,20 @@ impl DnsEntry {
 pub struct CidrEntry {
     pub target: Target,
     pub rule_id: u16,
+    pub generation: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CidrPrefix {
     pub prefix_len: u32,
     pub address: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LocalTcpKey {
+    pub address: u32,
+    pub port: u16,
+    pub _pad: u16,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -82,6 +104,17 @@ pub struct FlowKey {
     pub proto: u8,
     pub _pad: [u8; 3],
 }
+/// Packet publication and conditional control mutations share this bucket.
+/// Collisions serialize unrelated tuples without changing their identities.
+pub const fn flow_lock_index(key: FlowKey) -> u32 {
+    let mut hash = key.saddr ^ key.daddr.rotate_left(13);
+    hash ^= (key.sport as u32) << 16 | key.dport as u32;
+    hash ^= (key.proto as u32).wrapping_mul(0x9e37_79b9);
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x85eb_ca6b);
+    hash ^= hash >> 13;
+    hash & (FLOW_LOCK_BUCKETS - 1)
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlowEntry {
@@ -89,6 +122,8 @@ pub struct FlowEntry {
     pub rule_id: u16,
     pub generation: u32,
     pub last_seen_ns: u64,
+    /// Nonzero, monotonically allocated incarnation. Zero is an invalidated tombstone.
+    pub cookie: u64,
 }
 impl FlowEntry {
     pub const fn new(target: Target, rule_id: u16, generation: u32, now_ns: u64) -> Self {
@@ -97,6 +132,7 @@ impl FlowEntry {
             rule_id,
             generation,
             last_seen_ns: now_ns & TIME_MASK,
+            cookie: 0,
         }
     }
     pub const fn closing(self) -> bool {
@@ -146,6 +182,7 @@ pub struct Config {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StatsKey {
+    pub generation: u32,
     pub rule_id: u16,
     pub target: Target,
 }
@@ -154,6 +191,7 @@ pub struct StatsKey {
 pub struct Stats {
     pub packets: u64,
     pub bytes: u64,
+    pub flows_created: u64,
 }
 
 pub const fn new_flow(
@@ -165,10 +203,28 @@ pub const fn new_flow(
     if let Some(entry) = dns
         && entry.expire_ns > now_ns
     {
-        return FlowEntry::new(entry.target, entry.rule_id, config.generation, now_ns);
+        return FlowEntry::new(
+            entry.target,
+            entry.rule_id,
+            if entry.generation == 0 {
+                config.generation
+            } else {
+                entry.generation
+            },
+            now_ns,
+        );
     }
     if let Some(entry) = cidr {
-        return FlowEntry::new(entry.target, entry.rule_id, config.generation, now_ns);
+        return FlowEntry::new(
+            entry.target,
+            entry.rule_id,
+            if entry.generation == 0 {
+                config.generation
+            } else {
+                entry.generation
+            },
+            now_ns,
+        );
     }
     FlowEntry::new(
         config.default_target,
@@ -178,7 +234,7 @@ pub const fn new_flow(
     )
 }
 
-pub const fn recover_flow(config: Config, socket_mark: Option<u32>, now_ns: u64) -> FlowEntry {
+pub const fn recover_flow(_config: Config, socket_mark: Option<u32>, now_ns: u64) -> FlowEntry {
     let target = match socket_mark {
         Some(mark) => match socket_mark_target(mark) {
             Some(target) => target,
@@ -186,7 +242,92 @@ pub const fn recover_flow(config: Config, socket_mark: Option<u32>, now_ns: u64)
         },
         None => DIRECT,
     };
-    FlowEntry::new(target, RECOVERED_RULE, config.generation, now_ns)
+    FlowEntry::new(target, RECOVERED_RULE, 0, now_ns)
+}
+
+/// Guards are never evicted or expired. A released slot can be reclaimed by the
+/// serialized control program, while CLOSED remains until an active classifier
+/// successfully handles a fresh SYN. The protection hook survives daemon death.
+pub const GUARD_CAPACITY: u32 = 65_536;
+pub const GUARD_TERMINATING: u64 = 1;
+pub const GUARD_CLOSED: u64 = 2;
+pub const GUARD_RELEASED: u64 = 3;
+pub const COOKIE_MAX: u64 = u64::MAX >> 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TcpGuard {
+    /// cookie << 2 | state, changed with a kernel atomic CAS.
+    pub state_cookie: u64,
+    pub owner: u64,
+    /// Original decision survives FLOW eviction while a reservation is pending.
+    pub target: Target,
+    pub rule_id: u16,
+    pub generation: u32,
+    pub last_seen_ns: u64,
+}
+impl TcpGuard {
+    pub const fn new(cookie: u64, state: u64, owner: u64) -> Self {
+        Self {
+            state_cookie: (cookie << 2) | state,
+            owner,
+            target: DIRECT,
+            rule_id: RECOVERED_RULE,
+            generation: 0,
+            last_seen_ns: 0,
+        }
+    }
+    pub const fn for_flow(flow: FlowEntry, state: u64, owner: u64) -> Self {
+        Self {
+            state_cookie: (flow.cookie << 2) | state,
+            owner,
+            target: flow.target,
+            rule_id: flow.rule_id,
+            generation: flow.generation,
+            last_seen_ns: flow.last_seen_ns,
+        }
+    }
+    pub const fn recovery(self) -> FlowEntry {
+        FlowEntry {
+            target: self.target,
+            rule_id: self.rule_id,
+            generation: self.generation,
+            last_seen_ns: self.last_seen_ns,
+            cookie: self.cookie(),
+        }
+    }
+    pub const fn cookie(self) -> u64 {
+        self.state_cookie >> 2
+    }
+    pub const fn state(self) -> u64 {
+        self.state_cookie & 3
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GuardMeta {
+    pub next_cookie: u64,
+    pub next_owner: u64,
+}
+pub const CONTROL_INVALIDATE: u32 = 1;
+pub const CONTROL_RESERVE: u32 = 2;
+pub const CONTROL_CLOSE: u32 = 3;
+pub const CONTROL_RECOVER: u32 = 4;
+pub const CONTROL_RECLAIM: u32 = 5;
+pub const CONTROL_OWNER: u32 = 6;
+pub const CONTROL_REGISTER: u32 = 7;
+pub const CONTROL_RECLAIM_SESSION: u32 = 8;
+pub const CONTROL_UNREGISTER: u32 = 9;
+pub const CONTROL_EVICT: u32 = 10;
+pub const CONTROL_CANCEL: u32 = 11;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlowCommand {
+    pub key: FlowKey,
+    pub cookie: u64,
+    pub owner: u64,
+    pub previous_owner: u64,
+    pub operation: u32,
+    pub _pad: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,11 +372,15 @@ mod pod {
     // Every ABI structure above has explicit padding and only POD fields.
     unsafe impl aya::Pod for super::DnsEntry {}
     unsafe impl aya::Pod for super::CidrEntry {}
+    unsafe impl aya::Pod for super::LocalTcpKey {}
     unsafe impl aya::Pod for super::FlowKey {}
     unsafe impl aya::Pod for super::FlowEntry {}
     unsafe impl aya::Pod for super::Config {}
     unsafe impl aya::Pod for super::StatsKey {}
     unsafe impl aya::Pod for super::Stats {}
+    unsafe impl aya::Pod for super::TcpGuard {}
+    unsafe impl aya::Pod for super::GuardMeta {}
+    unsafe impl aya::Pod for super::FlowCommand {}
 }
 
 #[cfg(test)]
@@ -244,11 +389,41 @@ mod tests {
     #[test]
     fn abi_has_no_implicit_padding() {
         assert_eq!(core::mem::size_of::<DnsEntry>(), 16);
+        assert_eq!(core::mem::size_of::<CidrEntry>(), 8);
         assert_eq!(core::mem::size_of::<FlowKey>(), 16);
-        assert_eq!(core::mem::size_of::<FlowEntry>(), 16);
+        assert_eq!(core::mem::size_of::<LocalTcpKey>(), 8);
+        assert_eq!(core::mem::size_of::<FlowEntry>(), 24);
         assert_eq!(core::mem::size_of::<Config>(), 24);
         assert_eq!(core::mem::offset_of!(DnsEntry, expire_ns), 8);
-        assert_eq!(core::mem::size_of::<StatsKey>(), 4);
+        assert_eq!(core::mem::size_of::<StatsKey>(), 8);
+        assert_eq!(core::mem::size_of::<TcpGuard>(), 32);
+        assert_eq!(core::mem::size_of::<FlowCommand>(), 48);
+        assert_eq!(core::mem::offset_of!(FlowEntry, cookie), 16);
+    }
+    #[test]
+    fn termination_guard_encoding_preserves_full_cookie_and_owner() {
+        for cookie in [1, 19, COOKIE_MAX] {
+            for state in [GUARD_TERMINATING, GUARD_CLOSED, GUARD_RELEASED] {
+                let guard = TcpGuard::new(cookie, state, 82);
+                assert_eq!(
+                    (guard.cookie(), guard.state(), guard.owner),
+                    (cookie, state, 82)
+                );
+            }
+        }
+        let old = StatsKey {
+            generation: 8,
+            rule_id: 3,
+            target: 2,
+        };
+        let current = StatsKey {
+            generation: 9,
+            ..old
+        };
+        assert_ne!(
+            old, current,
+            "old FLOW counters must not alias a reindexed rule"
+        );
     }
     #[test]
     fn dns_ttl_then_cidr_then_match() {
@@ -262,6 +437,7 @@ mod tests {
         let cidr = CidrEntry {
             target: DIRECT,
             rule_id: 3,
+            generation: 8,
         };
         assert_eq!(new_flow(config, Some(dns), Some(cidr), 9).target, 2);
         assert_eq!(new_flow(config, Some(dns), Some(cidr), 10).target, DIRECT);
@@ -270,6 +446,29 @@ mod tests {
             (default.target, default.rule_id, default.generation),
             (REJECT, 5, 8)
         );
+    }
+    #[test]
+    fn classification_generation_comes_from_matched_entry_during_publication() {
+        let old_config = Config {
+            generation: 3,
+            default_target: DIRECT,
+            ..Config::default()
+        };
+        let new_dns = DnsEntry::new_at_generation(2, 7, 100, 4);
+        let new_cidr = CidrEntry {
+            target: 2,
+            rule_id: 8,
+            generation: 4,
+        };
+        assert_eq!(new_flow(old_config, Some(new_dns), None, 1).generation, 4);
+        assert_eq!(new_flow(old_config, None, Some(new_cidr), 1).generation, 4);
+        let next_config = Config {
+            generation: 4,
+            ..old_config
+        };
+        let old_dns = DnsEntry::new_at_generation(2, 1, 100, 3);
+        assert_eq!(new_flow(next_config, Some(old_dns), None, 1).generation, 3);
+        assert_eq!(new_flow(next_config, None, None, 1).generation, 4);
     }
     #[test]
     fn fixed_flows_do_not_reclassify_when_rules_change() {
@@ -365,7 +564,7 @@ mod tests {
         let proxy = recover_flow(config, Some(group_socket_mark(7)), 123);
         assert_eq!(
             (proxy.target, proxy.rule_id, proxy.generation),
-            (7, RECOVERED_RULE, 4)
+            (7, RECOVERED_RULE, 0)
         );
         let direct = recover_flow(config, None, 123);
         assert_eq!(direct.target, DIRECT);
@@ -378,5 +577,27 @@ mod tests {
         assert!(flow.expired(packet::UDP, 380, 1000, 180));
         assert!(!flow.expired(packet::TCP, 1199, 1000, 180));
         assert!(flow.expired(packet::TCP, 1200, 1000, 180));
+    }
+    #[test]
+    fn flow_lock_bucket_is_shared_and_bounded() {
+        let key = FlowKey {
+            saddr: ipv4_key([10, 88, 0, 2]),
+            daddr: ipv4_key([10, 99, 0, 2]),
+            sport: 55000,
+            dport: 8080,
+            proto: packet::TCP,
+            _pad: [0; 3],
+        };
+        assert_eq!(flow_lock_index(key), flow_lock_index(key));
+        for port in 0..=u16::MAX {
+            assert!(flow_lock_index(FlowKey { sport: port, ..key }) < FLOW_LOCK_BUCKETS);
+        }
+        assert_ne!(
+            flow_lock_index(key),
+            flow_lock_index(FlowKey {
+                proto: packet::UDP,
+                ..key
+            })
+        );
     }
 }

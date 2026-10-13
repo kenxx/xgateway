@@ -1,5 +1,10 @@
 //! DHCPv4 for the configured LAN. Leases become visible only after SQLite commits.
 
+mod control;
+mod persistence;
+pub use control::*;
+pub use persistence::RevokeEffect;
+
 use crate::{
     config::{DhcpConfig, LanConfig},
     store::{Lease, Store, normalize_mac},
@@ -14,6 +19,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -42,6 +48,9 @@ pub struct LeaseManager {
     leases: HashMap<String, Lease>,
     offers: HashMap<String, Offer>,
     declined: HashMap<Ipv4Addr, i64>,
+    identities: HashMap<String, LeaseIdentity>,
+    guards: HashMap<String, RevocationGuard>,
+    clock: Arc<dyn DhcpClock>,
 }
 
 impl LeaseManager {
@@ -55,7 +64,7 @@ impl LeaseManager {
         store: Store,
         now: i64,
     ) -> Result<Self> {
-        Self::restore(config, lan, store, now, None).await
+        Self::restore(config, lan, store, now, None, Arc::new(SystemDhcpClock)).await
     }
 
     async fn restore(
@@ -64,6 +73,7 @@ impl LeaseManager {
         store: Store,
         now: i64,
         previous: Option<&Self>,
+        clock: Arc<dyn DhcpClock>,
     ) -> Result<Self> {
         let lease_seconds =
             u32::try_from(config.lease.as_secs()).context("DHCP lease exceeds u32 seconds")?;
@@ -95,8 +105,10 @@ impl LeaseManager {
                 bail!("invalid or duplicate DHCP reservation");
             }
         }
+        store.initialize_dhcp_control().await?;
+        let current_clock = clock.sample()?;
         let mut manager = Self {
-            store,
+            store: store.clone(),
             subnet,
             server,
             range: config.range,
@@ -105,7 +117,40 @@ impl LeaseManager {
             leases: HashMap::new(),
             offers: HashMap::new(),
             declined: HashMap::new(),
+            identities: store.dhcp_identities().await?.into_iter().collect(),
+            guards: HashMap::new(),
+            clock,
         };
+        for mut guard in store.dhcp_guards().await? {
+            if guard.boot_id != current_clock.boot_id {
+                let remaining = if current_clock.utc_trusted {
+                    guard
+                        .hold_until
+                        .saturating_sub(current_clock.unix_seconds)
+                        .max(0)
+                } else {
+                    i64::from(guard.lease_duration) + 60
+                };
+                guard.boot_id = current_clock.boot_id.clone();
+                guard.deadline_ms = current_clock
+                    .boottime_ms
+                    .checked_add(
+                        remaining
+                            .checked_mul(1000)
+                            .context("DHCP guard duration overflow")?,
+                    )
+                    .context("DHCP guard deadline overflow")?;
+                if !current_clock.utc_trusted {
+                    guard.hold_until = current_clock.unix_seconds.saturating_add(remaining);
+                    guard.degraded = true;
+                }
+                store.persist_dhcp_guard(guard.clone()).await?;
+            }
+            if guard.active(&current_clock) {
+                manager.guards.insert(guard.lease_id.clone(), guard);
+            }
+        }
+        store.expire_dhcp_guards(current_clock.clone()).await?;
         for lease in manager.store.load_leases(now).await? {
             // During a live refresh, withdrawn leases still occupy their address until
             // expiry/release. A newly configured reservation must not duplicate an active client.
@@ -116,9 +161,27 @@ impl LeaseManager {
                     .is_some_and(|old| old.ip == lease.ip && old.expires_at > now)
             });
             if manager.allowed(&lease.mac, lease.ip) || previously_active {
+                if !manager.identities.contains_key(&lease.mac) {
+                    let remaining = lease.expires_at.saturating_sub(now).max(0);
+                    let identity = LeaseIdentity {
+                        lease_id: new_lease_id(),
+                        client_fingerprint: "mac-only".into(),
+                        granted_at: lease.updated_at,
+                        boot_id: current_clock.boot_id.clone(),
+                        ack_deadline_ms: current_clock
+                            .boottime_ms
+                            .saturating_add(remaining.saturating_mul(1000)),
+                        ack_expires_at: lease.expires_at,
+                        lease_duration: u32::try_from(remaining).unwrap_or(u32::MAX),
+                    };
+                    store
+                        .persist_dhcp_identity(lease.mac.clone(), identity.clone())
+                        .await?;
+                    manager.identities.insert(lease.mac.clone(), identity);
+                }
                 manager.leases.insert(lease.mac.clone(), lease);
             } else {
-                manager.store.delete_lease(&lease.mac).await?;
+                manager.store.release_dhcp_lease(&lease.mac).await?;
             }
         }
         if let Some(previous) = previous {
@@ -134,6 +197,9 @@ impl LeaseManager {
                 }
             }
         }
+        manager
+            .identities
+            .retain(|mac, _| manager.leases.contains_key(mac));
         Ok(manager)
     }
 
@@ -141,7 +207,15 @@ impl LeaseManager {
         if lan.address != self.subnet {
             bail!("changing the DHCP LAN address requires restarting the service");
         }
-        Self::restore(config, lan, self.store.clone(), now, Some(self)).await
+        Self::restore(
+            config,
+            lan,
+            self.store.clone(),
+            now,
+            Some(self),
+            self.clock.clone(),
+        )
+        .await
     }
 
     pub fn active_leases(&self, now: i64) -> usize {
@@ -153,6 +227,11 @@ impl LeaseManager {
 
     fn cleanup(&mut self, now: i64) {
         self.leases.retain(|_, lease| lease.expires_at > now);
+        self.identities
+            .retain(|mac, _| self.leases.contains_key(mac));
+        if let Ok(clock) = self.clock.sample() {
+            self.guards.retain(|_, guard| guard.active(&clock));
+        }
         self.offers.retain(|_, offer| offer.expires_at > now);
         self.declined.retain(|_, until| *until > now);
     }
@@ -175,6 +254,7 @@ impl LeaseManager {
 
     fn available(&self, mac: &str, ip: Ipv4Addr) -> bool {
         self.allowed(mac, ip)
+            && !self.guards.values().any(|guard| guard.ip == ip)
             && !self.declined.contains_key(&ip)
             && !self
                 .leases
@@ -298,15 +378,27 @@ impl LeaseManager {
             Some(DhcpOption::ServerIdentifier(ip)) => Some(*ip),
             _ => None,
         };
+        let guards_before = self.guards.len();
         self.cleanup(now);
+        if self.guards.len() != guards_before {
+            self.store.expire_dhcp_guards(self.clock.sample()?).await?;
+        }
         if server_id.is_some_and(|ip| ip != self.server) {
             if *kind == MessageType::Request {
                 self.offers.remove(&mac);
             }
             return Ok(None);
         }
+        let fingerprint = client_fingerprint(request);
+        let identity_matches = self
+            .identities
+            .get(&mac)
+            .is_none_or(|identity| identity.client_fingerprint == fingerprint);
         match kind {
             MessageType::Discover => {
+                if !identity_matches {
+                    return Ok(None);
+                }
                 if !request.ciaddr().is_unspecified() {
                     return Ok(None);
                 }
@@ -350,7 +442,7 @@ impl LeaseManager {
                 } else {
                     owns_lease || reserved
                 };
-                if !self.available(&mac, ip) || !valid_state {
+                if !identity_matches || !self.available(&mac, ip) || !valid_state {
                     // RFC 2131 INIT-REBOOT: an unknown but in-subnet client receives silence.
                     if !selecting && !renewing && self.available(&mac, ip) && !valid_state {
                         return Ok(None);
@@ -378,7 +470,34 @@ impl LeaseManager {
                         .checked_add(i64::from(self.lease_seconds))
                         .context("DHCP lease timestamp overflow")?,
                 };
-                self.store.upsert_lease(&lease).await?;
+                let clock = self.clock.sample()?;
+                let previous = self.identities.get(&mac).filter(|_| owns_lease);
+                let ack_deadline = clock
+                    .boottime_ms
+                    .checked_add(i64::from(self.lease_seconds) * 1000)
+                    .context("ACK deadline overflow")?;
+                let identity = LeaseIdentity {
+                    lease_id: previous
+                        .map(|v| v.lease_id.clone())
+                        .unwrap_or_else(new_lease_id),
+                    client_fingerprint: fingerprint,
+                    granted_at: previous.map(|v| v.granted_at).unwrap_or(now),
+                    boot_id: clock.boot_id.clone(),
+                    ack_deadline_ms: previous
+                        .filter(|v| v.boot_id == clock.boot_id)
+                        .map(|v| v.ack_deadline_ms.max(ack_deadline))
+                        .unwrap_or(ack_deadline),
+                    ack_expires_at: previous
+                        .map(|v| v.ack_expires_at.max(lease.expires_at))
+                        .unwrap_or(lease.expires_at),
+                    lease_duration: previous
+                        .map(|v| v.lease_duration.max(self.lease_seconds))
+                        .unwrap_or(self.lease_seconds),
+                };
+                self.store
+                    .commit_dhcp_ack(lease.clone(), identity.clone(), clock.boottime_ms)
+                    .await?;
+                self.identities.insert(mac.clone(), identity);
                 self.leases.insert(mac.clone(), lease);
                 self.offers.remove(&mac);
                 Ok(Some(self.reply(request, MessageType::Ack, ip, true)))
@@ -387,13 +506,15 @@ impl LeaseManager {
                 if server_id != Some(self.server) || requested.is_some() {
                     return Ok(None);
                 }
-                if self
-                    .leases
-                    .get(&mac)
-                    .is_some_and(|lease| lease.ip == request.ciaddr())
+                if identity_matches
+                    && self
+                        .leases
+                        .get(&mac)
+                        .is_some_and(|lease| lease.ip == request.ciaddr())
                 {
-                    self.store.delete_lease(&mac).await?;
+                    self.store.release_dhcp_lease(&mac).await?;
                     self.leases.remove(&mac);
+                    self.identities.remove(&mac);
                     self.offers.remove(&mac);
                 }
                 Ok(None)
@@ -402,11 +523,11 @@ impl LeaseManager {
                 if server_id != Some(self.server) || !request.ciaddr().is_unspecified() {
                     return Ok(None);
                 }
-                if let Some(ip) = requested {
+                if let Some(ip) = requested.filter(|_| identity_matches) {
                     let owns_lease = self.leases.get(&mac).is_some_and(|lease| lease.ip == ip);
                     let owns_offer = self.offers.get(&mac).is_some_and(|offer| offer.ip == ip);
                     if owns_lease || owns_offer {
-                        self.store.delete_lease(&mac).await?;
+                        self.store.release_dhcp_lease(&mac).await?;
                         self.leases.remove(&mac);
                         self.offers.remove(&mac);
                         self.declined
@@ -440,6 +561,7 @@ impl LeaseManager {
 pub struct DhcpService {
     interface: String,
     manager: LeaseManager,
+    management: Option<mpsc::Receiver<DhcpControl>>,
 }
 
 /// An acknowledged configuration change used by the runtime's staged reload.
@@ -454,7 +576,15 @@ impl DhcpService {
         Ok(Self {
             interface: lan.interface.clone(),
             manager: LeaseManager::new(config, lan, store).await?,
+            management: None,
         })
+    }
+
+    /// The receiver stays with the socket owner, including ACK send and SQLite commit.
+    pub fn management_handle(&mut self) -> DhcpHandle {
+        let (sender, receiver) = mpsc::channel(64);
+        self.management = Some(receiver);
+        DhcpHandle { sender }
     }
 
     /// Bind before tc is attached. Call `serve` once all listeners are ready.
@@ -518,6 +648,14 @@ impl DhcpService {
             tokio::select! {
                 biased;
                 changed = shutdown.changed() => { if changed.is_err() || *shutdown.borrow() { return Ok(()); } }
+                control = next_control(&mut self.management) => {
+                    if let Some(control)=control {
+                        match control {
+                            DhcpControl::Snapshot {limit,result} => { let _=result.send(self.manager.view(limit)); }
+                            DhcpControl::Revoke {mac,expected,effect,result} => { let outcome=self.manager.revoke_with_effect(&mac,&expected,effect).await; let _=result.send(outcome); }
+                        }
+                    }
+                }
                 command = next_command(&mut commands) => {
                     if let Some(command) = command {
                         // A timed-out reload drops its result receiver; it must not apply later.
@@ -572,7 +710,7 @@ impl DhcpService {
                             let payload = encode_packet(&response)?;
                             let destination = test_port.map(|port| SocketAddr::new(source.ip(), port))
                                 .unwrap_or_else(|| response_destination(&request, &response));
-                            if let Err(error) = socket.send_to(&payload, destination).await { tracing::warn!(%error, %destination, "DHCP reply failed"); }
+                            match tokio::time::timeout(std::time::Duration::from_secs(5),socket.send_to(&payload,destination)).await { Ok(Ok(_))=>{}, Ok(Err(error))=>tracing::warn!(%error,%destination,"DHCP reply failed"),Err(_)=>tracing::warn!(%destination,"DHCP reply send timed out; intent remains reserved") }
                         }
                         Ok(None) => {}
                         Err(error) => { tracing::error!(%error, "DHCP request failed; no reply sent"); }
@@ -580,6 +718,18 @@ impl DhcpService {
                 }
             }
         }
+    }
+}
+
+async fn next_control(commands: &mut Option<mpsc::Receiver<DhcpControl>>) -> Option<DhcpControl> {
+    let Some(receiver) = commands.as_mut() else {
+        return std::future::pending().await;
+    };
+    if let Some(command) = receiver.recv().await {
+        Some(command)
+    } else {
+        *commands = None;
+        None
     }
 }
 

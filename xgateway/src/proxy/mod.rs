@@ -1,11 +1,19 @@
 //! Per-group transparent TCP/UDP relay. Node selection happens only once when
 //! creating a flow; each task retains its selected node and group generation.
 mod client;
+mod sessions;
 mod traffic;
 mod transparent;
 mod transport;
 
 pub use client::{SsClient, SsStream, SsUdpSession};
+pub use sessions::{
+    AttributedSessionCountersSnapshot, BatchReservation, FlowControl, FlowIdentity,
+    SessionAttribution, SessionCountersSnapshot, SessionLookupError, SessionProtocol,
+    SessionRegistry, SessionScan, SessionSnapshot, SessionState, TerminationResult, UnmanagedFlows,
+    node_definition_id,
+};
+use sessions::{SessionHandle, SessionTask};
 pub use traffic::{TrafficSnapshot, traffic_snapshot};
 pub use transport::{ProxyDnsTransport, ProxyDownloader, SsHealthProbe};
 
@@ -21,7 +29,7 @@ use std::{
 };
 use tokio::{
     io::copy_bidirectional,
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::{mpsc, watch},
     task::JoinSet,
     time::{Instant, interval, sleep_until},
@@ -36,6 +44,7 @@ const MAX_TCP_CONNECTIONS: usize = 16_384;
 pub struct SelectedNode {
     pub node: Arc<NodeConfig>,
     pub groups: Arc<GroupManager>,
+    pub attribution: SessionAttribution,
 }
 pub trait NodeSelector: Send + Sync {
     fn udp_idle(&self) -> Option<Duration> {
@@ -47,6 +56,26 @@ pub trait NodeSelector: Send + Sync {
         client: SocketAddr,
         destination: SocketAddr,
     ) -> Result<SelectedNode>;
+    fn select_flow(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        destination: SocketAddr,
+        _protocol: SessionProtocol,
+    ) -> Result<SelectedNode> {
+        self.select(group, client, destination)
+    }
+    /// Diagnostics require an independent scheduler snapshot. Implementations
+    /// must explicitly provide this; falling back to select would mutate live
+    /// round robin and could publish passive health observations.
+    fn select_preview(
+        &self,
+        _group: &str,
+        _client: SocketAddr,
+        _destination: SocketAddr,
+    ) -> Result<SelectedNode> {
+        bail!("diagnostic_transport_unavailable")
+    }
     fn select_hostname(
         &self,
         group: &str,
@@ -81,7 +110,16 @@ impl NodeSelector for StaticSelector {
         Ok(SelectedNode {
             node: self.0.select_node(group, client, destination, None)?,
             groups: self.0.clone(),
+            attribution: SessionAttribution::default(),
         })
+    }
+    fn select_preview(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        destination: SocketAddr,
+    ) -> Result<SelectedNode> {
+        StaticSelector(Arc::new(self.0.diagnostic_clone())).select(group, client, destination)
     }
     fn select_hostname(
         &self,
@@ -98,6 +136,7 @@ impl NodeSelector for StaticSelector {
                 .0
                 .select_node(group, client, Ipv4Addr::UNSPECIFIED, Some(hostname))?,
             groups: self.0.clone(),
+            attribution: SessionAttribution::default(),
         })
     }
 }
@@ -129,6 +168,8 @@ pub struct ProxyServer {
     selector: Arc<dyn NodeSelector>,
     ss: SsClient,
     udp_idle: Duration,
+    registry: Arc<SessionRegistry>,
+    flow_control: Arc<dyn FlowControl>,
 }
 impl ProxyServer {
     pub async fn bind(
@@ -137,6 +178,27 @@ impl ProxyServer {
         bind: SocketAddr,
         selector: Arc<dyn NodeSelector>,
         udp_idle: Duration,
+    ) -> Result<Self> {
+        Self::bind_managed(
+            group_name,
+            target,
+            bind,
+            selector,
+            udp_idle,
+            SessionRegistry::new(format!("inst{:016x}", rand::random::<u64>())),
+            Arc::new(UnmanagedFlows),
+        )
+        .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn bind_managed(
+        group_name: String,
+        target: u16,
+        bind: SocketAddr,
+        selector: Arc<dyn NodeSelector>,
+        udp_idle: Duration,
+        registry: Arc<SessionRegistry>,
+        flow_control: Arc<dyn FlowControl>,
     ) -> Result<Self> {
         if xgateway_common::target_group(target).is_none() || udp_idle.is_zero() {
             bail!("invalid group target or UDP timeout")
@@ -152,6 +214,8 @@ impl ProxyServer {
             selector,
             ss: SsClient::default(),
             udp_idle,
+            registry,
+            flow_control,
         })
     }
     pub fn local_addr(&self) -> Result<SocketAddr> {
@@ -174,37 +238,40 @@ impl ProxyServer {
             tokio::select! {
                 changed = shutdown.changed() => {if changed.is_err() || *shutdown.borrow() {break}},
                 accepted = self.tcp.accept(), if tcp_tasks.len() < MAX_TCP_CONNECTIONS => {
-                    let (mut stream, client) = accepted?;
+                    let (stream, client) = accepted?;
                     let destination = match transparent::original_tcp_destination(&stream, self.target) {
                         Ok(destination) => destination,
                         Err(error) => {tracing::warn!(%error, "discard TCP connection without original destination"); continue}
                     };
-                    let selected = match self.selector.select(&self.group, client, destination) {
+                    let selected = match self.selector.select_flow(&self.group, client, destination, SessionProtocol::Tcp) {
                         Ok(selected) => selected,
                         Err(error) => {tracing::warn!(group=%self.group,%error,"cannot select TCP node"); continue}
                     };
+                    let owner = match self.registry.register(SessionProtocol::Tcp, client, destination, self.target,
+                        &self.group, &selected.node, selected.attribution.clone(), self.flow_control.clone()) {
+                        Ok(owner) => owner,
+                        Err(error) => {tracing::warn!(%error, "cannot register TCP proxy session"); continue}
+                    };
+                    let handle = owner.handle();
+                    let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
                     let traffic = Traffic::selected(&self.group, &selected.node.name);
                     let ss = self.ss.clone();
+                    let session=SessionTask::new(owner,tcp_session(stream, destination, selected, ss, traffic, handle));
                     tcp_tasks.spawn(async move {
-                        let upstream = match ss.connect(&selected.node, destination.into()).await {
-                            Ok(upstream) => {selected.groups.passive_success(&selected.node.name); upstream},
-                            Err(error) => {selected.groups.passive_failure(&selected.node.name); tracing::debug!(node=%selected.node.name,%error,"TCP proxy connection failed"); return}
-                        };
-                        let mut upstream = CountingStream::new(upstream, traffic);
-                        // A downstream RST or normal application failure must
-                        // not mark an otherwise reachable shared node unhealthy.
-                        if let Err(error) = copy_bidirectional(&mut stream, &mut upstream).await {tracing::debug!(node=%selected.node.name,%error,"TCP proxy connection ended")}
+                        if let Err(error) = session.run().await {
+                            tracing::debug!(%error, "TCP proxy session ended");
+                        }
                     });
                 },
                 packet = self.udp.recv() => {
                     let packet = match packet {Ok(packet) => packet, Err(error) => {tracing::debug!(%error,"discard invalid original-destination datagram"); continue}};
-                    dispatch_udp(packet, &self.group, self.selector.clone(), &self.ss, self.udp_idle, replies.clone(), &mut sessions, &mut udp_tasks);
+                    dispatch_udp_managed(packet, &self.group, self.target, self.selector.clone(), &self.ss, self.udp_idle, replies.clone(), &mut sessions, &mut udp_tasks, Some(self.registry.clone()), self.flow_control.clone());
                 },
                 Some(joined) = tcp_tasks.join_next(), if !tcp_tasks.is_empty() => {if let Err(error) = joined {tracing::warn!(%error,"TCP proxy task failed")}},
                 Some(joined) = udp_tasks.join_next(), if !udp_tasks.is_empty() => {
                     match joined {Ok((key, sender)) => {if sessions.get(&key).is_some_and(|current|current.sender.same_channel(&sender)) {sessions.remove(&key);}}, Err(error) => {if !error.is_cancelled() {tracing::warn!(%error,"UDP proxy task failed")}}}
                 },
-                _ = cleanup.tick() => {replies.prune(); sessions.retain(|_, association| !association.sender.is_closed());}
+                _ = cleanup.tick() => {replies.prune(); sessions.retain(|_, association| !association.sender.is_closed()); self.registry.prune();}
             }
         }
         tcp_tasks.abort_all();
@@ -215,11 +282,44 @@ impl ProxyServer {
     }
 }
 
+async fn tcp_session(
+    mut stream: TcpStream,
+    destination: SocketAddr,
+    selected: SelectedNode,
+    ss: SsClient,
+    traffic: Arc<Traffic>,
+    handle: SessionHandle,
+) -> Result<()> {
+    // Cancellation drops the downstream with linger zero, attempting an RST.
+    // A normally completed relay restores the default close behavior.
+    let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
+    let upstream = match ss.connect(&selected.node, destination.into()).await {
+        Ok(upstream) => {
+            selected.groups.passive_success(&selected.node.name);
+            upstream
+        }
+        Err(error) => {
+            selected.groups.passive_failure(&selected.node.name);
+            handle.begin_closing();
+            return Err(error);
+        }
+    };
+    handle.active();
+    let closing = handle.clone();
+    let mut upstream = CountingStream::with_session(upstream, traffic, handle);
+    // Downstream application failures do not make a shared node unhealthy.
+    let result = copy_bidirectional(&mut stream, &mut upstream).await;
+    closing.begin_closing();
+    let _ = socket2::SockRef::from(&stream).set_linger(None);
+    result.map(|_| ()).map_err(Into::into)
+}
+
 type UdpKey = (SocketAddr, SocketAddr);
 struct UdpAssociation {
     sender: mpsc::Sender<Vec<u8>>,
     last_client: Arc<Mutex<Instant>>,
     abort: tokio::task::AbortHandle,
+    handle: Option<SessionHandle>,
 }
 fn udp_idle(selector: &dyn NodeSelector, fallback: Duration) -> Duration {
     selector
@@ -227,6 +327,7 @@ fn udp_idle(selector: &dyn NodeSelector, fallback: Duration) -> Duration {
         .filter(|idle| !idle.is_zero())
         .unwrap_or(fallback)
 }
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn dispatch_udp(
     packet: OriginalDatagram,
@@ -238,11 +339,45 @@ fn dispatch_udp(
     sessions: &mut HashMap<UdpKey, UdpAssociation>,
     tasks: &mut JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
 ) {
+    dispatch_udp_managed(
+        packet,
+        group,
+        xgateway_common::group_target(0),
+        selector,
+        ss,
+        idle,
+        replies,
+        sessions,
+        tasks,
+        None,
+        Arc::new(UnmanagedFlows),
+    );
+}
+#[allow(clippy::too_many_arguments)]
+fn dispatch_udp_managed(
+    packet: OriginalDatagram,
+    group: &str,
+    target: u16,
+    selector: Arc<dyn NodeSelector>,
+    ss: &SsClient,
+    idle: Duration,
+    replies: Arc<dyn UdpReplies>,
+    sessions: &mut HashMap<UdpKey, UdpAssociation>,
+    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
+    registry: Option<Arc<SessionRegistry>>,
+    flow_control: Arc<dyn FlowControl>,
+) {
     let key = (packet.client, packet.destination);
     let current_idle = udp_idle(&*selector, idle);
     if let Some(association) = sessions.get(&key) {
         let mut last_client = association.last_client.lock().unwrap();
-        if !association.sender.is_closed() && last_client.elapsed() < current_idle {
+        if !association.sender.is_closed()
+            && last_client.elapsed() < current_idle
+            && association
+                .handle
+                .as_ref()
+                .is_none_or(SessionHandle::accepting_current_flow)
+        {
             // FLOW uses client ingress last_seen. Refresh at listener receipt,
             // even when a full actor queue causes this datagram to be dropped.
             *last_client = Instant::now();
@@ -259,13 +394,39 @@ fn dispatch_udp(
         tracing::warn!("UDP session limit reached");
         return;
     }
-    let selected = match selector.select(group, packet.client, packet.destination) {
+    let selected = match selector.select_flow(
+        group,
+        packet.client,
+        packet.destination,
+        SessionProtocol::Udp,
+    ) {
         Ok(selected) => selected,
         Err(error) => {
             tracing::debug!(%error,"cannot select UDP node");
             return;
         }
     };
+    let owner = if let Some(registry) = registry {
+        match registry.register(
+            SessionProtocol::Udp,
+            key.0,
+            key.1,
+            target,
+            group,
+            &selected.node,
+            selected.attribution.clone(),
+            flow_control,
+        ) {
+            Ok(owner) => Some(owner),
+            Err(error) => {
+                tracing::debug!(%error, "cannot register UDP association");
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let handle = owner.as_ref().map(|owner| owner.handle());
     let traffic = Traffic::selected(group, &selected.node.name);
     let (sender, receiver) = mpsc::channel(128);
     let _ = sender.try_send(packet.packet);
@@ -273,8 +434,9 @@ fn dispatch_udp(
     let actor_activity = last_client.clone();
     let actor_sender = sender.clone();
     let ss = ss.clone();
+    let actor_handle = handle.clone();
     let abort = tasks.spawn(async move {
-        if let Err(error) = udp_session(
+        let io = udp_session(
             key,
             selected,
             ss,
@@ -284,9 +446,14 @@ fn dispatch_udp(
             traffic,
             selector,
             actor_activity,
-        )
-        .await
-        {
+            actor_handle,
+        );
+        let result = if let Some(owner) = owner {
+            SessionTask::new(owner, io).run().await
+        } else {
+            io.await
+        };
+        if let Err(error) = result {
             tracing::debug!(%error,"UDP proxy session ended")
         }
         (key, actor_sender)
@@ -297,6 +464,7 @@ fn dispatch_udp(
             sender,
             last_client,
             abort,
+            handle,
         },
     );
 }
@@ -312,6 +480,7 @@ async fn udp_session(
     traffic: Arc<Traffic>,
     selector: Arc<dyn NodeSelector>,
     last_client: Arc<Mutex<Instant>>,
+    handle: Option<SessionHandle>,
 ) -> Result<()> {
     let mut session = match ss.udp(&selected.node, key.1.into()).await {
         Ok(session) => session,
@@ -320,6 +489,9 @@ async fn udp_session(
             return Err(error);
         }
     };
+    if let Some(handle) = &handle {
+        handle.active();
+    }
     let receiver = session.receiver();
     let mut buffer = vec![0; 65_536];
     let mut config_poll = interval(Duration::from_secs(1));
@@ -339,15 +511,19 @@ async fn udp_session(
             _ = config_poll.tick() => {},
             packet = incoming.recv() => {
                 let Some(packet) = packet else {break};
+                if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
                 if let Err(error) = session.send(&packet).await {selected.groups.passive_failure(&selected.node.name); return Err(error)}
                 traffic.record_upload(packet.len());
+                if let Some(handle) = &handle { handle.upload(packet.len()); }
             },
             response = receiver.recv(&mut buffer) => {
                 let (length, control) = response?;
                 if !session.accept_response(&control) {continue}
+                if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
                 selected.groups.passive_success(&selected.node.name);
                 replies.send(key.1, key.0, &buffer[..length]).await?;
                 traffic.record_download(length);
+                if let Some(handle) = &handle { handle.download(length); }
             }
         }
     }

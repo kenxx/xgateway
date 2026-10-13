@@ -31,7 +31,7 @@ pub struct Packet {
 }
 impl Packet {
     pub const fn pure_syn(self) -> bool {
-        self.key.proto == TCP && self.tcp_flags & (SYN | ACK) == SYN
+        self.key.proto == TCP && self.tcp_flags & (SYN | ACK | FIN | RST) == SYN
     }
     pub const fn fin(self) -> bool {
         self.key.proto == TCP && self.tcp_flags & FIN != 0
@@ -173,6 +173,20 @@ mod tests {
         let mut bytes = tcp();
         bytes[47] |= ACK;
         assert!(!parse(bytes.as_slice()).unwrap().pure_syn());
+    }
+    #[test]
+    fn closing_syn_flags_cannot_start_a_new_connection() {
+        for flags in [SYN | FIN, SYN | RST, SYN | FIN | RST, SYN | ACK | RST] {
+            let mut bytes = tcp();
+            bytes[47] = flags;
+            assert!(
+                !parse(bytes.as_slice()).unwrap().pure_syn(),
+                "closing SYN flags {flags:#x} must not release termination protection"
+            );
+        }
+        let mut bytes = tcp();
+        bytes[47] = SYN | 0xc0; // ECN negotiation is a valid initial SYN.
+        assert!(parse(bytes.as_slice()).unwrap().pure_syn());
     }
     #[test]
     fn truncated_and_invalid_ipv4_are_rejected() {

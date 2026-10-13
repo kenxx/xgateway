@@ -1,6 +1,7 @@
 //! Plaintext application traffic, excluding SS framing, DNS lookups used by
 //! the daemon, provider downloads and health probes. Hits count newly selected
 //! transparent TCP connections / UDP associations, including failed connects.
+use super::sessions::SessionHandle;
 use std::{
     collections::BTreeMap,
     io,
@@ -67,10 +68,23 @@ impl Traffic {
 pub(super) struct CountingStream<S> {
     io: S,
     traffic: Arc<Traffic>,
+    session: Option<SessionHandle>,
 }
 impl<S> CountingStream<S> {
+    #[cfg(test)]
     pub fn new(io: S, traffic: Arc<Traffic>) -> Self {
-        Self { io, traffic }
+        Self {
+            io,
+            traffic,
+            session: None,
+        }
+    }
+    pub fn with_session(io: S, traffic: Arc<Traffic>, session: SessionHandle) -> Self {
+        Self {
+            io,
+            traffic,
+            session: Some(session),
+        }
     }
 }
 impl<S: AsyncRead + Unpin> AsyncRead for CountingStream<S> {
@@ -82,7 +96,11 @@ impl<S: AsyncRead + Unpin> AsyncRead for CountingStream<S> {
         let before = buffer.filled().len();
         let result = Pin::new(&mut self.io).poll_read(cx, buffer);
         if let Poll::Ready(Ok(())) = result {
-            self.traffic.record_download(buffer.filled().len() - before)
+            let length = buffer.filled().len() - before;
+            self.traffic.record_download(length);
+            if let Some(session) = &self.session {
+                session.download(length);
+            }
         }
         result
     }
@@ -95,7 +113,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for CountingStream<S> {
     ) -> Poll<io::Result<usize>> {
         let result = Pin::new(&mut self.io).poll_write(cx, buffer);
         if let Poll::Ready(Ok(length)) = result {
-            self.traffic.record_upload(length)
+            self.traffic.record_upload(length);
+            if let Some(session) = &self.session {
+                session.upload(length);
+            }
         }
         result
     }

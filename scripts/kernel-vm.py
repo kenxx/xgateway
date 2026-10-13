@@ -108,7 +108,7 @@ def kernel_modules(host: Path, root: Path) -> list[str]:
     # libcrc32c has an alias-based soft dependency on a CRC32C crypto provider.
     # Load the generic provider explicitly because this small initramfs does
     # not contain a host modprobe daemon or generated module alias database.
-    for name in ["crc32c_generic", "veth", "sch_ingress", "cls_bpf", "8021q", "nf_tables", "nft_ct", "nf_flow_table_inet", "nft_flow_offload", "nft_masq", "nft_chain_nat"]:
+    for name in ["crc32c_generic", "veth", "sch_ingress", "cls_bpf", "8021q", "nf_tables", "nft_ct", "nft_fib", "nft_fib_inet", "nf_flow_table_inet", "nft_flow_offload", "nft_masq", "nft_chain_nat"]:
         add(name)
     return order
 
@@ -158,6 +158,10 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         copy_file(args.integration_binary, root, "app/kernel-flow-tests")
         if shutil.which("strip"):
             subprocess.run(["strip", str(root / "app/kernel-flow-tests")], check=True)
+    if args.api_integration_binary:
+        copy_file(args.api_integration_binary, root, "app/api-tests")
+        if shutil.which("strip"):
+            subprocess.run(["strip", str(root / "app/api-tests")], check=True)
     modules = kernel_modules(host, root)
     commands = [
         "#!/bin/sh", "set -eu", "export PATH=/bin:/sbin",
@@ -177,6 +181,11 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         copy_file(args.daemon, root, "app/xgatewayd")
         if shutil.which("strip"):
             subprocess.run(["strip", str(root / "app/xgatewayd")], check=True)
+        if args.api_integration_binary:
+            commands.extend([
+                "export XGATEWAY_DAEMON_BIN=/app/xgatewayd",
+                "/app/api-tests kernel_management_api --exact --ignored --nocapture --test-threads=1",
+            ])
         config = (REPO / "config.example.yaml").read_text()
         config = config.replace("interface: ens19", "interface: xg-lan").replace("interface: ens18", "interface: xg-wan")
         config = config.replace("/var/lib/xgateway/xgateway.db", "/tmp/xgateway/xgateway.db")
@@ -209,6 +218,7 @@ def main() -> int:
     parser.add_argument("--bpf-object", type=Path, default=REPO / "target/bpfel-unknown-none/release/xgateway-ebpf")
     parser.add_argument("--test-binary", type=Path, help="compiled xgateway library test executable; otherwise Cargo builds it")
     parser.add_argument("--integration-binary", type=Path, help="compiled kernel_flow integration test executable")
+    parser.add_argument("--api-integration-binary", type=Path, help="compiled kernel_api integration test executable")
     parser.add_argument("--daemon", type=Path, help="optional xgatewayd binary for real startup/shutdown network smoke")
     parser.add_argument("--timeout", type=int, default=240, help="guest execution time limit in seconds")
     args = parser.parse_args()
@@ -226,6 +236,12 @@ def main() -> int:
         args.integration_binary = cargo_test_binary("--test", "kernel_flow")
     if args.daemon:
         args.daemon = args.daemon.resolve()
+        if args.api_integration_binary:
+            args.api_integration_binary = args.api_integration_binary.resolve()
+        elif (REPO / "xgateway/tests/kernel_api.rs").is_file():
+            args.api_integration_binary = cargo_test_binary("--test", "kernel_api")
+    elif args.api_integration_binary:
+        parser.error("--api-integration-binary requires --daemon")
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     host = packages(cache)
