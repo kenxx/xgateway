@@ -139,6 +139,14 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         shutil.rmtree(root)
     for directory in ["bin", "sbin", "lib64", "proc", "sys/fs/bpf", "dev", "tmp", "run", "etc", "app"]:
         (root / directory).mkdir(parents=True, exist_ok=True)
+    # dpkg-deb only extracts files; the CA package's postinst does not run.
+    # Build the guest trust bundle from the pinned Debian certificates.
+    certificates = sorted((host / "usr/share/ca-certificates/mozilla").glob("*.crt"))
+    if not certificates:
+        raise RuntimeError("pinned ca-certificates package contains no CA certificates")
+    bundle = root / "etc/ssl/certs/ca-certificates.crt"
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    bundle.write_bytes(b"".join(path.read_bytes().rstrip(b"\n") + b"\n" for path in certificates))
     copy_file(host / "usr/bin/busybox", root, "bin/busybox")
     for command in ["sh", "mount", "mkdir", "insmod", "cat", "echo", "poweroff", "dmesg", "sleep", "sysctl", "kill", "cp", "ls", "timeout", "grep", "tail"]:
         (root / "bin" / command).symlink_to("busybox")
