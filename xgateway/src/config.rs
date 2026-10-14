@@ -16,8 +16,10 @@ use std::path::Path;
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        let mut options = serde_saphyr::Options::default();
-        options.strict_booleans = true;
+        let options = serde_saphyr::options! {
+            strict_booleans: true,
+            duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
+        };
         let config: Self = serde_saphyr::from_str_with_options(text, options)
             .context("invalid YAML configuration")?;
         config.validate()?;

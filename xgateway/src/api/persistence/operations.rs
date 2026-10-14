@@ -282,12 +282,10 @@ pub fn canonical_request_signature(
         .collect::<Vec<_>>();
     query.sort();
     let canonical = json!({"method":method.to_ascii_uppercase(),"path":path,"query":query,"body":canonical_json(body)});
-    format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&canonical).expect("JSON value serialization cannot fail")
-        )
-    )
+    Sha256::digest(serde_json::to_vec(&canonical).expect("JSON value serialization cannot fail"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 fn canonical_json(value: &Value) -> Value {
     match value {

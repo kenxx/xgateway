@@ -129,9 +129,9 @@ impl DnsState {
                 upstream: answer.upstream.clone(),
                 answers: answer
                     .message
-                    .answers()
+                    .answers
                     .iter()
-                    .map(|v| v.data().to_string())
+                    .map(|v| v.data.to_string())
                     .take(256)
                     .collect(),
                 recursion_desired: key.recursion_desired,
@@ -380,14 +380,12 @@ impl DnsState {
             .iter()
             .find(|v| v.name == upstream_name)
             .context("DNS preview upstream missing")?;
-        let mut request = Message::new();
-        request
-            .set_id(rand::random())
-            .set_recursion_desired(true)
-            .add_query(Query::query(
-                Name::from_ascii(format!("{domain}."))?,
-                RecordType::A,
-            ));
+        let mut request = Message::query();
+        request.metadata.recursion_desired = true;
+        request.add_query(Query::query(
+            Name::from_ascii(format!("{domain}."))?,
+            RecordType::A,
+        ));
         let packet = request.to_vec()?;
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut last = anyhow!("DNS preview upstream has no servers");
@@ -399,19 +397,19 @@ impl DnsState {
                     .and_then(|bytes| decode_upstream(&bytes, &request))
                 {
                     Ok(mut answer) => {
-                        if answer.truncated() {
+                        if answer.metadata.truncation {
                             answer = transport
                                 .exchange_preview(server, &upstream.via, packet.clone(), true)
                                 .await
                                 .and_then(|bytes| decode_upstream(&bytes, &request))?;
                         }
-                        if answer.truncated() {
+                        if answer.metadata.truncation {
                             bail!("truncated DNS preview answer");
                         }
                         let mut ips = answer
-                            .answers()
+                            .answers
                             .iter()
-                            .filter_map(|v| match v.data() {
+                            .filter_map(|v| match &v.data {
                                 RData::A(v) => Some(v.0),
                                 _ => None,
                             })

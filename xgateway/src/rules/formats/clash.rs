@@ -56,8 +56,10 @@ pub fn parse_clash(text: &str, behavior: &str) -> Result<RuleSet> {
             || line == "---"
             || line.starts_with('{')
     }) {
-        let mut options = serde_saphyr::Options::default();
-        options.strict_booleans = true;
+        let options = serde_saphyr::options! {
+            strict_booleans: true,
+            duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
+        };
         serde_saphyr::from_str_with_options::<Payload>(text, options)
             .context("invalid Clash YAML payload")?
             .payload

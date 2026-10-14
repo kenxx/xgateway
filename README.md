@@ -132,6 +132,8 @@ sudo target/release/xgatewayctl --url http://127.0.0.1:9091 \
 target/release/xgatewayctl openapi > docs/openapi.json
 ```
 
+`xgatewayctl` 使用 HTTPS 地址时通过系统信任库验证服务器证书；Linux 部署需安装 `ca-certificates`，内部 CA 需加入系统信任库。
+
 写配置后调用 validate，检查 `result` 中的差异和 `restart_required`，再将候选 ID 与基准 generation 传给 `/config/reload`。select PUT/DELETE 同样带页面读到的配置 generation 和 selection revision。完整请求示例见 [API 文档](docs/api-v0.2.md)。
 
 写请求统一返回持久 operation。`wait` 为 0–30 秒；未完成返回 202，终态返回 200，**HTTP 200 仍可能是 `status: failed`**。失败可以同时包含已确认的部分 `result`。客户端断开不取消操作；响应丢失用相同 Idempotency-Key 重试。CLI 对失败 HTTP 或 failed operation 返回非零退出码。

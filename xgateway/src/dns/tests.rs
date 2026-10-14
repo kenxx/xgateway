@@ -64,11 +64,11 @@ impl DnsTransport for MockTransport {
             let request = Message::from_vec(&request)?;
             let mut answer = answer(&request, &self.ips, self.ttl);
             if self.wrong_id {
-                answer.set_id(request.id().wrapping_add(1));
+                answer.metadata.id = request.metadata.id.wrapping_add(1);
             }
             if self.truncated_udp && !tcp {
-                answer.set_truncated(true);
-                answer.answers_mut().clear();
+                answer.metadata.truncation = true;
+                answer.answers.clear();
             }
             Ok(answer.to_vec()?)
         })
@@ -107,18 +107,16 @@ fn snapshot(lines: &[&str]) -> DnsSnapshot {
     }
 }
 fn query(name: &str, kind: RecordType, id: u16) -> Message {
-    let mut message = Message::new();
-    message
-        .set_id(id)
-        .set_recursion_desired(true)
-        .add_query(Query::query(Name::from_ascii(name).unwrap(), kind));
+    let mut message = Message::new(id, MessageType::Query, OpCode::Query);
+    message.metadata.recursion_desired = true;
+    message.add_query(Query::query(Name::from_ascii(name).unwrap(), kind));
     message
 }
 fn answer(request: &Message, ips: &[Ipv4Addr], ttl: u32) -> Message {
     let mut answer = error_response(request, ResponseCode::NoError);
     for ip in ips {
         answer.add_answer(Record::from_rdata(
-            request.query().unwrap().name().clone(),
+            request.queries.first().unwrap().name().clone(),
             ttl,
             RData::A(A(*ip)),
         ));
@@ -151,8 +149,8 @@ async fn each_a_record_uses_ordered_rules_and_is_published_before_response() {
     )
     .unwrap();
     let response = ask(&state, "WWW.EXAMPLE.COM.").await;
-    assert_eq!(response.id(), 321);
-    assert_eq!(response.answers().len(), 2);
+    assert_eq!(response.metadata.id, 321);
+    assert_eq!(response.answers.len(), 2);
     let records = sink.records.lock().unwrap();
     assert_eq!((records[&ips[0]].target, records[&ips[0]].rule_id), (0, 0));
     assert_eq!((records[&ips[1]].target, records[&ips[1]].rule_id), (1, 1));
@@ -177,7 +175,7 @@ async fn cached_answer_survives_rule_reload_and_refreshes_map_with_current_rules
     assert_eq!(state.reverse_records().unwrap()[&ip].expires_at, original);
     assert_eq!(sink.records.lock().unwrap()[&ip].target, 2);
     let response = ask(&state, "example.com").await;
-    assert_eq!(response.answers()[0].ttl(), 110);
+    assert_eq!(response.answers[0].ttl, 110);
     assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
     assert_eq!(sink.writes.load(Ordering::Relaxed), 3);
     assert!(
@@ -234,8 +232,8 @@ async fn map_failure_returns_servfail_and_withholds_answers() {
     )
     .unwrap();
     let answer = ask(&state, "test.example").await;
-    assert_eq!(answer.response_code(), ResponseCode::ServFail);
-    assert!(answer.answers().is_empty());
+    assert_eq!(answer.metadata.response_code, ResponseCode::ServFail);
+    assert!(answer.answers.is_empty());
     assert!(state.reverse_records().unwrap().is_empty());
 }
 
@@ -255,9 +253,9 @@ async fn aaaa_is_noerror_empty_without_upstream_or_map() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(answer.response_code(), ResponseCode::NoError);
-    assert_eq!(answer.id(), 43);
-    assert!(answer.answers().is_empty());
+    assert_eq!(answer.metadata.response_code, ResponseCode::NoError);
+    assert_eq!(answer.metadata.id, 43);
+    assert!(answer.answers.is_empty());
     assert_eq!(transport.calls.load(Ordering::Relaxed), 0);
     assert_eq!(sink.writes.load(Ordering::Relaxed), 0);
 }
@@ -283,7 +281,7 @@ async fn multi_question_formerr_and_malformed_input_rejected() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(response.response_code(), ResponseCode::FormErr);
+    assert_eq!(response.metadata.response_code, ResponseCode::FormErr);
     assert_eq!(transport.calls.load(Ordering::Relaxed), 0);
     assert!(state.query(&[0, 1, 2], false).await.is_err());
 }
@@ -299,7 +297,7 @@ async fn truncated_udp_falls_back_to_tcp_and_checks_transaction() {
         transport.clone(),
     )
     .unwrap();
-    assert_eq!(ask(&state, "example.com").await.answers().len(), 1);
+    assert_eq!(ask(&state, "example.com").await.answers.len(), 1);
     assert_eq!(
         *transport.paths.lock().unwrap(),
         vec![("DIRECT".into(), false), ("DIRECT".into(), true)]
@@ -313,7 +311,7 @@ async fn truncated_udp_falls_back_to_tcp_and_checks_transaction() {
     )
     .unwrap();
     assert_eq!(
-        ask(&state, "example.com").await.response_code(),
+        ask(&state, "example.com").await.metadata.response_code,
         ResponseCode::ServFail
     );
 }
@@ -369,7 +367,7 @@ async fn zero_ttl_is_not_cached_and_expired_cache_queries_upstream() {
 fn negative_cache_uses_soa_minimum_and_direct_server_parsing() {
     let request = query("missing.test", RecordType::A, 1);
     let mut response = error_response(&request, ResponseCode::NXDomain);
-    response.add_name_server(Record::from_rdata(
+    response.add_authority(Record::from_rdata(
         Name::from_ascii("test").unwrap(),
         300,
         RData::SOA(SOA::new(
@@ -458,7 +456,10 @@ async fn real_udp_and_tcp_forwarding_and_reusable_downstream_tcp() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(Message::from_vec(&buffer[..length]).unwrap().id(), 44);
+    assert_eq!(
+        Message::from_vec(&buffer[..length]).unwrap().metadata.id,
+        44
+    );
     assert!(
         sink.records
             .lock()
@@ -476,8 +477,8 @@ async fn real_udp_and_tcp_forwarding_and_reusable_downstream_tcp() {
         let mut answer = vec![0; usize::from(length)];
         client.read_exact(&mut answer).await.unwrap();
         let answer = Message::from_vec(&answer).unwrap();
-        assert_eq!(answer.id(), id);
-        assert_eq!(answer.answers().len(), 1);
+        assert_eq!(answer.metadata.id, id);
+        assert_eq!(answer.answers.len(), 1);
     }
     shutdown.send(true).unwrap();
     handle.await.unwrap().unwrap();
@@ -494,12 +495,12 @@ async fn real_udp_transport_ignores_wrong_id_then_receives_valid_response() {
         let (length, peer) = upstream.recv_from(&mut bytes).await.unwrap();
         let request = Message::from_vec(&bytes[..length]).unwrap();
         let mut response = answer(&request, &[Ipv4Addr::LOCALHOST], 20);
-        response.set_id(request.id().wrapping_add(1));
+        response.metadata.id = request.metadata.id.wrapping_add(1);
         upstream
             .send_to(&response.to_vec().unwrap(), peer)
             .await
             .unwrap();
-        response.set_id(request.id());
+        response.metadata.id = request.metadata.id;
         upstream
             .send_to(&response.to_vec().unwrap(), peer)
             .await
@@ -510,7 +511,7 @@ async fn real_udp_transport_ignores_wrong_id_then_receives_valid_response() {
         .exchange(address, "DIRECT", request.to_vec().unwrap(), false)
         .await
         .unwrap();
-    assert_eq!(Message::from_vec(&result).unwrap().id(), 123);
+    assert_eq!(Message::from_vec(&result).unwrap().metadata.id, 123);
     handle.await.unwrap();
 }
 
@@ -531,7 +532,7 @@ async fn upstream_deadline_and_failover_are_real() {
         }),
     )
     .unwrap();
-    assert_eq!(ask(&state, "test").await.answers().len(), 1);
+    assert_eq!(ask(&state, "test").await.answers.len(), 1);
     udp_task.abort();
     tcp_task.abort();
 }
@@ -613,7 +614,7 @@ async fn rules_reloaded_during_upstream_wait_apply_to_first_response() {
     transport.entered.notified().await;
     state.update_snapshot(snapshot(&["MATCH,proxy"])).unwrap();
     transport.release.notify_one();
-    assert_eq!(pending.await.unwrap().answers().len(), 1);
+    assert_eq!(pending.await.unwrap().answers.len(), 1);
     assert_eq!(sink.records.lock().unwrap()[&Ipv4Addr::LOCALHOST].target, 2);
 }
 
@@ -704,7 +705,7 @@ async fn cache_clear_linearizes_against_inflight_fill_but_preserves_reply_and_ma
     assert_eq!(cleared.revision, "1");
     transport.release.notify_one();
     let answer = query.await.unwrap();
-    assert_eq!(answer.answers().len(), 1);
+    assert_eq!(answer.answers.len(), 1);
     assert!(state.cache_view(100).unwrap().is_empty());
     let mappings = state.mappings_view(100).unwrap();
     assert_eq!(mappings.len(), 1);
@@ -784,7 +785,7 @@ async fn business_counts_suppress_aaaa_once_and_exclude_invalid_packets() {
     .unwrap();
     assert!(state.query(&[1, 2, 3], false).await.is_err());
     let mut response = query("response.test", RecordType::A, 1);
-    response.set_message_type(MessageType::Response);
+    response.metadata.message_type = MessageType::Response;
     assert!(
         state
             .query(&response.to_vec().unwrap(), false)
@@ -799,8 +800,8 @@ async fn business_counts_suppress_aaaa_once_and_exclude_invalid_packets() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(answer.response_code(), ResponseCode::NoError);
-    assert!(answer.answers().is_empty());
+    assert_eq!(answer.metadata.response_code, ResponseCode::NoError);
+    assert!(answer.answers.is_empty());
     let mut invalid_count = request.clone();
     invalid_count.add_query(Query::query(
         Name::from_ascii("extra.test").unwrap(),
@@ -813,7 +814,7 @@ async fn business_counts_suppress_aaaa_once_and_exclude_invalid_packets() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(reply.response_code(), ResponseCode::FormErr);
+    assert_eq!(reply.metadata.response_code, ResponseCode::FormErr);
     let counts = state.business_counts().unwrap();
     assert_eq!(
         (
@@ -915,7 +916,7 @@ async fn business_counts_count_only_successful_map_publications_even_before_serv
     .unwrap();
     state.set_generation(3);
     let reply = ask(&state, "partial.test").await;
-    assert_eq!(reply.response_code(), ResponseCode::ServFail);
+    assert_eq!(reply.metadata.response_code, ResponseCode::ServFail);
     let counts = state.business_counts().unwrap();
     assert_eq!(counts.queries_total, 1);
     assert_eq!(counts.decisions_total, 1);

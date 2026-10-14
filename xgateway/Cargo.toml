@@ -22,47 +22,47 @@ tokio.workspace = true
 tracing.workspace = true
 ipnet.workspace = true
 xgateway-common = { workspace = true, features = ["aya"] }
-arc-swap = "1"
-aho-corasick = "1"
-regex = "1"
-prost = "0.14"
-maxminddb = "0.26"
-humantime = "2"
-rusqlite = { version = "0.37", features = ["bundled"] }
-dhcproto = "0.13"
-hickory-proto = "0.25"
-shadowsocks = { version = "1", default-features = false, features = ["aead-cipher-2022"] }
-socket2 = { version = "0.6", features = ["all"] }
-libc = "0.2"
-aya = "0.13"
-rtnetlink = "0.18"
-futures = "0.3"
-notify = "8"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-clap = { version = "4", features = ["derive"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-base64 = "0.22"
-rand = "0.9"
-bytes = "1"
-hyper = { version = "1", features = ["client", "server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-http-body-util = "0.1"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-webpki-roots = "1"
-axum = { version = "0.8", features = ["http1", "json", "tokio"] }
-serde_json = "1"
-sha2 = "0.10"
-hmac = "0.12"
-subtle = "2"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-tower = { version = "0.5", features = ["util"] }
-idna = "1"
+arc-swap = "1.9.2"
+aho-corasick = "1.1.5"
+regex = "1.13.1"
+prost = "0.14.4"
+maxminddb = "0.32.0"
+humantime = "2.4.0"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+dhcproto = "0.15.0"
+hickory-proto = "0.26.3"
+shadowsocks = { version = "1.25.0", default-features = false, features = ["aead-cipher-2022"] }
+socket2 = { version = "0.6.5", features = ["all"] }
+libc = "0.2.190"
+aya = "0.14.0"
+rtnetlink = "0.23.0"
+futures = "0.3.34"
+notify = "8.2.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+clap = { version = "4.6.7", features = ["derive"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+base64 = "0.23.1"
+rand = "0.10.3"
+bytes = "1.12.1"
+hyper = { version = "1.12.0", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http-body-util = "0.1.5"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1.0.9"
+axum = { version = "0.8.9", features = ["http1", "json", "tokio"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+hmac = "0.13.0"
+subtle = "2.6.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
+tower = { version = "0.5.3", features = ["util"] }
+idna = "1.1.0"
 
 [dev-dependencies]
-tempfile = "3"
-proptest = "1"
-aya-obj = "0.2"
+tempfile = "3.27.0"
+proptest = "1.12.0"
+aya-obj = "0.3.0"
 
 [build-dependencies]
-prost-build = "0.14"
-protoc-bin-vendored = "3"
+prost-build = "0.14.4"
+protoc-bin-vendored = "3.3.0"

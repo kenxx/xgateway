@@ -369,22 +369,22 @@ impl DnsState {
     /// valid requests with unsupported question counts receive FORMERR.
     pub async fn query(&self, packet: &[u8], tcp: bool) -> Result<Vec<u8>> {
         let request = Message::from_vec(packet).context("decode DNS request")?;
-        if request.message_type() != MessageType::Query {
+        if request.metadata.message_type != MessageType::Query {
             bail!("DNS packet is not a query");
         }
-        if request.op_code() != OpCode::Query {
+        if request.metadata.op_code != OpCode::Query {
             self.count_query("local", ResponseCode::NotImp);
             return error_response(&request, ResponseCode::NotImp)
                 .to_vec()
                 .context("encode DNS NOTIMP");
         }
-        if request.queries().len() != 1 {
+        if request.queries.len() != 1 {
             self.count_query("local", ResponseCode::FormErr);
             return error_response(&request, ResponseCode::FormErr)
                 .to_vec()
                 .context("encode DNS FORMERR");
         }
-        if request.query().unwrap().query_type() == RecordType::AAAA {
+        if request.queries.first().unwrap().query_type() == RecordType::AAAA {
             increment_business_count(&self.business_aaaa_suppressed);
             self.count_query("local", ResponseCode::NoError);
             return error_response(&request, ResponseCode::NoError)
@@ -393,13 +393,13 @@ impl DnsState {
         }
         match self.resolve(&request, tcp).await {
             Ok((message, upstream)) => {
-                self.count_query(&upstream, message.response_code());
+                self.count_query(&upstream, message.metadata.response_code);
                 message.to_vec().context("encode DNS answer")
             }
             Err(error) => {
                 tracing::warn!(%error, "DNS forwarding failed");
                 let snapshot = self.snapshot.load_full();
-                let domain = request.query().unwrap().name().to_ascii();
+                let domain = request.queries.first().unwrap().name().to_ascii();
                 let upstream = select_upstream(&snapshot, domain.trim_end_matches('.'))
                     .unwrap_or(&snapshot.config.default_upstream);
                 self.count_query(upstream, ResponseCode::ServFail);
@@ -411,7 +411,7 @@ impl DnsState {
     }
 
     async fn resolve(&self, request: &Message, tcp: bool) -> Result<(Message, String)> {
-        let query = request.query().context("DNS question missing")?;
+        let query = request.queries.first().context("DNS question missing")?;
         let domain = query
             .name()
             .to_ascii()
@@ -421,17 +421,17 @@ impl DnsState {
             name: domain.clone(),
             record_type: query.query_type(),
             class: query.query_class(),
-            recursion_desired: request.recursion_desired(),
-            checking_disabled: request.checking_disabled(),
+            recursion_desired: request.metadata.recursion_desired,
+            checking_disabled: request.metadata.checking_disabled,
             dnssec_ok: request
-                .extensions()
+                .edns
                 .as_ref()
                 .is_some_and(|edns| edns.flags().dnssec_ok),
-            edns_present: request.extensions().is_some(),
+            edns_present: request.edns.is_some(),
         };
         // EDNS cookies and client-subnet options are client-specific.
         let can_cache = request
-            .extensions()
+            .edns
             .as_ref()
             .is_none_or(|edns| edns.version() == 0 && edns.options().as_ref().is_empty());
         let (cached, cache_revision) = {
@@ -464,7 +464,7 @@ impl DnsState {
                 .find(|upstream| upstream.name == upstream_name)
                 .context("DNS upstream missing")?;
             let mut upstream_request = request.clone();
-            upstream_request.set_id(self.query_id.fetch_add(1, Ordering::Relaxed));
+            upstream_request.metadata.id = self.query_id.fetch_add(1, Ordering::Relaxed);
             let bytes = upstream_request.to_vec()?;
             let mut last_error = anyhow!("DNS upstream has no servers");
             let mut received = None;
@@ -493,7 +493,7 @@ impl DnsState {
                         continue;
                     }
                 };
-                let decoded = if !tcp && decoded.truncated() {
+                let decoded = if !tcp && decoded.metadata.truncation {
                     match self
                         .exchange_observed(
                             (upstream_name, address),
@@ -514,7 +514,7 @@ impl DnsState {
                 } else {
                     decoded
                 };
-                if decoded.truncated() {
+                if decoded.metadata.truncation {
                     last_error = anyhow!("upstream returned truncated TCP DNS answer");
                     continue;
                 }
@@ -563,12 +563,12 @@ impl DnsState {
             let snapshot = self.snapshot.load_full();
             let now = Instant::now();
             let mut addresses = BTreeMap::<Ipv4Addr, u32>::new();
-            for record in answer.answers() {
-                if let RData::A(address) = record.data() {
+            for record in &answer.answers {
+                if let RData::A(address) = &record.data {
                     addresses
                         .entry(address.0)
-                        .and_modify(|ttl| *ttl = (*ttl).min(record.ttl()))
-                        .or_insert(record.ttl());
+                        .and_modify(|ttl| *ttl = (*ttl).min(record.ttl))
+                        .or_insert(record.ttl);
                 }
             }
             let mut decisions = Vec::new();
@@ -633,10 +633,9 @@ impl DnsState {
                 reverse.insert(ip, record);
             }
         }
-        answer
-            .set_id(request.id())
-            .set_recursion_desired(request.recursion_desired());
-        answer.queries_mut().clear();
+        answer.metadata.id = request.metadata.id;
+        answer.metadata.recursion_desired = request.metadata.recursion_desired;
+        answer.queries.clear();
         answer.add_query(query.clone());
         Ok((answer, upstream_label))
     }
@@ -706,10 +705,10 @@ pub fn parse_server(address: &str) -> Result<SocketAddr> {
 
 fn decode_upstream(bytes: &[u8], request: &Message) -> Result<Message> {
     let answer = Message::from_vec(bytes).context("decode upstream DNS answer")?;
-    if answer.message_type() != MessageType::Response
-        || answer.id() != request.id()
-        || answer.op_code() != request.op_code()
-        || answer.queries() != request.queries()
+    if answer.metadata.message_type != MessageType::Response
+        || answer.metadata.id != request.metadata.id
+        || answer.metadata.op_code != request.metadata.op_code
+        || answer.queries != request.queries
     {
         bail!("upstream DNS response does not match request");
     }
@@ -717,57 +716,54 @@ fn decode_upstream(bytes: &[u8], request: &Message) -> Result<Message> {
 }
 
 fn error_response(request: &Message, code: ResponseCode) -> Message {
-    let mut response = Message::new();
-    response
-        .set_id(request.id())
-        .set_message_type(MessageType::Response)
-        .set_op_code(request.op_code())
-        .set_recursion_desired(request.recursion_desired())
-        .set_recursion_available(true)
-        .set_response_code(code);
-    response.add_queries(request.queries().iter().cloned());
+    let mut response = Message::response(request.metadata.id, request.metadata.op_code);
+    response.metadata.recursion_desired = request.metadata.recursion_desired;
+    response.metadata.recursion_available = true;
+    response.metadata.response_code = code;
+    response.add_queries(request.queries.iter().cloned());
     response
 }
 
 fn age_ttls(message: &mut Message, elapsed: u64) {
     let elapsed = u32::try_from(elapsed).unwrap_or(u32::MAX);
-    for record in message.answers_mut() {
-        record.set_ttl(record.ttl().saturating_sub(elapsed));
+    for record in &mut message.answers {
+        record.ttl = record.ttl.saturating_sub(elapsed);
     }
-    for record in message.name_servers_mut() {
-        record.set_ttl(record.ttl().saturating_sub(elapsed));
+    for record in &mut message.authorities {
+        record.ttl = record.ttl.saturating_sub(elapsed);
     }
-    for record in message.additionals_mut() {
-        record.set_ttl(record.ttl().saturating_sub(elapsed));
+    for record in &mut message.additionals {
+        record.ttl = record.ttl.saturating_sub(elapsed);
     }
 }
 
 fn cache_lifetime(message: &Message) -> Option<Duration> {
     if !matches!(
-        message.response_code(),
+        message.metadata.response_code,
         ResponseCode::NoError | ResponseCode::NXDomain
-    ) || message.truncated()
+    ) || message.metadata.truncation
     {
         return None;
     }
-    let ttl = if !message.answers().is_empty() && message.response_code() == ResponseCode::NoError {
-        message
-            .answers()
-            .iter()
-            .chain(message.name_servers())
-            .chain(message.additionals())
-            .map(|record| record.ttl())
-            .min()?
-    } else {
-        message
-            .name_servers()
-            .iter()
-            .filter_map(|record| match record.data() {
-                RData::SOA(soa) => Some(record.ttl().min(soa.minimum())),
-                _ => None,
-            })
-            .min()?
-    };
+    let ttl =
+        if !message.answers.is_empty() && message.metadata.response_code == ResponseCode::NoError {
+            message
+                .answers
+                .iter()
+                .chain(&message.authorities)
+                .chain(&message.additionals)
+                .map(|record| record.ttl)
+                .min()?
+        } else {
+            message
+                .authorities
+                .iter()
+                .filter_map(|record| match &record.data {
+                    RData::SOA(soa) => Some(record.ttl.min(soa.minimum)),
+                    _ => None,
+                })
+                .min()?
+        };
     (ttl > 0).then(|| Duration::from_secs(u64::from(ttl)))
 }
 

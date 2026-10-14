@@ -24,7 +24,7 @@ impl ControlStore {
             let tx=connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;let metadata=read_metadata(&tx)?;check_event_range(&metadata,after)?;
             let through=through.unwrap_or(metadata.published_frontier).min(metadata.published_frontier);
             let mut statement=tx.prepare("SELECT document FROM control_change WHERE id>?1 AND id<=?2 ORDER BY id LIMIT ?3")?;
-            let documents=statement.query_map(params![to_sql_id(after)?,to_sql_id(through)?,limit],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let documents=statement.query_map(params![to_sql_id(after)?,to_sql_id(through)?,i64::try_from(limit)?],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             documents.into_iter().map(|document|Ok(serde_json::from_str(&document)?)).collect()
         }).await
     }

@@ -15,5 +15,5 @@ default = []
 ebpf = []
 
 [dependencies]
-aya-ebpf = "0.1"
+aya-ebpf = "0.2.1"
 xgateway-common.workspace = true

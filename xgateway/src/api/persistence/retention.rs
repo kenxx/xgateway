@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use rusqlite::params;
 
 pub(super) const RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
-const MAX_PRUNE_ROWS: usize = 1000;
+const MAX_PRUNE_ROWS: i64 = 1000;
 
 impl ControlStore {
     /// Bounded retention work. Pending intents and outbox items are never pruned;

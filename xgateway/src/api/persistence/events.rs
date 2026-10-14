@@ -212,7 +212,11 @@ fn read_event_page(
     let mut statement=tx.prepare("SELECT change_id,event_type,data,state FROM control_outbox WHERE change_id>?1 AND change_id<=?2 ORDER BY change_id LIMIT ?3")?;
     let mut rows = statement
         .query_map(
-            params![to_sql_id(last)?, to_sql_id(frontier)?, limit + 1],
+            params![
+                to_sql_id(last)?,
+                to_sql_id(frontier)?,
+                i64::try_from(limit.checked_add(1).context("event page limit overflow")?)?
+            ],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
