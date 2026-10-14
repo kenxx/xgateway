@@ -4,6 +4,7 @@
 /node_modules/
 /web/node_modules/
 /web/dist/
+/web/dist-demo/
 /dist/
 __pycache__/
 /.release/

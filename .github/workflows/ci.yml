@@ -24,6 +24,9 @@ jobs:
       - name: Typecheck and build management UI
         working-directory: web
         run: pnpm build
+      - name: Build demonstration UI
+        working-directory: web
+        run: pnpm build:demo
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 30

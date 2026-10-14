@@ -29,6 +29,8 @@
 
 ## 构建
 
+只想在 macOS 看后台界面，可安装 Docker Desktop 后运行 `docker compose up --build`，打开 `http://127.0.0.1:5173/` 并进入演示控制台。该环境使用只读示例数据；完整 daemon 仍需要 Linux。详见 [前端预览与开发说明](web/README.md)。
+
 ```bash
 rustup component add rustfmt clippy
 rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src

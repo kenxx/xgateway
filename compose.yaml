@@ -1,0 +1,16 @@
+services:
+  preview:
+    image: xgateway-ui-preview:local
+    build:
+      context: ./web
+      dockerfile: Dockerfile.preview
+    ports:
+      - '127.0.0.1:${XGATEWAY_PREVIEW_PORT:-5173}:8080'
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m

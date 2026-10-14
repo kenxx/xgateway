@@ -25,6 +25,7 @@ import {
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useGateway } from './hooks/useGateway';
 import { Badge, Button, Card, PageHeader } from './components';
+import { DEMO_MODE } from './demo';
 import OverviewPage from './pages/OverviewPage';
 import ConnectPage from './pages/ConnectPage';
 import GroupsPage from './pages/GroupsPage';
@@ -189,6 +190,14 @@ export default function App() {
         </div>
       </aside>
       <div className="lg:ml-60">
+        {DEMO_MODE && (
+          <div
+            role="status"
+            className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-center text-xs leading-6 text-amber-800"
+          >
+            演示预览 · 所有数据均为示例 · 只读，不连接或控制真实网关
+          </div>
+        )}
         <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-5 backdrop-blur sm:px-8">
           <div className="flex items-center gap-3">
             <button
@@ -205,6 +214,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center gap-4">
+            {DEMO_MODE && <Badge tone="warning">演示数据</Badge>}
             <Badge tone={connection.role === 'admin' ? 'info' : 'neutral'}>
               <ShieldCheck size={12} />
               {connection.role === 'admin' ? '管理员' : '只读'}
