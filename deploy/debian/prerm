@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  remove|deconfigure)
+    if [ -d /run/systemd/system ]; then
+      deb-systemd-invoke stop xgateway.service || true
+    fi
+    ;;
+  upgrade)
+    # Keep the old process serving until postinst can restart with the new binaries.
+    ;;
+esac
+# Never remove BPF pins or stop/unmount xgateway-bpffs here.
+exit 0

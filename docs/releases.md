@@ -41,12 +41,16 @@ GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人�
 
 ## Release 产物
 
-| 架构 | 编译 runner | 发布包 |
-|---|---|---|
-| amd64 | `ubuntu-24.04` | `xgateway-v<VERSION>-x86_64-unknown-linux-gnu.tar.gz` |
-| arm64 | `ubuntu-24.04-arm` | `xgateway-v<VERSION>-aarch64-unknown-linux-gnu.tar.gz` |
+| 架构 | 编译 runner | tar 包 | Debian 包 |
+|---|---|---|---|
+| amd64 | `ubuntu-24.04` | `xgateway-v<VERSION>-x86_64-unknown-linux-gnu.tar.gz` | `xgateway_<VERSION>_amd64.deb` |
+| arm64 | `ubuntu-24.04-arm` | `xgateway-v<VERSION>-aarch64-unknown-linux-gnu.tar.gz` | `xgateway_<VERSION>_arm64.deb` |
 
-两种架构分别原生编译，使用锁定的 Cargo 依赖、nightly `2026-10-13` 和经 SHA256 校验的 bpf-linker `0.11.1`。eBPF 与用户态产物取自相同的 commit，并针对对应架构设置 BPF cfg。
+两种架构分别原生编译，使用锁定的 Cargo 依赖、nightly `2026-10-13` 和经 SHA256 校验的 bpf-linker `0.11.1`。eBPF 与用户态产物取自相同的 commit，并针对对应架构设置 BPF cfg。Tar 与 Deb 通过共同的 `release_artifacts.py` 校验版本和 ELF 架构；Deb 由 `dpkg-shlibdeps` 推导真实动态库依赖。
+
+代码 PR 的 `Package preview` 调用同一套 `build-packages.yml`，提前生成两个架构的 tar、Deb 和校验文件，可在该 run 的 Artifacts 中下载；它不会创建 tag 或 GitHub Release。未发布基线下的预览包版本为 `0.0.0`，正式首发仍由 main 的版本 PR 生成 `0.0.1`。
+
+Deb 包安装路径和首次配置工具见 [部署说明](deployment.md)。推荐 Debian 13 用 `apt install ./xgateway_<VERSION>_<ARCH>.deb` 安装。预发布版本的第一个 `-` 在 Debian 版本中替换为 `~`，例如 `0.0.1-alpha.1` → `0.0.1~alpha.1`。
 
 每个压缩包包含：
 
@@ -63,11 +67,11 @@ xgateway-v<VERSION>-<TARGET>/
   INSTALL.md
 ```
 
-Release 同时提供每个包的 `.sha256` 和汇总 `SHA256SUMS`。GNU binary 要求 glibc **2.39+**、Linux **6.12+**；支持 Debian 13。安装时配套使用同一个 Release 的 daemon 和 eBPF，部署步骤见包内 `INSTALL.md`。
+Release 同时提供四个包各自的 `.sha256` 和汇总 `SHA256SUMS`。GNU binary 要求 glibc **2.39+**、Linux **6.12+**；支持 Debian 13。安装时配套使用同一个 Release 的 daemon 和 eBPF，tar 的部署步骤见包内 `INSTALL.md`，Deb 由包安装和 `xgateway-setup` 处理。
 
 ## 发布与重试
 
-工作流先完成两种架构的构建。发布阶段核对 core CI、固定 tag 对应的 commit，再创建 draft、上传并校验全部资产，最后公开 Release。构建或上传失败会使 Actions 报错，不公开缺少架构或校验文件的 Release。
+工作流先完成两种架构的构建和 tar/Deb 制作。发布阶段核对 core CI、固定 tag 对应的 commit，再创建 draft、上传并校验全部资产，最后公开 Release。构建或上传失败会使 Actions 报错，不公开缺少架构、Deb/tar 或校验文件的 Release。
 
 `GITHUB_TOKEN` 创建 tag 不会触发另一个 workflow，因此构建和上传都在同一个发布 workflow 中完成。
 

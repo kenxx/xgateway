@@ -1,0 +1,31 @@
+#!/usr/bin/python3
+"""Check runtime prerequisites without inspecting the recoverable source YAML."""
+import argparse
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/lib/xgateway")
+from xgateway_deploy.common import DeploymentError, private_directory, require_root
+from xgateway_deploy.host import ensure_bpffs, runtime_prerequisites
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ensure-bpffs", action="store_true")
+    args = parser.parse_args()
+    try:
+        require_root()
+        if args.ensure_bpffs:
+            ensure_bpffs()
+        else:
+            runtime_prerequisites(require_mount=True)
+            for directory in ("/etc/xgateway", "/var/lib/xgateway", "/run/xgateway"):
+                private_directory(directory)
+        return 0
+    except (DeploymentError, OSError) as error:
+        print(f"xgateway preflight: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,85 @@
+# Debian 安装与部署
+
+推荐 **Debian 13、Linux 6.12 或更新的内核**，提供 `amd64` 和 `arm64` 包。包包含同一次构建的 daemon、CLI、eBPF、systemd 单元和部署工具。实际 libc / libgcc 等动态库依赖由构建时 `dpkg-shlibdeps` 检测，`apt` 会安装 Python、YAML、iproute2、nftables 等依赖；目标内核需提供 BTF `/sys/kernel/btf/vmlinux`。
+
+## 安装后一步配置
+
+下载 [GitHub Release](https://github.com/kenxx/xgateway/releases) 中与 CPU 对应的 `.deb` 和 `.deb.sha256`，在下载目录执行：
+
+```sh
+sha256sum --check xgateway_0.0.1_amd64.deb.sha256
+sudo apt install ./xgateway_0.0.1_amd64.deb
+
+# 下面网卡和地址是示例，替换成实际 VLAN/LAN、WAN 和网关地址。
+sudo xgateway-setup \
+  --lan-interface ens19 \
+  --wan-interface ens18 \
+  --lan-address 10.88.0.1/24
+```
+
+`arm64` 将文件名中的 `amd64` 换成 `arm64`。安装包不会复制示例配置、猜测网卡或启动一个未配置的网关。setup 所需的三个参数对应真实网络环境：LAN/VLAN 接口必须已存在，WAN 必须已配置正常 IPv4 上游连接和默认路由。交换机/无线控制器需将对应 SSID 的 VLAN 交给该 LAN 接口，该 VLAN 的其他 DHCP server/relay 需由管理员停用。setup 不创建 VLAN、不配置 WAN、不停止其他系统服务。
+
+setup 非交互执行，并完成：
+
+- 检查 Linux/BTF、二进制架构、真实网卡、WAN 默认路由、LAN 网段冲突和本地 DHCP/DNS 端口冲突。
+- 生成 root 所有的 `0600 /etc/xgateway/config.yaml`；state、runtime 和配置目录设为 `0700`。
+- 自动选择不包含网关、网络地址和广播地址的 DHCP 范围，最多 151 个地址；也可显式传入 `--dhcp-range 10.88.0.100,10.88.0.250`。
+- 默认 `MATCH,DIRECT`，不含代理密钥，开启 root-only `/run/xgateway/api.sock`，不开放 TCP 管理端口。DNS 默认经 DIRECT 使用 `1.1.1.1`、`8.8.8.8`，可重复传入 `--dns-upstream IPV4` 替换。
+- 调用 daemon 的 `--check` 校验，再启用并启动 systemd 服务，确认 Unix socket API 已就绪。
+
+自动 DHCP 范围不能探测静态地址或其他机器的地址占用。已有静态设备时应明确选择空闲池，并配置静态租约；不要将 setup 用于仍有其他 DHCP 服务的 VLAN。
+
+已有配置时默认拒绝覆盖。`--force` 会保留 root-only `config.yaml.bak-<id>`，在校验新配置后停止旧服务、原子替换并启动；若启动失败，会恢复旧配置，并尝试恢复原先运行的服务。就绪检查会等待控制发布完成，核对生效输入的 SHA256；未能确认恢复时会明确提示，保留 SQLite、pending intent 和 TCP 保护 pins，不擅自删除恢复记录。控制发布正在更新时拒绝替换配置，等待它完成后重试。它会重新生成 DIRECT 配置，使用自定义代理、规则或凭据时应先备份并人工修改，或通过管理 API 更新。`--no-start` 只准备配置，适用于暂不启动的网关；不能覆盖仍在运行的服务。
+
+## 自动处理的运行环境
+
+| 路径/组件 | 包和服务的处理 |
+| --- | --- |
+| `/usr/bin/xgatewayd`、`xgatewayctl`、`xgateway-setup` | 安装可执行文件 |
+| `/usr/lib/xgateway/xgateway-ebpf` | 安装匹配的 eBPF 对象和部署 helper |
+| `/lib/systemd/system/xgateway.service` | root 运行、限制 capability、私有 state/runtime 目录、自动重启 |
+| `xgateway-bpffs.service` | 复用已有 bpffs，未挂载时自动挂载 `/sys/fs/bpf`；没有卸载动作 |
+| `/etc/xgateway` | 配置目录 `0700`，配置 `0600`；升级保留 |
+| `/var/lib/xgateway` | SQLite、provider 缓存和恢复输入，目录 `0700`；升级和卸载保留 |
+| `/run/xgateway` | systemd 自动创建 `0700` runtime 目录；UDS 为 root-only |
+| `/run/xgateway-setup` | root-only 配置事务锁，独立于服务启停期间会删除的 runtime 目录 |
+| `/usr/share/doc/xgateway` | README、部署/发布/API/设计文档、完整 deploy 文件和示例配置 |
+
+服务启动前只检查运行时前提，不重新读取并否决当前 YAML，保证 daemon 自身的已验证冻结配置恢复仍能运行。LAN 地址、sysctl、策略路由和独占 `inet xgateway` nftables 表由 daemon 管理，正常停止会按所有权清理；安装脚本不会另写永久 sysctl，也不会修改管理员的防火墙。
+
+## 检查、更新与卸载
+
+```sh
+sudo xgatewayctl GET /system
+sudo systemctl status xgateway
+sudo journalctl -u xgateway -n 100 --no-pager
+
+# 修改配置后先验证，再 reload；更换网卡、地址或监听端口需要 restart。
+sudo xgatewayd --check -c /etc/xgateway/config.yaml
+sudo systemctl reload xgateway
+
+# 升级：仍使用 apt 安装本地新版本；保留配置和 SQLite。
+sudo apt install ./xgateway_0.0.2_amd64.deb
+
+sudo apt remove xgateway
+```
+
+升级保持旧进程运行到新文件安装完成，再按 Debian 的 `policy-rc.d` 和 enable/disable 状态重启。已有活动服务交给 daemon 恢复启动；未运行的服务只有在已有配置通过校验时才尝试启动，首次无配置则仅提示 setup。包不会自动升级内核，内核不满足要求时需管理员升级并重启。
+
+`remove` 和 `purge` 都保留 `/etc/xgateway`、`/var/lib/xgateway`，不删除 bpffs 中的保护 map/link，也不卸载 bpffs。最小 TCP 保护继续阻止旧代理 TCP 在服务停止间隙回落 DIRECT；同一内核启动期间仍有效，重启主机后失效。不要手工删除这些 pins 来解决升级问题。持久目录可在确认不再需要配置、租约和恢复记录后由管理员备份并删除。
+
+DNS 的 loopback-only `systemd-resolved`（如 `127.0.0.53:53`）通常无需停用；监听 `0.0.0.0:53`、LAN 地址 `:53` 的其他 DNS 服务会与 xgateway 冲突。setup 会报错，不会关闭它们。DHCP relay/server 冲突同样需要管理员处理。通过 `ss -lntup` 检查占用，修改对应服务的监听地址或禁用该 VLAN 上的 DHCP 功能。
+
+此前 tar 手工安装若创建了 `/etc/systemd/system/xgateway.service`，这个管理员单元会覆盖 deb 提供的单元。迁移时先检查和备份它，确认没有需要保留的定制后移除旧覆盖单元，再 `systemctl daemon-reload`，使用包提供的 `/usr/bin` 路径。不要用旧 `/usr/local/bin/xgatewayd` 与新 eBPF 混搭。
+
+## 源码打包
+
+在对应架构的 Debian/Ubuntu 原生 runner 安装 `dpkg-dev`，完成该 GNU target 的 Rust 和 eBPF 构建后：
+
+```sh
+./scripts/package-deb.py x86_64-unknown-linux-gnu
+# arm64 原生 runner：
+./scripts/package-deb.py aarch64-unknown-linux-gnu
+```
+
+脚本使用显式 target 目录中的两个二进制和 eBPF 对象，检查 ELF 架构，从 Cargo workspace 读取版本，并使用提交时间或 `SOURCE_DATE_EPOCH` 固定包时间戳。发行版本 `0.0.1` 生成 `dist/xgateway_0.0.1_amd64.deb` 及 `.sha256`；预发布 `0.0.1-alpha.1` 的 Debian 版本为 `0.0.1~alpha.1`，符合 Debian 预发布排序。它仅制作包，不安装、不修改构建宿主网络。

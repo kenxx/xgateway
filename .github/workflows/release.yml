@@ -61,48 +61,10 @@ jobs:
   build:
     needs: changesets
     if: needs.changesets.outputs.release == 'true'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            bpf_arch: x86_64
-          - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            bpf_arch: aarch64
-    env:
-      XGATEWAY_GIT_COMMIT: ${{ needs.changesets.outputs.source_sha }}
-      XGATEWAY_BPF_TARGET_ARCH: ${{ matrix.bpf_arch }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.changesets.outputs.source_sha }}
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.target }}
-      - name: Build daemon and CLI
-        run: cargo build --release --locked -p xgateway --bins --target '${{ matrix.target }}'
-      - name: Install the pinned BPF compiler
-        run: |
-          rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
-          ./scripts/install-bpf-linker.sh
-      - name: Build eBPF for the same architecture
-        run: ./scripts/build-ebpf.sh
-      - name: Package binaries and checksums
-        run: ./scripts/package-release.sh '${{ matrix.target }}'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 14
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      source-sha: ${{ needs.changesets.outputs.source_sha }}
+      artifact-prefix: release
 
   publish:
     needs: [changesets, build]
