@@ -368,9 +368,18 @@ pub(crate) fn new_lease_id() -> String {
 }
 pub(crate) fn client_fingerprint(request: &Message) -> String {
     use sha2::{Digest, Sha256};
+    use std::fmt::Write;
     // Separate absent identifier from a bounded fingerprint of the complete bytes.
     match request.opts().get(OptionCode::ClientIdentifier) {
-        Some(DhcpOption::ClientIdentifier(value)) => format!("id:{:x}", Sha256::digest(value)),
+        Some(DhcpOption::ClientIdentifier(value)) => {
+            let digest = Sha256::digest(value);
+            let mut fingerprint = String::with_capacity(3 + digest.len() * 2);
+            fingerprint.push_str("id:");
+            for byte in digest {
+                write!(fingerprint, "{byte:02x}").expect("writing to String cannot fail");
+            }
+            fingerprint
+        }
         _ => "mac-only".into(),
     }
 }

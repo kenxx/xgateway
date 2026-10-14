@@ -89,8 +89,10 @@ pub struct TransparentUdp {
 }
 impl TransparentUdp {
     pub fn bind(bind: SocketAddr, target: u16) -> Result<Self> {
+        let datagram: std::net::UdpSocket = socket(bind, Protocol::UDP, Some(target))?.into();
+        // SAFETY: this owned socket remains open and unchanged until AsyncFd drops it.
         Ok(Self {
-            io: AsyncFd::new(socket(bind, Protocol::UDP, Some(target))?.into())?,
+            io: unsafe { AsyncFd::register(datagram)? },
         })
     }
     pub async fn recv(&self) -> Result<OriginalDatagram> {
@@ -237,7 +239,8 @@ mod tests {
         .unwrap();
         let destination = raw.local_addr().unwrap().as_socket().unwrap();
         let io = TransparentUdp {
-            io: AsyncFd::new(raw.into()).unwrap(),
+            // SAFETY: AsyncFd owns this socket; no code closes or replaces its descriptor.
+            io: unsafe { AsyncFd::register(raw.into()).unwrap() },
         };
         let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         sender.send_to(b"payload", destination).await.unwrap();

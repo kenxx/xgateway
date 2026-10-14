@@ -710,12 +710,12 @@ async fn kernel_api_helper() -> Result<()> {
         loop {
             let (length, peer) = dns_socket.recv_from(&mut buffer).await?;
             let query = hickory_proto::op::Message::from_vec(&buffer[..length])?;
-            let mut response = hickory_proto::op::Message::new();
-            response
-                .set_id(query.id())
-                .set_message_type(hickory_proto::op::MessageType::Response)
-                .set_response_code(hickory_proto::op::ResponseCode::NoError);
-            for question in query.queries() {
+            let mut response = hickory_proto::op::Message::response(
+                query.metadata.id,
+                hickory_proto::op::OpCode::Query,
+            );
+            response.metadata.response_code = hickory_proto::op::ResponseCode::NoError;
+            for question in &query.queries {
                 response.add_query(question.clone());
                 response.add_answer(hickory_proto::rr::Record::from_rdata(
                     question.name().clone(),

@@ -37,7 +37,7 @@ impl Bpf {
             "another gateway owns TCP protection in this network namespace"
         );
         let ebpf = EbpfLoader::new()
-            .map_pin_path(&guard_pin_root)
+            .default_map_pin_directory(&guard_pin_root)
             .load_file(path.as_ref())
             .with_context(|| format!("load eBPF object {}", path.as_ref().display()))?;
         validate_maps(&ebpf)?;

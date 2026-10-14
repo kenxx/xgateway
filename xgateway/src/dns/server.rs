@@ -250,26 +250,26 @@ async fn serve_tcp(mut stream: TcpStream, state: Arc<DnsState>) -> Result<()> {
 fn limit_udp_answer(request: &[u8], answer: Vec<u8>) -> Result<Vec<u8>> {
     let request = Message::from_vec(request)?;
     let limit = request
-        .extensions()
+        .edns
         .as_ref()
         .map_or(512, |edns| usize::from(edns.max_payload()).clamp(512, 1232));
     if answer.len() <= limit {
         return Ok(answer);
     }
     let mut message = Message::from_vec(&answer)?;
-    message.set_truncated(true);
+    message.metadata.truncation = true;
     loop {
         let encoded = message.to_vec()?;
         if encoded.len() <= limit {
             return Ok(encoded);
         }
-        if message.additionals_mut().pop().is_some() {
+        if message.additionals.pop().is_some() {
             continue;
         }
-        if message.name_servers_mut().pop().is_some() {
+        if message.authorities.pop().is_some() {
             continue;
         }
-        if message.answers_mut().pop().is_some() {
+        if message.answers.pop().is_some() {
             continue;
         }
         return Err(anyhow!("DNS question cannot fit UDP response"));
@@ -312,13 +312,13 @@ mod tests {
 
     #[test]
     fn udp_response_obeys_payload_limit_and_sets_truncated() {
-        let mut request = Message::new();
+        let mut request = Message::query();
         request.add_query(Query::query(
             Name::from_ascii("test.example.").unwrap(),
             RecordType::A,
         ));
         let mut response = request.clone();
-        response.set_message_type(MessageType::Response);
+        response.metadata.message_type = MessageType::Response;
         for number in 0..100 {
             response.add_answer(Record::from_rdata(
                 Name::from_ascii("test.example.").unwrap(),
@@ -330,7 +330,7 @@ mod tests {
             limit_udp_answer(&request.to_vec().unwrap(), response.to_vec().unwrap()).unwrap();
         assert!(result.len() <= 512);
         let decoded = Message::from_vec(&result).unwrap();
-        assert!(decoded.truncated());
-        assert_eq!(decoded.queries(), request.queries());
+        assert!(decoded.metadata.truncation);
+        assert_eq!(decoded.queries, request.queries);
     }
 }

@@ -21,32 +21,37 @@ struct Country {
 /// Read every IPv4 network, grouped by the `country.iso_code` country code.
 /// The complete database is validated before a replacement RuleSet is returned.
 pub fn parse_mmdb(bytes: impl AsRef<[u8]>) -> Result<RuleSet> {
-    // maxminddb 0.26 contains unchecked indexing for truncated database bytes.
-    // Import failure must remain an error so a bad remote update keeps old rules.
+    // Keep decoding panics from untrusted provider bytes as import errors so a
+    // bad remote update cannot replace the previous validated rules.
     catch_unwind(AssertUnwindSafe(|| parse_inner(bytes.as_ref())))
         .map_err(|_| anyhow::anyhow!("invalid or truncated MMDB binary structure"))?
 }
 
 fn parse_inner(bytes: &[u8]) -> Result<RuleSet> {
     let reader = Reader::from_source(bytes).context("invalid MMDB database")?;
-    validate_tree(bytes, &reader.metadata)?;
+    validate_tree(bytes, reader.metadata())?;
     let mut set = RuleSet::default();
     for network in reader
-        .within::<CountryRecord>("0.0.0.0/0".parse()?)
+        .within("0.0.0.0/0".parse()?, Default::default())
         .context("cannot enumerate MMDB IPv4 networks")?
     {
         let network = network.context("invalid MMDB network record")?;
-        let Some(code) = network.info.country.and_then(|country| country.iso_code) else {
+        let record = network
+            .decode::<CountryRecord>()
+            .context("invalid MMDB country record")?
+            .context("MMDB network record has no data")?;
+        let Some(code) = record.country.and_then(|country| country.iso_code) else {
             continue;
         };
         ensure!(
             code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphabetic()),
             "invalid MMDB country ISO code {code:?}"
         );
-        let IpAddr::V4(address) = network.ip_net.network() else {
+        let ip_net = network.network().context("invalid MMDB network prefix")?;
+        let IpAddr::V4(address) = ip_net.network() else {
             continue;
         };
-        let matcher = Matcher::IpCidr(Ipv4Net::new(address, network.ip_net.prefix())?.trunc());
+        let matcher = Matcher::IpCidr(Ipv4Net::new(address, ip_net.prefix())?.trunc());
         set.rules.push(matcher.clone());
         set.categories
             .entry(code.to_ascii_lowercase())

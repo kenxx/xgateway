@@ -57,7 +57,10 @@ pub(super) fn archive_with_limits(
     if document.len() > MAX_GENERATION_BYTES {
         return Err(ApiError::new("resource_limit","rule generation archive entry exceeds budget",429).with_details(json!({"resource":"rule_archive","maximum_entry_bytes":MAX_GENERATION_BYTES.to_string()})).into());
     }
-    let digest = format!("{:x}", Sha256::digest(document.as_bytes()));
+    let digest: String = Sha256::digest(document.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let existing = tx
         .query_row(
             "SELECT digest FROM rule_generation_archive WHERE generation=?1",
@@ -81,12 +84,14 @@ pub(super) fn archive_with_limits(
     let (used, count) = tx.query_row(
         "SELECT COALESCE(SUM(bytes),0),COUNT(*) FROM rule_generation_archive",
         [],
-        |row| Ok((row.get::<_, u64>(0)?, row.get::<_, usize>(1)?)),
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
     )?;
+    let used = u64::try_from(used)?;
+    let count = usize::try_from(count)?;
     if count >= max_generations || document.len() as u64 > (max_bytes as u64).saturating_sub(used) {
         return Err(ApiError::new("resource_limit","retained rule archive budget exhausted",429).with_details(json!({"resource":"rule_archive","retained_bytes":used.to_string(),"budget_bytes":max_bytes.to_string(),"retained_generations":count,"generation_limit":max_generations})).into());
     }
-    tx.execute("INSERT INTO rule_generation_archive(generation,digest,document,bytes,created_at,last_referenced_at) VALUES(?1,?2,?3,?4,?5,?5)",params![generation,digest,document,document.len(),now])?;
+    tx.execute("INSERT INTO rule_generation_archive(generation,digest,document,bytes,created_at,last_referenced_at) VALUES(?1,?2,?3,?4,?5,?5)",params![generation,digest,document,i64::try_from(document.len())?,now])?;
     Ok(())
 }
 

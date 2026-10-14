@@ -1,7 +1,7 @@
 //! Token snapshots and peer credentials. Secret bytes never enter management DTOs.
 use crate::config::{ApiConfig, ApiRole};
 use anyhow::{Context, Result, bail};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
