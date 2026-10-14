@@ -1,0 +1,245 @@
+//! Durable candidate admission and publication through the supervisor.
+
+use super::*;
+
+pub(super) async fn apply_candidate(
+    request: &mut management::ApiReload,
+    api: &Arc<GatewayApi>,
+    context: ReloadContext<'_>,
+) -> Result<Value> {
+    let _commit = api.commit_gate.lock().await;
+    let current = api.selector.snapshot.load_full();
+    anyhow::ensure!(
+        request.candidate.base_generation == current.generation,
+        "generation_conflict"
+    );
+    anyhow::ensure!(
+        request.candidate.expires > Instant::now()
+            && request.candidate.principal == request.command.identity.actor,
+        "candidate_expired"
+    );
+    request.candidate.inputs.verify_sources()?;
+    reload_compatible(&current.config, &request.candidate.inputs.config)?;
+    let inputs = request.candidate.inputs.clone();
+    let previous_inputs = api
+        .effective
+        .lock()
+        .map_err(|_| anyhow!("input lock poisoned"))?
+        .clone();
+    if !inputs.changed_from(&previous_inputs) {
+        context
+            .manager
+            .publish_frozen(&inputs.config.rule_providers, &inputs.provider_bytes)
+            .await?;
+        let result = json!({"changed":false,"config_generation":current.generation,"source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest});
+        api.control
+            .append_change(
+                api.new_intent(
+                    &request.command,
+                    "config",
+                    "config",
+                    "reload_noop",
+                    json!({"config":api.config_path}),
+                    json!({"config_generation":current.generation}),
+                    result.clone(),
+                    None,
+                    false,
+                ),
+                "noop",
+                None,
+            )
+            .await?;
+        let _ = tokio::fs::remove_dir_all(&request.staged).await;
+        return Ok(result);
+    }
+    let mut prepared = request
+        .candidate
+        .prepared
+        .take()
+        .context("prepared candidate missing")?;
+    if !candidate_is_current(&prepared.previous, &api.selector) {
+        // Maintenance can release an ID without changing generation. Rebind
+        // against the current registry after dropping obsolete staged sockets.
+        drop(prepared);
+        prepared = management::prepare_frozen(&inputs, api.selector.clone(), true).await?;
+    }
+    let host = Arc::new(HostManager::open(&prepared.next.config, api.metrics_addr).await?);
+    let token_set = candidates::token_set(&inputs)?;
+    let mut record = staged_record(
+        &inputs,
+        request.staged.clone(),
+        0,
+        prepared.next.registry.target_map(),
+    )?;
+    let invalidated_overrides =
+        invalid_overrides(&prepared.next.config, api.store.load_selections().await?);
+    let mut reservation = api
+        .resources
+        .reserve_commit(&prepared.next, Instant::now())?;
+    let generation = api.control.reserve_generation(current.generation).await?;
+    record.generation = generation;
+    prepared.next = Arc::new(Snapshot {
+        config: prepared.next.config.clone(),
+        rules: prepared.next.rules.clone(),
+        providers: prepared.next.providers.clone(),
+        groups: prepared.next.groups.clone(),
+        registry: prepared.next.registry.clone(),
+        retired: prepared.next.retired.clone(),
+        generation,
+    });
+    let next = prepared.next.clone();
+    let mut intent_request = api.new_intent(&request.command,"config","config","reloaded",json!({"config":api.config_path}),
+        json!({"config_generation":current.generation,"source_sha256":previous_inputs.root.sha256}),
+        json!({"config_generation":generation,"source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest,"staging_path":request.staged,"manifest_sha256":record.manifest_sha256,"invalidated_overrides":invalidated_overrides,"group_targets":next.registry.target_map()}),Some("config.reloaded"),true);
+    intent_request.target_generation = Some(generation);
+    request._staged.preserve();
+    let archive_labels = next.rules.rule_labels().to_vec();
+    let archive_names = archive_targets(&next);
+    let intent = match api
+        .control
+        .prepare_intent_with(intent_request, move |tx| {
+            crate::api::history::archive_in_transaction(
+                tx,
+                generation,
+                &archive_labels,
+                &archive_names,
+                api::now(),
+            )
+        })
+        .await
+    {
+        Ok((intent, ())) => intent,
+        Err(error) => {
+            let pending = api.control.pending_intents().await;
+            if pending.as_ref().is_err()
+                || pending.as_ref().is_ok_and(|intents| {
+                    intents.iter().any(|intent| {
+                        intent.operation_id.as_deref()
+                            == Some(request.command.operation.id.as_str())
+                    })
+                })
+            {
+                return Err(FatalReloadError(format!(
+                    "configuration intent durability is uncertain: {error}"
+                ))
+                .into());
+            }
+            api.control
+                .discard_generation_reservation(generation)
+                .await?;
+            let _ = tokio::fs::remove_dir_all(&request.staged).await;
+            return Err(error);
+        }
+    };
+    reservation.retain_generation(generation, Instant::now());
+    // Candidate map entries can classify packets before CONFIG switches. Keep
+    // their immutable identity even after a complete runtime rollback.
+    api.selector
+        .history
+        .lock()
+        .map_err(|_| anyhow!("history lock poisoned"))?
+        .insert(generation, next.clone());
+    api.updating
+        .store(true, std::sync::atomic::Ordering::Release);
+    api.control
+        .set_phase(&request.command.operation.id, "applying")
+        .await?;
+    let committed = commit_reload(
+        prepared,
+        ReloadContext {
+            selector: context.selector,
+            dns: context.dns,
+            bpf: context.bpf,
+            listeners: context.listeners,
+            manager: &mut *context.manager,
+            store: context.store,
+            dhcp: context.dhcp,
+        },
+    )
+    .await;
+    match committed {
+        Ok(true) => {}
+        Ok(false) => {
+            let error = ApiError::new(
+                "generation_conflict",
+                "registry changed before configuration publication",
+                409,
+            );
+            api.control
+                .fail_intent(&intent.id, error.clone(), api::now())
+                .await?;
+            api.updating
+                .store(false, std::sync::atomic::Ordering::Release);
+            return Err(error.into());
+        }
+        Err(error) => {
+            if error.is::<FatalReloadError>() {
+                return Err(error);
+            }
+            api.control
+                .fail_intent(
+                    &intent.id,
+                    ApiError::new(
+                        "config_apply_failed",
+                        "configuration apply failed and previous state was restored",
+                        503,
+                    )
+                    .with_details(
+                        json!({"confirmed_effects":["rollback completed"],"unknown_effects":[]}),
+                    ),
+                    api::now(),
+                )
+                .await?;
+            api.updating
+                .store(false, std::sync::atomic::Ordering::Release);
+            return Err(error);
+        }
+    }
+    *api.effective
+        .lock()
+        .map_err(|_| anyhow!("input lock poisoned"))? = inputs.clone();
+    api.tokens.store(Arc::new(token_set));
+    *api.host.lock().map_err(|_| anyhow!("host lock poisoned"))? = host;
+    *api.loaded_at
+        .lock()
+        .map_err(|_| anyhow!("loaded timestamp lock poisoned"))? = chrono::Utc::now().to_rfc3339();
+    api.selector
+        .history
+        .lock()
+        .map_err(|_| anyhow!("history lock poisoned"))?
+        .insert(generation, api.selector.snapshot.load_full());
+    // Provider bytes become official only after their runtime generation did.
+    // A cache/confirmation failure keeps the durable intent fenced for restart.
+    // No later mutation may pretend that this ambiguous commit rolled back.
+    let published = async {
+        context.manager.publish_frozen(&inputs.config.rule_providers,&inputs.provider_bytes).await?;
+        let result = json!({"changed":true,"config_generation":generation,"control_revision":intent.control_revision.to_string(),
+            "source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest,"change_ids":[intent.change_id.to_string()],"restart_required":false});
+        api.control.publish_intent_with(&intent.id,result.clone(),api::now(),move|tx| {
+            write_effective_record(tx,&record)?;
+            // The short commit rebased live overrides; invalidated ones must
+            // advance revision so deleting/recreating a group cannot cause ABA.
+            remove_invalid_overrides(tx,&invalidated_overrides)?;
+            Ok(())
+        }).await?;
+        Ok::<_,anyhow::Error>(result)
+    }.await;
+    match published {
+        Ok(result) => {
+            api.updating
+                .store(false, std::sync::atomic::Ordering::Release);
+            reservation.committed(Instant::now());
+            let mut commits = api
+                .commits
+                .lock()
+                .map_err(|_| anyhow!("commit history lock poisoned"))?;
+            commits.retain(|time| time.elapsed() < Duration::from_secs(60));
+            commits.push(Instant::now());
+            Ok(result)
+        }
+        Err(error) => Err(FatalReloadError(format!(
+            "active generation {generation} has an unresolved durable publication: {error}"
+        ))
+        .into()),
+    }
+}

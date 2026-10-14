@@ -1,0 +1,493 @@
+use super::{Bpf, control::program_test_run, schema::map_data};
+use aya::{
+    maps::{Array, HashMap, MapData, PerCpuHashMap},
+    programs::{MultiProgLink, SchedClassifier},
+};
+use std::{
+    os::fd::{AsFd, AsRawFd},
+    time::{Duration, Instant},
+};
+use xgateway_common::{
+    Config, DIRECT, FlowEntry, FlowKey, GUARD_TERMINATING, REJECT, Stats, StatsKey, TcpGuard,
+};
+
+/// Run explicitly on the Debian gateway with CAP_BPF/CAP_NET_ADMIN:
+/// XGATEWAY_EBPF_OBJECT=target/bpfel-unknown-none/release/xgateway-ebpf \
+/// cargo test -p xgateway bpf_kernel_verifier -- --ignored
+#[test]
+#[ignore = "requires Linux >=6.6 and CAP_BPF/CAP_NET_ADMIN"]
+fn bpf_kernel_verifier() {
+    let object = std::env::var("XGATEWAY_EBPF_OBJECT")
+        .expect("set XGATEWAY_EBPF_OBJECT to the compiled object");
+    let mut bpf = Bpf::load(object).expect("create real BPF maps");
+    bpf.set_config(Config {
+        dns_port: 53,
+        fwmark: 1,
+        generation: 1,
+        ..Config::default()
+    })
+    .unwrap();
+    bpf.set_group_port(0, 7890).unwrap();
+    bpf.attach("lo")
+        .expect("kernel verifier accepts classifier and pinned protection hook");
+    use xgateway_common::{GUARD_CAPACITY, GUARD_CLOSED, ipv4_key};
+    let target = FlowKey {
+        saddr: ipv4_key([203, 0, 113, 9]),
+        daddr: ipv4_key([203, 0, 113, 10]),
+        sport: 49000,
+        dport: 49000,
+        proto: 6,
+        _pad: [0; 3],
+    };
+    let mut flow = FlowEntry::new(2, 11, 3, 1);
+    flow.cookie = 123;
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap())
+        .unwrap()
+        .insert(target, flow, 0)
+        .unwrap();
+    let bucket = xgateway_common::flow_lock_index(target);
+    Array::<_, u64>::try_from(bpf.ebpf.map_mut("FLOW_LOCK").unwrap())
+        .unwrap()
+        .set(bucket, 1, 0)
+        .unwrap();
+    let busy = bpf.reserve_tcp_guard(target, 123).unwrap_err();
+    assert!(busy.to_string().contains("control busy"));
+    assert_eq!(bpf.flow_identity(target).unwrap().unwrap().cookie, 123);
+    assert!(bpf.tcp_guards().unwrap().is_empty());
+    let mut target_packet = [0u8; 54];
+    target_packet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+    target_packet[14] = 0x45;
+    target_packet[16..18].copy_from_slice(&40u16.to_be_bytes());
+    target_packet[23] = 6;
+    target_packet[26..30].copy_from_slice(&target.saddr.to_ne_bytes());
+    target_packet[30..34].copy_from_slice(&target.daddr.to_ne_bytes());
+    target_packet[34..36].copy_from_slice(&target.sport.to_be_bytes());
+    target_packet[36..38].copy_from_slice(&target.dport.to_be_bytes());
+    target_packet[46] = 0x50;
+    target_packet[47] = 0x02;
+    let classifier: &SchedClassifier = bpf
+        .ebpf
+        .program("xgateway_ingress")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        program_test_run(classifier.fd().unwrap().as_fd().as_raw_fd(), &target_packet).unwrap(),
+        2,
+        "packet contention drops without publishing a stale decision"
+    );
+    assert_eq!(bpf.flow_identity(target).unwrap().unwrap().cookie, 123);
+    Array::<_, u64>::try_from(bpf.ebpf.map_mut("FLOW_LOCK").unwrap())
+        .unwrap()
+        .set(bucket, 0, 0)
+        .unwrap();
+    // Exhaust the rule/generation counter capacity, then execute one real
+    // classifier packet. Global unassigned counters remain exact and L3.
+    {
+        let mut stats =
+            PerCpuHashMap::<_, StatsKey, Stats>::try_from(bpf.ebpf.map_mut("STATS").unwrap())
+                .unwrap();
+        let zero = aya::maps::PerCpuValues::try_from(vec![
+            Stats::default();
+            aya::util::nr_cpus().unwrap()
+        ])
+        .unwrap();
+        for rule_id in 0..8192 {
+            stats
+                .insert(
+                    StatsKey {
+                        generation: 999,
+                        rule_id,
+                        target: DIRECT,
+                    },
+                    aya::maps::PerCpuValues::try_from(zero.to_vec()).unwrap(),
+                    0,
+                )
+                .unwrap();
+        }
+    }
+    let mut packet = [0u8; 54];
+    packet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+    packet[14] = 0x45;
+    packet[16..18].copy_from_slice(&40u16.to_be_bytes());
+    packet[22] = 64;
+    packet[23] = 6;
+    packet[26..30].copy_from_slice(&[203, 0, 113, 20]);
+    packet[30..34].copy_from_slice(&[203, 0, 113, 21]);
+    packet[34..36].copy_from_slice(&49999u16.to_be_bytes());
+    packet[36..38].copy_from_slice(&4433u16.to_be_bytes());
+    packet[46] = 0x50;
+    packet[47] = 2;
+    let fd = bpf
+        .ebpf
+        .program("xgateway_ingress")
+        .unwrap()
+        .fd()
+        .unwrap()
+        .as_fd()
+        .as_raw_fd();
+    program_test_run(fd, &packet).unwrap();
+    let lost = bpf.stats_lost().unwrap();
+    assert_eq!(
+        (lost.packets, lost.bytes, lost.flows_created),
+        (1, 40, 1),
+        "counter overflow accounts 40 IPv4 bytes, not 54 Ethernet bytes"
+    );
+    // Ordinary and persistent protection can each be detached externally.
+    // Repair must preserve decisions/maps and report actual capability.
+    let map_ids: Vec<_> = bpf
+        .host_metadata()
+        .unwrap()
+        .maps
+        .into_iter()
+        .map(|map| (map.name, map.id))
+        .collect();
+    bpf.detach();
+    assert!(!bpf.tcp_termination_supported());
+    bpf.reconcile_attachment("lo").unwrap();
+    assert_eq!(bpf.flow_identity(target).unwrap().unwrap().cookie, 123);
+    #[repr(C)]
+    struct DetachAttr {
+        link_fd: u32,
+        _pad: u32,
+    }
+    let mut detached = DetachAttr {
+        link_fd: bpf.guard_link.as_ref().unwrap().fd().unwrap().as_raw_fd() as u32,
+        _pad: 0,
+    };
+    assert_eq!(
+        unsafe {
+            libc::syscall(
+                libc::SYS_bpf,
+                34u32,
+                &mut detached as *mut DetachAttr,
+                std::mem::size_of::<DetachAttr>(),
+            )
+        },
+        0,
+        "detach real TCX guardian: {}",
+        std::io::Error::last_os_error()
+    );
+    assert!(
+        !bpf.tcp_termination_supported(),
+        "detached pinned guardian disables capability"
+    );
+    assert!(
+        !bpf.host_metadata().unwrap().protection_attached,
+        "known detached guardian is observable, not unknown/error"
+    );
+    bpf.reconcile_attachment("lo").unwrap();
+    assert!(bpf.tcp_termination_supported());
+    assert_eq!(
+        bpf.flow_identity(target).unwrap().unwrap().cookie,
+        123,
+        "reconcile never clears FLOW"
+    );
+    assert_eq!(
+        bpf.host_metadata()
+            .unwrap()
+            .maps
+            .into_iter()
+            .map(|map| (map.name, map.id))
+            .collect::<Vec<_>>(),
+        map_ids,
+        "repair never replaces maps"
+    );
+    // A FLOW-only orphan must roll back safely even without registry metadata
+    // and even if its cache entry disappears while reservation is pending.
+    assert!(bpf.reserve_tcp_guard_new(target, 123).unwrap());
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap())
+        .unwrap()
+        .remove(&target)
+        .unwrap();
+    assert!(bpf.cancel_tcp_guard(target, 123).unwrap());
+    assert_eq!(bpf.flow_identity(target).unwrap().unwrap().cookie, 123);
+    bpf.reclaim_guards().unwrap();
+    bpf.reserve_tcp_guard(target, 123).unwrap();
+    bpf.close_tcp_guard(target, 123).unwrap();
+    let mut poison = FlowEntry::new(DIRECT, xgateway_common::RECOVERED_RULE, 0, 1);
+    poison.cookie = 456;
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap())
+        .unwrap()
+        .insert(target, poison, 0)
+        .unwrap();
+    bpf.set_config(Config {
+        default_target: REJECT,
+        default_rule_id: 44,
+        generation: 22,
+        dns_port: 53,
+        fwmark: 1,
+        ..Config::default()
+    })
+    .unwrap();
+    let classifier: &SchedClassifier = bpf
+        .ebpf
+        .program("xgateway_ingress")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        program_test_run(classifier.fd().unwrap().as_fd().as_raw_fd(), &target_packet).unwrap(),
+        2,
+        "CLOSED fresh SYN must classify current REJECT, ignoring a stale DIRECT cache"
+    );
+    let classified = bpf.flow_identity(target).unwrap().unwrap();
+    assert_eq!(
+        (classified.target, classified.rule_id, classified.generation),
+        (REJECT, 44, 22)
+    );
+    assert_ne!(classified.cookie, poison.cookie);
+    assert_eq!(
+        bpf.tcp_guards().unwrap()[0].1.state(),
+        GUARD_CLOSED,
+        "a rejected new SYN cannot release protection"
+    );
+    assert_eq!(
+        Array::<_, u64>::try_from(bpf.ebpf.map("FLOW_LOCK").unwrap())
+            .unwrap()
+            .get(&bucket, 0)
+            .unwrap(),
+        0,
+        "all classifier return paths release the tuple bucket"
+    );
+    HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+        .unwrap()
+        .remove(&target)
+        .unwrap();
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap())
+        .unwrap()
+        .insert(target, flow, 0)
+        .unwrap();
+    bpf.set_config(Config {
+        dns_port: 53,
+        fwmark: 1,
+        generation: 1,
+        ..Config::default()
+    })
+    .unwrap();
+    let old_owner = bpf.owner;
+    {
+        let mut map =
+            HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+                .unwrap();
+        for index in 0..GUARD_CAPACITY {
+            let key = FlowKey {
+                saddr: ipv4_key([198, 18, (index >> 8) as u8, index as u8]),
+                ..target
+            };
+            map.insert(key, TcpGuard::new(1, GUARD_CLOSED, old_owner), 0)
+                .unwrap();
+        }
+    }
+    let error = bpf.reserve_tcp_guard(target, 123).unwrap_err();
+    assert!(error.to_string().contains("capacity exhausted"));
+    assert_eq!(
+        bpf.flow_identity(target).unwrap().unwrap().cookie,
+        123,
+        "capacity rejection has no cancellation effects"
+    );
+    {
+        let mut map =
+            HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+                .unwrap();
+        map.remove(&FlowKey {
+            saddr: ipv4_key([198, 18, 0, 0]),
+            ..target
+        })
+        .unwrap();
+    }
+    bpf.reserve_tcp_guard(target, 123).unwrap();
+    assert_eq!(
+        bpf.tcp_guards()
+            .unwrap()
+            .into_iter()
+            .find(|(key, _)| *key == target)
+            .unwrap()
+            .1
+            .state(),
+        GUARD_TERMINATING
+    );
+    drop(bpf); // process death removes classification, preserving protection.
+    let mut recovered = Bpf::load(std::env::var("XGATEWAY_EBPF_OBJECT").unwrap()).unwrap();
+    let guard = recovered
+        .tcp_guards()
+        .unwrap()
+        .into_iter()
+        .find(|(key, _)| *key == target)
+        .unwrap()
+        .1;
+    assert_eq!(
+        guard.state(),
+        GUARD_CLOSED,
+        "dead owner TERMINATING safely recovers as CLOSED: old owner={old_owner}, new owner={}, guard={guard:?}",
+        recovered.owner
+    );
+    assert_eq!(guard.owner, old_owner);
+    assert_ne!(recovered.owner, old_owner, "protection owner never reused");
+    assert!(
+        recovered.close_tcp_guard(target, 123).is_err(),
+        "new owner cannot pretend to finish old owner's operation"
+    );
+    let keys: Vec<_> = recovered
+        .tcp_guards()
+        .unwrap()
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    let mut map =
+        HashMap::<_, FlowKey, TcpGuard>::try_from(recovered.ebpf.map_mut("TCP_GUARD").unwrap())
+            .unwrap();
+    for key in keys {
+        map.remove(&key).unwrap();
+    }
+    // Concurrent key deletion/recreation cannot send a hash batch cursor
+    // back to its first key. Reading remains bounded while writers churn.
+    let data = map_data(recovered.ebpf.map("FLOW").unwrap()).unwrap();
+    let cloned = MapData::from_fd(data.fd().as_fd().try_clone_to_owned().unwrap()).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writing = stop.clone();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let ready = barrier.clone();
+    let thread = std::thread::spawn(move || {
+        let mut map =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(aya::maps::Map::LruHashMap(cloned)).unwrap();
+        for index in 0..16_384 {
+            let key = FlowKey {
+                sport: index,
+                ..target
+            };
+            let mut flow = FlowEntry::new(DIRECT, 1, 1, 1);
+            flow.cookie = u64::from(index) + 1;
+            map.insert(key, flow, 0).unwrap();
+        }
+        ready.wait();
+        let mut ordinal = 0u64;
+        while !writing.load(std::sync::atomic::Ordering::Relaxed) {
+            ordinal += 1;
+            let key = FlowKey {
+                sport: (ordinal % 4096) as u16,
+                ..target
+            };
+            let mut flow = FlowEntry::new(DIRECT, 1, 1, 1);
+            flow.cookie = ordinal;
+            map.insert(key, flow, 0).unwrap();
+            let _ = map.remove(&key);
+        }
+    });
+    barrier.wait();
+    let begin = Instant::now();
+    let scan = recovered.bounded_flows(10_000).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    thread.join().unwrap();
+    assert!(begin.elapsed() < Duration::from_secs(2));
+    assert!(scan.scanned <= 50_000 && scan.items.len() <= 10_000);
+}
+
+/// Run after the eBPF build, without root or any kernel BPF capabilities:
+/// XGATEWAY_EBPF_OBJECT=target/bpfel-unknown-none/release/xgateway-ebpf \
+/// cargo test -p xgateway bpf_object_schema -- --ignored
+#[test]
+#[ignore = "requires the separately built eBPF ELF object, no privileges"]
+fn bpf_object_schema() {
+    use aya_obj::{Object, ProgramSection, maps::PinningType};
+    let path = std::env::var("XGATEWAY_EBPF_OBJECT")
+        .expect("set XGATEWAY_EBPF_OBJECT to the compiled object");
+    let bytes = std::fs::read(path).expect("read compiled eBPF object");
+    assert_eq!(&bytes[..4], b"\x7fELF");
+    assert_eq!(
+        u16::from_le_bytes([bytes[18], bytes[19]]),
+        247,
+        "ELF machine must be eBPF"
+    );
+    let object = Object::parse(&bytes).expect("Aya must parse actual BPF ELF");
+    assert_eq!(object.license.to_bytes(), b"GPL");
+    let schema = [
+        ("FLOW", 9, 16, 24, 262_144, 0),
+        ("DNS_IP", 9, 4, 16, 65_536, 0),
+        ("CIDR", 11, 8, 8, 131_072, 1),
+        ("GROUP_PORT", 2, 4, 2, 64, 0),
+        ("LOCAL_TCP", 1, 8, 4, 4096, 1),
+        ("CONFIG", 2, 4, 24, 1, 0),
+        ("FLOW_LOCK", 2, 4, 8, xgateway_common::FLOW_LOCK_BUCKETS, 0),
+        ("STATS", 5, 8, 24, 8_192, 0),
+        ("STATS_LOST", 6, 4, 24, 1, 0),
+        ("TCP_GUARD", 1, 16, 32, 65_536, 1),
+        ("GUARD_META", 2, 4, 16, 1, 0),
+        ("CONTROL", 2, 4, 48, 1, 0),
+        ("OWNER", 2, 4, 8, 1, 0),
+        ("SESSION_META", 1, 16, 24, 262_144, 1),
+    ];
+    assert_eq!(object.maps.len(), schema.len());
+    for (name, kind, key, value, capacity, flags) in schema {
+        let map = object
+            .maps
+            .get(name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(
+            (
+                map.map_type(),
+                map.key_size(),
+                map.value_size(),
+                map.max_entries(),
+                map.map_flags()
+            ),
+            (kind, key, value, capacity, flags),
+            "map schema {name}"
+        );
+        assert_eq!(
+            map.pinning(),
+            if name == "TCP_GUARD" || name == "GUARD_META" {
+                PinningType::ByName
+            } else {
+                PinningType::None
+            },
+            "map pinning {name}"
+        );
+    }
+    assert_eq!(object.programs.len(), 3);
+    let program = object
+        .programs
+        .get("xgateway_ingress")
+        .expect("tc ingress program symbol");
+    assert!(matches!(program.section, ProgramSection::SchedClassifier));
+    let instructions = &object
+        .functions
+        .get(&program.function_key())
+        .unwrap()
+        .instructions;
+    assert!(!instructions.is_empty());
+    let helpers: std::collections::BTreeSet<_> = object
+        .functions
+        .values()
+        .flat_map(|function| &function.instructions)
+        .filter(|insn| insn.code == 0x85 && insn.src_reg() == 0)
+        .map(|insn| insn.imm)
+        .collect();
+    assert!(
+        object
+            .functions
+            .values()
+            .flat_map(|function| &function.instructions)
+            .any(|insn| insn.code == 0xdb && insn.imm == 0xf1),
+        "kernel conditional invalidation and allocation must contain atomic CMPXCHG"
+    );
+    for (helper, name) in [
+        (1, "map_lookup"),
+        (2, "map_update"),
+        (3, "map_delete"),
+        (5, "ktime_get_ns"),
+        (26, "skb_load_bytes"),
+        (69, "fib_lookup"),
+        (84, "sk_lookup_tcp"),
+        (85, "sk_lookup_udp"),
+        (86, "sk_release"),
+        (95, "sk_fullsock"),
+        (99, "skc_lookup_tcp"),
+        (124, "sk_assign"),
+    ] {
+        assert!(
+            helpers.contains(&helper),
+            "compiled program must call {name}"
+        );
+    }
+}
