@@ -18,6 +18,8 @@ flowchart LR
 
 Node 24 和 npm 用于版本管理，pnpm 11.25.0 构建 Web 后台。根 `package.json` 和 `web/package.json` 均为 private，不发布 npm 包；Node 和 pnpm 不是网关运行时依赖。
 
+JavaScript Actions 使用已确认支持 Node 24 的固定版本；`setup-node` 的 `node-version` 单独控制项目构建工具。CI 与发布 runner 固定为 `ubuntu-24.04`，arm64 包使用 `ubuntu-24.04-arm`，避免 `ubuntu-latest` 自动迁移影响工具链或 glibc 基线。
+
 ## 提交变更
 
 ```bash
