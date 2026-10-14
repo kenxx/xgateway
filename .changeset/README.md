@@ -2,6 +2,8 @@
 
 发布分支是 `main`，整个 Rust workspace 作为一个产品 `xgateway` 统一版本。
 
+首次发布使用 patch changeset：未发布基线 `0.0.0` → 首个版本 `0.0.1`。
+
 ```bash
 npm ci
 npm run changeset

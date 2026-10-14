@@ -1,5 +1,5 @@
 ---
-"xgateway": minor
+"xgateway": patch
 ---
 
 提供管理 API v0.2、xgatewayctl、持久操作和审计、配置候选、稳定分页及 SSE 恢复。

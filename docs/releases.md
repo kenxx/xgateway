@@ -33,7 +33,7 @@ npm run changeset
 - 同步 `package.json`、`package-lock.json`、Cargo workspace version 和 `Cargo.lock` 中三个本地 crate 的版本。
 - 使用 `Kenneth <kenneth@kenx.cc>` 提交版本修改。
 
-当前首发 changeset 为 minor，版本会从 `0.1.0` 升至 `0.2.0`。代码 PR 保留这个 changeset 和 `0.1.0` 版本；版本 PR 才消费 changeset 并更新版本。审阅并把版本 PR 合并到 `main` 后，Actions 自动开始发布。
+当前首发 changeset 为 patch，未发布的版本基线为 `0.0.0`，第一个正式版本为 `0.0.1`。代码 PR 保留这个 changeset 和 `0.0.0` 版本；版本 PR 才消费 changeset 并升级到 `0.0.1`。审阅并把版本 PR 合并到 `main` 后，Actions 自动开始发布。管理 API 的协议版本 `v0.2` 与产品发布版本分别管理。
 
 GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人工批准。在版本 PR 页面点击 **Approve workflows to run** 后开始运行；这与上面的允许 Actions 创建 PR 设置是两项不同的要求。
 

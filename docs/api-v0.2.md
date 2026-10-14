@@ -303,7 +303,7 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 
 ~~~json
 {
-  "version": "0.1.0",
+  "version": "0.0.1",
   "git_commit": "059e5cf",
   "started_at": "2026-10-13T01:02:03Z",
   "uptime_ms": 9489000,

@@ -3483,7 +3483,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xgateway"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3536,14 +3536,14 @@ dependencies = [
 
 [[package]]
 name = "xgateway-common"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "aya",
 ]
 
 [[package]]
 name = "xgateway-ebpf"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "aya-ebpf",
  "xgateway-common",
