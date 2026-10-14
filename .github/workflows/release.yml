@@ -1,0 +1,135 @@
+name: Changesets release
+
+on:
+  push:
+    branches:
+      - work/api-v0.2
+  workflow_dispatch:
+
+concurrency:
+  group: changesets-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  changesets:
+    if: github.ref == 'refs/heads/work/api-v0.2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Set commit author
+        run: |
+          git config user.name Kenneth
+          git config user.email kenneth@kenx.cc
+      - name: Create or update the version PR
+        id: changesets
+        uses: changesets/action@v2.1.2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          version-script: npm run version:release
+          commit-message: 'chore: version xgateway'
+          pr-title: 'chore: release xgateway'
+          pr-base-branch: work/api-v0.2
+          push-with-git-cli: true
+          create-github-releases: false
+          push-git-tags: false
+      - name: Plan the binary release
+        if: steps.changesets.outputs['has-changesets'] == 'false'
+        id: plan
+        run: npm run release:plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    needs: changesets
+    if: needs.changesets.outputs.release == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bpf_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bpf_arch: aarch64
+    env:
+      XGATEWAY_GIT_COMMIT: ${{ needs.changesets.outputs.source_sha }}
+      XGATEWAY_BPF_TARGET_ARCH: ${{ matrix.bpf_arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changesets.outputs.source_sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build daemon and CLI
+        run: cargo build --release --locked -p xgateway --bins --target '${{ matrix.target }}'
+      - name: Install the pinned BPF compiler
+        run: |
+          rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
+          ./scripts/install-bpf-linker.sh
+      - name: Build eBPF for the same architecture
+        run: ./scripts/build-ebpf.sh
+      - name: Package binaries and checksums
+        run: ./scripts/package-release.sh '${{ matrix.target }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [changesets, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changesets.outputs.source_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*-unknown-linux-gnu
+          path: dist
+          merge-multiple: true
+      - name: Verify and publish the GitHub Release
+        run: npm run release:publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.changesets.outputs.version }}
+          RELEASE_TAG: ${{ needs.changesets.outputs.tag }}
+          RELEASE_SOURCE_SHA: ${{ needs.changesets.outputs.source_sha }}

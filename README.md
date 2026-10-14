@@ -40,6 +40,17 @@ cargo build --release -p xgateway --bins
 
 产物为 `target/release/xgatewayd`、`target/release/xgatewayctl` 和 `target/bpfel-unknown-none/release/xgateway-ebpf`。
 
+## Binary Release
+
+通过 Changesets 提交变更说明，Actions 自动维护版本 PR；合并到 `work/api-v0.2` 后，编译 Linux amd64/arm64 并发布到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。发布包包含 daemon、CLI、同版本 eBPF、示例配置、systemd 单元与 SHA256 校验文件。
+
+```bash
+npm ci --ignore-scripts
+npm run changeset
+```
+
+GNU 发布包需要 glibc 2.39+、Linux 6.12+，支持 Debian 13。一次性 Actions 设置、版本更新与重试流程见 [发布说明](docs/releases.md)。
+
 ## 配置和运行
 
 [config.example.yaml](config.example.yaml) 是可解析的完整示例，包含可选 API 的注释配置。里面的 SS 地址和全零密钥只展示格式，部署前必须替换，并调整接口和网段。

@@ -1,0 +1,9 @@
+---
+"xgateway": minor
+---
+
+提供管理 API v0.2、xgatewayctl、持久操作和审计、配置候选、稳定分页及 SSE 恢复。
+
+代理 session 具有不可变归属，TCP 终止使用持续内核保护，UDP 终止保留共享 socket；统计按 generation 区分。
+
+增加由 Changesets 驱动的 GitHub Actions 发布：生成版本 PR，合并后构建 Linux amd64/arm64 的 daemon、CLI 和 eBPF，发布带 SHA256 校验文件的 GitHub Release。

@@ -48,6 +48,7 @@ async fn resolve(address: Address) -> SocketAddr {
 /// DNS/HTTP fixtures. No fake encryption, mocked dialer, or internet is used.
 async fn ss_server(name: &str, method: &str) -> TestNode {
     use base64::Engine;
+    use shadowsocks::relay::udprelay::proxy_socket::ProxySocketError;
     let key_length = if method.contains("aes-128") { 16 } else { 32 };
     let password = base64::engine::general_purpose::STANDARD.encode(vec![0x37; key_length]);
     let mut server = ServerConfig::new(
@@ -57,10 +58,22 @@ async fn ss_server(name: &str, method: &str) -> TestNode {
     )
     .unwrap();
     let context = Context::new_shared(ServerType::Server);
-    let listener = ProxyListener::bind(context.clone(), &server).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    server.set_addr(address);
-    let udp = ProxySocket::bind(context, &server).await.unwrap();
+    let mut attempts = 0;
+    let (listener, address, udp) = loop {
+        attempts += 1;
+        server.set_addr("127.0.0.1:0".parse::<SocketAddr>().unwrap());
+        let listener = ProxyListener::bind(context.clone(), &server).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        server.set_addr(address);
+        // A TCP ephemeral port may already belong to another UDP fixture.
+        // Keep both sockets on the same port and select a new pair on collision.
+        match ProxySocket::bind(context.clone(), &server).await {
+            Ok(udp) => break (listener, address, udp),
+            Err(ProxySocketError::IoError(error))
+                if error.kind() == std::io::ErrorKind::AddrInUse && attempts < 64 => {}
+            Err(error) => panic!("SS2022 UDP fixture bind failed: {error:?}"),
+        }
+    };
     let tcp_count = Arc::new(AtomicUsize::new(0));
     let udp_count = Arc::new(AtomicUsize::new(0));
     let count = tcp_count.clone();

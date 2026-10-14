@@ -20,9 +20,7 @@ jobs:
       - run: cargo build -p xgateway --bins --locked
       - run: rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
       - name: Install official bpf-linker
-        run: |
-          curl -fL https://github.com/aya-rs/bpf-linker/releases/download/v0.11.1/bpf-linker-x86_64-unknown-linux-musl.tar.zst -o /tmp/bpf-linker.tar.zst
-          tar --zstd -xf /tmp/bpf-linker.tar.zst -C "$HOME/.cargo/bin"
+        run: ./scripts/install-bpf-linker.sh
       - run: ./scripts/build-ebpf.sh
       - run: cargo test -p xgateway --lib bpf_object_schema -- --ignored
         env:
