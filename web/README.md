@@ -1,35 +1,6 @@
 # xgateway 管理后台
 
-pnpm + Vite + TypeScript + React + Tailwind CSS。正式页面通过 `/api/v1` 控制真实 daemon，产品版本取自 `/system`。单独的演示构建使用只读示例数据。
-
-## macOS / Docker 预览
-
-安装 Docker Desktop，在仓库根目录运行：
-
-```sh
-docker compose up --build
-```
-
-打开 `http://127.0.0.1:5173/`，点击 **进入演示控制台**。不需要 Node、真实网关或 token。支持 Intel 和 Apple Silicon，镜像按本机架构构建；首次需要下载 Node 镜像和 pnpm 依赖。
-
-这会启动现有前端与只读演示 API，所有数据均为示例，页面持续显示演示标识。可以浏览概览、代理组、节点、连接、DNS、DHCP、规则、规则集、配置、宿主与审计；修改、探测、规则诊断及宿主修复不执行。操作中心可查询示例 ID `op_demo_update`。停止使用 `docker compose down`。
-
-本机 5173 已占用时：
-
-```sh
-XGATEWAY_PREVIEW_PORT=5174 docker compose up --build
-```
-
-不使用 Docker，也可在 Node 24+ 下运行：
-
-```sh
-pnpm --dir web install --frozen-lockfile
-pnpm --dir web demo
-```
-
-该命令构建 `dist-demo/`，默认仅监听 `http://127.0.0.1:8080/`。正式 `pnpm build` 继续生成真实 API 模式的 `dist/`；演示服务器与数据不会进入 Deb/tar。
-
-`xgatewayd` 自身依赖 Linux 内核、eBPF/TCX、BTF、bpffs、nftables 和透明代理权限。Docker Desktop 的 Linux VM 不保证这些内核功能，也不能直接提供 Mac 的物理 LAN/VLAN；此 Compose 用于看界面，完整网关需部署在符合要求的 Linux 环境。
+pnpm + Vite + TypeScript + React + Tailwind CSS。页面通过 `/api/v1` 控制真实 daemon；不附带模拟数据服务。产品版本取自 `/system`。
 
 ## 开发
 

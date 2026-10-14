@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { useGateway } from '../hooks/useGateway';
 import { Button, ErrorState, Field, Input } from '../components';
-import { DEMO_MODE } from '../demo';
 
 export default function ConnectPage() {
   const { connection, connect } = useGateway();
@@ -29,49 +28,6 @@ export default function ConnectPage() {
       setToken('');
       setError(failure);
     }
-  }
-  if (DEMO_MODE) {
-    return (
-      <main className="auth-grid flex min-h-screen items-center justify-center bg-[#11182a] px-6 py-12">
-        <section className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
-          <Waypoints size={32} className="text-indigo-500" />
-          <p className="mt-6 text-xs font-semibold tracking-widest text-amber-600">DEMO PREVIEW</p>
-          <h1 className="mt-3 text-2xl font-semibold text-slate-900">预览 xgateway 后台</h1>
-          <p className="mt-4 text-sm leading-7 text-slate-500">
-            使用示例数据浏览管理界面。这是只读演示环境，不会连接或操作真实网关，也不需要真实 token。
-          </p>
-          {connection.error != null && (
-            <div className="mt-5">
-              <ErrorState error={connection.error} />
-            </div>
-          )}
-          <Button
-            className="mt-7 w-full"
-            disabled={busy}
-            onClick={() => {
-              void connect({ endpoint: window.location.origin, token: 'demo-preview' }).catch(
-                () => undefined,
-              );
-            }}
-          >
-            {busy ? (
-              <>
-                <LoaderCircle size={16} className="animate-spin" />
-                正在进入…
-              </>
-            ) : (
-              <>
-                进入演示控制台
-                <ArrowRight size={16} />
-              </>
-            )}
-          </Button>
-          <p className="mt-5 text-xs leading-6 text-slate-400">
-            策略组、连接、DNS、DHCP、规则、配置及宿主页面使用同一套前端代码。
-          </p>
-        </section>
-      </main>
-    );
   }
   return (
     <div className="min-h-screen bg-white lg:grid lg:grid-cols-[1.05fr_1fr]">
