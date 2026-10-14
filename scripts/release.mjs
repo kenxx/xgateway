@@ -142,10 +142,13 @@ async function verifyAsset(asset, expected) {
 async function waitForCore(source) {
   // The human merge of the version PR triggers the existing push CI. Wait for
   // that exact commit; creating a tag with GITHUB_TOKEN does not start more CI.
+  const { baseBranch } = JSON.parse(await readFile('.changeset/config.json', 'utf8'));
+  invariant(typeof baseBranch === 'string' && baseBranch.length > 0, 'Missing Changesets release branch');
   const deadline = Date.now() + 30 * 60_000;
   while (Date.now() < deadline) {
-    const result = await request(`actions/runs?head_sha=${source}&event=push&per_page=100`);
-    const run = result.workflow_runs.find(item => item.path === '.github/workflows/ci.yml' && item.head_sha === source);
+    const result = await request(`actions/runs?head_sha=${source}&event=push&branch=${encodeURIComponent(baseBranch)}&per_page=100`);
+    const run = result.workflow_runs.find(item => item.path === '.github/workflows/ci.yml'
+      && item.head_sha === source && item.head_branch === baseBranch && item.event === 'push');
     if (run?.status === 'completed') {
       invariant(run.conclusion === 'success', `Core CI did not pass: ${run.html_url}`);
       console.log(`Core CI passed: ${run.html_url}`);

@@ -3,7 +3,7 @@ name: Changesets release
 on:
   push:
     branches:
-      - work/api-v0.2
+      - main
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   changesets:
-    if: github.ref == 'refs/heads/work/api-v0.2'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -47,7 +47,7 @@ jobs:
           version-script: npm run version:release
           commit-message: 'chore: version xgateway'
           pr-title: 'chore: release xgateway'
-          pr-base-branch: work/api-v0.2
+          pr-base-branch: main
           push-with-git-cli: true
           create-github-releases: false
           push-git-tags: false

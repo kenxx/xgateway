@@ -1,11 +1,12 @@
 # Binary 发布
 
-发布由 Changesets 和 GitHub Actions 管理。当前发布分支为 `work/api-v0.2`，Rust workspace、daemon 和 CLI 统一使用一个产品版本。
+发布由 Changesets 和 GitHub Actions 管理。正式发布分支为 `main`，日常开发在独立分支进行。Rust workspace、daemon 和 CLI 统一使用一个产品版本。
 
 ```mermaid
 flowchart LR
-  A[代码和 changeset] --> B[Actions 更新版本 PR]
-  B --> C[合并到发布分支]
+  A[开发分支提交代码和 changeset] --> B[代码 PR 合并到 main]
+  B --> V[Actions 更新指向 main 的版本 PR]
+  V --> C[版本 PR 合并到 main]
   C --> D[amd64 / arm64 编译]
   D --> E[CI 与 SHA256 校验]
   E --> F[GitHub Release]
@@ -24,19 +25,19 @@ npm ci --ignore-scripts
 npm run changeset
 ```
 
-选择产品 `xgateway` 和 `patch`、`minor` 或 `major`，填写变更说明。把生成的 `.changeset/*.md` 与代码一同提交到发布分支。
+选择产品 `xgateway` 和 `patch`、`minor` 或 `major`，填写变更说明。把生成的 `.changeset/*.md` 与代码一同提交到开发分支，通过代码 PR 合并到 `main`。开发分支上的提交不会启动发布工作流。
 
-Actions 生成或更新标题为 **chore: release xgateway** 的版本 PR，目标是 `work/api-v0.2`。版本 PR 会：
+代码 PR 合并到 `main` 后，Actions 生成或更新标题为 **chore: release xgateway** 的版本 PR，分支为 `changeset-release/main`，目标是 `main`。版本 PR 会：
 
 - 消费待发布的 changeset，生成 `CHANGELOG.md`。
 - 同步 `package.json`、`package-lock.json`、Cargo workspace version 和 `Cargo.lock` 中三个本地 crate 的版本。
 - 使用 `Kenneth <kenneth@kenx.cc>` 提交版本修改。
 
-当前首发 changeset 为 minor，版本会从 `0.1.0` 升至 `0.2.0`。审阅并合并版本 PR 后，Actions 自动开始发布。
+当前首发 changeset 为 minor，版本会从 `0.1.0` 升至 `0.2.0`。代码 PR 保留这个 changeset 和 `0.1.0` 版本；版本 PR 才消费 changeset 并更新版本。审阅并把版本 PR 合并到 `main` 后，Actions 自动开始发布。
 
 GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人工批准。在版本 PR 页面点击 **Approve workflows to run** 后开始运行；这与上面的允许 Actions 创建 PR 设置是两项不同的要求。
 
-合并后由正常 push 触发现有 core CI，无需上述 PR 工作流批准；发布工作流等待相同 commit 的 core CI 成功才公开 Release。
+版本 PR 合并到 `main` 后，由正常 push 触发现有 core CI，无需上述 PR 工作流批准；发布工作流等待 `main` 上相同 commit 的 push core CI 成功才公开 Release。
 
 ## Release 产物
 
@@ -72,4 +73,4 @@ Release 同时提供每个包的 `.sha256` 和汇总 `SHA256SUMS`。GNU binary �
 
 失败后从 Actions 对应 run 页面选择 **Re-run all jobs**。已有 draft 或 tag 时继续使用原 tag 的 commit，不移动 tag；已公开的版本会跳过。发布完成后，下一次发布提交新的 changeset。
 
-目前发布 workflow 不会修改 `main`。将来更换发布分支时，同时更新 `.changeset/config.json` 的 `baseBranch` 和 `.github/workflows/release.yml` 的 push 分支、job 条件、版本 PR 的 base branch。
+只有 `main` 触发发布工作流；代码和版本修改均通过 PR 合并到 `main`。将来更换发布分支时，同时更新 `.changeset/config.json` 的 `baseBranch` 和 `.github/workflows/release.yml` 的 push 分支、job 条件、版本 PR 的 base branch。

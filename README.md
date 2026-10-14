@@ -42,7 +42,7 @@ cargo build --release -p xgateway --bins
 
 ## Binary Release
 
-通过 Changesets 提交变更说明，Actions 自动维护版本 PR；合并到 `work/api-v0.2` 后，编译 Linux amd64/arm64 并发布到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。发布包包含 daemon、CLI、同版本 eBPF、示例配置、systemd 单元与 SHA256 校验文件。
+在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64 并发布到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。发布包包含 daemon、CLI、同版本 eBPF、示例配置、systemd 单元与 SHA256 校验文件。
 
 ```bash
 npm ci --ignore-scripts
