@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  remove)
+    deb-systemd-helper mask xgateway.service >/dev/null || true
+    ;;
+  purge)
+    deb-systemd-helper purge xgateway.service >/dev/null || true
+    deb-systemd-helper unmask xgateway.service >/dev/null || true
+    # Configuration, SQLite and bpffs protection pins are intentionally retained.
+    echo 'xgateway removed; /etc/xgateway and /var/lib/xgateway are retained. TCP protection pins remain until reboot.'
+    ;;
+esac
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

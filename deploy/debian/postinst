@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  configure)
+    /usr/lib/xgateway/xgateway-postinstall
+    ;;
+esac
+exit 0

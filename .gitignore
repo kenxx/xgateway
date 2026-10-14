@@ -3,6 +3,7 @@
 /.rustup/
 /node_modules/
 /dist/
+__pycache__/
 /.release/
 *.db
 *.db-shm

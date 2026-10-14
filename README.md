@@ -42,7 +42,7 @@ cargo build --release -p xgateway --bins
 
 ## Binary Release
 
-在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64 并发布到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。发布包包含 daemon、CLI、同版本 eBPF、示例配置、systemd 单元与 SHA256 校验文件。
+在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64，并发布 `.deb` 与 tar 包到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。包包含 daemon、CLI、同版本 eBPF、配置工具、systemd 单元与 SHA256 校验文件。首个版本为 `0.0.1`。
 
 ```bash
 npm ci --ignore-scripts
@@ -50,6 +50,20 @@ npm run changeset
 ```
 
 GNU 发布包需要 glibc 2.39+、Linux 6.12+，支持 Debian 13。一次性 Actions 设置、版本更新与重试流程见 [发布说明](docs/releases.md)。
+
+## Debian 部署
+
+下载对应架构的 `.deb` 和 `.deb.sha256`，校验后用 apt 安装。包会安装依赖、部署 systemd 服务和 helper、管理私有目录权限，并在启动时自动准备 bpffs。
+
+```bash
+sha256sum --check xgateway_0.0.1_amd64.deb.sha256
+sudo apt install ./xgateway_0.0.1_amd64.deb
+sudo xgateway-setup --lan-interface ens19 --wan-interface ens18 \
+  --lan-address 10.88.0.1/24
+sudo xgatewayctl GET /system
+```
+
+将示例 LAN、WAN 和网关地址换成实际网络参数；arm64 使用对应文件。`xgateway-setup` 自动生成 DHCP 范围和 DIRECT 配置、启用 root-only 管理 API，校验配置并启动服务。已有配置默认保留，升级保留配置和 SQLite。具体前提、选项、升级与恢复见 [部署说明](docs/deployment.md)。
 
 ## 配置和运行
 
@@ -67,7 +81,7 @@ sudo target/release/xgatewayd -c /etc/xgateway/config.yaml \
 
 `--check` 读取本地 provider，或按配置的 `via` 下载远程 provider；下载失败可读取上一有效缓存。校验只使用内存输入，不创建或更新 provider 缓存、SQLite、staging 或宿主网络。配置含受保护 token 文件时，调用者需要相应读取权限。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
 
-[deploy/xgateway.service](deploy/xgateway.service) 提供 systemd 单元，安装产物到对应路径后使用。启用服务前挂载 bpffs；长期部署通过 `/etc/fstab` 或 `sys-fs-bpf.mount` 提供 `/sys/fs/bpf` 挂载。单元声明挂载依赖并检查挂载点，保持 `ProtectSystem=strict`，只允许写配置目录、state/runtime 目录与 bpffs。
+[deploy/xgateway.service](deploy/xgateway.service) 与 `xgateway-bpffs.service` 配套使用，由后者复用或自动挂载 bpffs。Deb 包会完整安装这两个单元和前置检查工具；tar 的手工安装步骤见包内 `INSTALL.md`。daemon 单元保持 `ProtectSystem=strict`，只允许写配置目录、state/runtime 目录与 bpffs。
 
 `/etc/xgateway` 应由 root 管理。daemon 在配置旁写入私有 `.config.yaml.xgateway-state.json`（root、0600），保存配置与数据库路径，供配置损坏时查找未完成提交并恢复；不会把节点密钥或 token 写进 locator。配置文件监控和 `systemctl reload xgateway` 都会准备并提交新候选。
 
@@ -141,14 +155,19 @@ xgateway-common/        # no_std ABI、包解析及共享判定逻辑
 xgateway-ebpf/          # classifier 与持续 TCP 保护程序
 xgateway/src/           # xgatewayd、配置、规则、DNS、DHCP、组、代理、存储
 xgateway/src/api/       # 管理 API、认证、operation、归档、快照、SSE、OpenAPI
+xgateway/src/runtime/   # 启动/恢复、发布/回滚、资源管理与API适配
+xgateway/src/bpf/       # 内核map、attachment、采样与持续TCP保护
+xgateway/src/config/    # 配置schema、验证与脱敏
 xgateway/src/bin/       # xgatewayctl HTTP/UDS 客户端
 xgateway/proto/         # 固定版本官方 GeoIP/GeoSite protobuf schema
 xgateway/tests/         # 特权包路径及管理 API 集成测试
-scripts/                # eBPF 构建与隔离内核测试
+scripts/                # eBPF/包构建、版本管理与隔离内核测试
 docs/design-v0.3.md     # 历史核心设计稿
 docs/api-v0.2.md        # 已实现管理 API 契约
 docs/openapi.json      # 导出的 OpenAPI 3.1 定义
-deploy/                 # systemd 单元
+deploy/                 # systemd、首次配置工具与Deb生命周期脚本
 ```
+
+模块职责和修改边界见 [代码结构](docs/architecture.md)。
 
 许可证尚未确定。

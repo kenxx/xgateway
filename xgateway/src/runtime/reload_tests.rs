@@ -1,0 +1,288 @@
+use super::*;
+use crate::config::{GroupConfig, GroupKind};
+use tokio::sync::oneshot;
+
+fn snapshot(config: Config) -> Arc<Snapshot> {
+    let registry = GroupRegistry::from_names(&group_names(&config), Instant::now()).unwrap();
+    let groups = Arc::new(GroupManager::new(&config.groups, &config.nodes).unwrap());
+    let rules =
+        Arc::new(Rules::compile(&config.rules, &registry.target_map(), &BTreeMap::new()).unwrap());
+    Arc::new(Snapshot {
+        config,
+        rules,
+        providers: Arc::new(BTreeMap::new()),
+        groups,
+        registry,
+        retired: BTreeMap::new(),
+        generation: 1,
+    })
+}
+fn config() -> Config {
+    Config::parse(include_str!("../../../config.example.yaml")).unwrap()
+}
+fn selector(snapshot: Arc<Snapshot>) -> Arc<Selector> {
+    Arc::new(Selector {
+        snapshot: ArcSwap::from(snapshot),
+        staging: ArcSwapOption::empty(),
+        dns: Mutex::new(Weak::new()),
+        sessions: crate::proxy::SessionRegistry::new(crate::api::candidates::opaque_id("inst")),
+        flow_control: Arc::new(KernelFlowControl::default()),
+        history: Mutex::new(BTreeMap::new()),
+    })
+}
+
+#[test]
+fn staging_serves_new_groups_before_publication_and_clears_on_rollback() {
+    let live = snapshot(config());
+    let selector = selector(live.clone());
+    let mut next_config = live.config.clone();
+    next_config.groups.push(GroupConfig {
+        name: "added".into(),
+        kind: GroupKind::Select {
+            members: vec!["jp1".into()],
+            default: "jp1".into(),
+        },
+    });
+    let next = snapshot(next_config);
+    let client = "10.88.0.100:5555".parse().unwrap();
+    let destination = "1.1.1.1:53".parse().unwrap();
+    assert!(selector.select("added", client, destination).is_err());
+    selector.staging.store(Some(next.clone()));
+    let guard = StagingGuard(selector.clone());
+    assert_eq!(
+        selector
+            .select("added", client, destination)
+            .unwrap()
+            .node
+            .name,
+        "jp1"
+    );
+    assert!(Arc::ptr_eq(&selector.snapshot.load_full(), &live));
+    drop(guard);
+    assert!(selector.select("added", client, destination).is_err());
+    selector.staging.store(Some(next.clone()));
+    let guard = StagingGuard(selector.clone());
+    selector.snapshot.store(next);
+    drop(guard);
+    assert_eq!(
+        selector
+            .select("added", client, destination)
+            .unwrap()
+            .node
+            .name,
+        "jp1"
+    );
+    assert!(selector.staging.load_full().is_none());
+}
+
+#[test]
+fn hostname_selector_uses_domain_hash_and_preserves_ipv4_scope() {
+    let live = snapshot(config());
+    let selector = selector(live.clone());
+    let client = "10.88.0.101:1000".parse::<SocketAddr>().unwrap();
+    let mut chosen = BTreeSet::new();
+    for number in 0..64 {
+        let domain = format!("site-{number}.example");
+        let expected = live
+            .groups
+            .select_node(
+                "lb",
+                Ipv4Addr::new(10, 88, 0, 101),
+                Ipv4Addr::UNSPECIFIED,
+                Some(&domain),
+            )
+            .unwrap();
+        let actual = selector
+            .select_hostname("lb", client, &domain, 443)
+            .unwrap();
+        assert_eq!(actual.node.name, expected.name);
+        chosen.insert(actual.node.name.clone());
+    }
+    assert_eq!(chosen.len(), 2);
+    assert!(
+        selector
+            .select_hostname("lb", "[::1]:1000".parse().unwrap(), "site.example", 443)
+            .is_err()
+    );
+}
+
+#[test]
+fn partial_map_transaction_restores_old_data_and_failed_restore_is_fatal() {
+    let maps = std::cell::RefCell::new(BTreeMap::from([("CIDR", 0), ("DNS_IP", 0), ("CONFIG", 1)]));
+    let failed = transactional_write(
+        || {
+            maps.borrow_mut().insert("CIDR", 2);
+            maps.borrow_mut().insert("DNS_IP", 2);
+            bail!("injected CONFIG failure")
+        },
+        || {
+            *maps.borrow_mut() = BTreeMap::from([("CIDR", 0), ("DNS_IP", 0), ("CONFIG", 1)]);
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(!failed.is::<FatalReloadError>());
+    assert_eq!(
+        *maps.borrow(),
+        BTreeMap::from([("CIDR", 0), ("DNS_IP", 0), ("CONFIG", 1)])
+    );
+    let failed = transactional_write(
+        || bail!("injected DNS failure"),
+        || bail!("injected restoration failure"),
+    )
+    .unwrap_err();
+    assert!(failed.is::<FatalReloadError>());
+}
+
+#[tokio::test]
+async fn prepared_rules_do_not_publish_until_commit_and_invalid_rules_preserve_live() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("config.yaml");
+    let original = include_str!("../../../config.example.yaml");
+    let live = snapshot(config());
+    let selector = selector(live.clone());
+    tokio::fs::write(&path, original.replace("MATCH,proxy", "MATCH,DIRECT"))
+        .await
+        .unwrap();
+    let prepared = prepare_reload(&path, selector.clone()).await.unwrap();
+    assert_eq!(prepared.next.generation, 2);
+    assert_eq!(prepared.next.rules.default_decision().target, 0);
+    assert!(prepared.servers.is_empty());
+    assert!(Arc::ptr_eq(&live, &selector.snapshot.load_full()));
+    assert!(selector.staging.load_full().is_none());
+    tokio::fs::write(
+        &path,
+        original.replace("MATCH,proxy", "MATCH,unknown-group"),
+    )
+    .await
+    .unwrap();
+    assert!(prepare_reload(&path, selector.clone()).await.is_err());
+    assert!(Arc::ptr_eq(&live, &selector.snapshot.load_full()));
+}
+
+#[test]
+fn maintenance_registry_release_invalidates_preparation_without_generation_change() {
+    let initial = snapshot(config());
+    let mut draining = initial
+        .registry
+        .prepare(&["auto".into(), "lb".into()], Instant::now())
+        .unwrap();
+    let captured = Arc::new(Snapshot {
+        config: initial.config.clone(),
+        rules: initial.rules.clone(),
+        providers: initial.providers.clone(),
+        groups: initial.groups.clone(),
+        registry: draining.clone(),
+        retired: BTreeMap::from([("proxy".into(), initial.groups.clone())]),
+        generation: 1,
+    });
+    let selector = selector(captured.clone());
+    assert!(candidate_is_current(&captured, &selector));
+    let released =
+        draining.release_drained(&BTreeSet::new(), Instant::now(), Duration::from_secs(86400));
+    assert_eq!(released.len(), 1);
+    selector.snapshot.store(Arc::new(Snapshot {
+        config: captured.config.clone(),
+        rules: captured.rules.clone(),
+        providers: captured.providers.clone(),
+        groups: captured.groups.clone(),
+        registry: draining,
+        retired: BTreeMap::new(),
+        generation: 1,
+    }));
+    assert_eq!(
+        selector.snapshot.load_full().generation,
+        captured.generation
+    );
+    assert!(!candidate_is_current(&captured, &selector));
+}
+
+#[tokio::test]
+async fn dhcp_update_waits_for_acknowledgment_and_propagates_rejection() {
+    let (tx, mut commands) = tokio::sync::mpsc::channel(4);
+    let mut desired = config();
+    desired.dhcp.lease = Duration::from_secs(3600);
+    let actor = tokio::spawn(async move {
+        let command: DhcpUpdate = commands.recv().await.unwrap();
+        assert_eq!(command.config.lease, Duration::from_secs(3600));
+        command
+            .result
+            .send(Err(anyhow!("injected lease ownership rejection")))
+            .unwrap();
+    });
+    let error = update_dhcp(&tx, &desired).await.unwrap_err();
+    assert!(error.to_string().contains("ownership rejection"));
+    actor.await.unwrap();
+    let (tx, mut commands) = tokio::sync::mpsc::channel(4);
+    let desired = config();
+    let task = tokio::spawn(async move { update_dhcp(&tx, &desired).await });
+    let command: DhcpUpdate = commands.recv().await.unwrap();
+    assert!(!task.is_finished());
+    command.result.send(Ok(())).unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn dhcp_actor_disappearance_rejects_reload_instead_of_publishing() {
+    let (tx, receiver) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
+    drop(receiver);
+    assert!(update_dhcp(&tx, &config()).await.is_err());
+    let (tx, mut receiver) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
+    let task = tokio::spawn(async move {
+        let command = receiver.recv().await.unwrap();
+        drop(command.result);
+    });
+    let error = update_dhcp(&tx, &config()).await.unwrap_err();
+    assert!(error.to_string().contains("acknowledging"));
+    task.await.unwrap();
+}
+struct Dropped(Option<oneshot::Sender<()>>);
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        if let Some(sender) = self.0.take() {
+            let _ = sender.send(());
+        }
+    }
+}
+
+#[tokio::test]
+async fn listener_drop_aborts_tasks_instead_of_detaching_them() {
+    let (started_tx, started_rx) = oneshot::channel();
+    let (dropped_tx, dropped_rx) = oneshot::channel();
+    let (shutdown, _) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _dropped = Dropped(Some(dropped_tx));
+        let _ = started_tx.send(());
+        std::future::pending::<Result<()>>().await
+    });
+    let listener = Listener { shutdown, task };
+    started_rx.await.unwrap();
+    drop(listener);
+    tokio::time::timeout(Duration::from_secs(1), dropped_rx)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_remains_responsive_during_pending_preparation() {
+    let (started_tx, started_rx) = oneshot::channel();
+    let (dropped_tx, dropped_rx) = oneshot::channel();
+    let (stop_tx, mut stop_rx) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        let _dropped = Dropped(Some(dropped_tx));
+        let _ = started_tx.send(());
+        std::future::pending::<Result<PreparedReload>>().await
+    });
+    let mut preparation = Some(AbortTask::new(task));
+    started_rx.await.unwrap();
+    stop_tx.send(()).unwrap();
+    tokio::select! {
+        _=&mut stop_rx=>{drop(preparation.take());},
+        _=next_preparation(&mut preparation)=>panic!("preparation unexpectedly completed"),
+    }
+    tokio::time::timeout(Duration::from_secs(1), dropped_rx)
+        .await
+        .unwrap()
+        .unwrap();
+}

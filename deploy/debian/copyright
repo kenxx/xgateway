@@ -1,0 +1,16 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: xgateway
+Upstream-Contact: Kenneth <kenneth@kenx.cc>
+Source: https://github.com/kenxx/xgateway
+
+Files: *
+Copyright: 2026 Kenneth <kenneth@kenx.cc>
+License: license-not-specified
+ The project currently does not include a distribution license. This metadata
+ does not grant additional rights to redistribute the project.
+
+Files: vendored V2Fly protocol definitions
+Copyright: 2015-2025 V2Fly Community
+License: MIT
+ The full vendored license and provenance are installed under
+ /usr/share/doc/xgateway/licenses/v2fly-MIT.txt and v2fly-SOURCE.txt.

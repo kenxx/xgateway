@@ -1,0 +1,33 @@
+name: Package preview
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'xgateway/**'
+      - 'xgateway-common/**'
+      - 'xgateway-ebpf/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'config.example.yaml'
+
+concurrency:
+  group: package-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      source-sha: ${{ github.event.pull_request.head.sha }}
+      artifact-prefix: preview

@@ -1,0 +1,13 @@
+[Unit]
+Description=Ensure a persistent bpffs mount for xgateway TCP protection
+Before=xgateway.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/xgateway/xgateway-preflight --ensure-bpffs
+RemainAfterExit=yes
+# Deliberately no ExecStop: existing TCP protection must survive daemon/package removal.
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+Environment=PYTHONDONTWRITEBYTECODE=1

@@ -1,0 +1,207 @@
+//! Proxy node selection against live, staged, and historical snapshots.
+
+use super::*;
+
+pub(super) struct Selector {
+    pub(super) snapshot: ArcSwap<Snapshot>,
+    pub(super) staging: ArcSwapOption<Snapshot>,
+    pub(super) dns: Mutex<Weak<DnsState>>,
+    pub(super) sessions: Arc<crate::proxy::SessionRegistry>,
+    pub(super) flow_control: Arc<KernelFlowControl>,
+    pub(super) history: Mutex<BTreeMap<u32, Arc<Snapshot>>>,
+}
+impl Selector {
+    pub(super) fn groups_for(&self, group: &str) -> Result<Arc<GroupManager>> {
+        // Prepared groups already have listeners before a map can reference
+        // them. A query using next DNS upstream policy can select them as well.
+        if let Some(staging) = self.staging.load_full()
+            && staging.registry.target_map().contains_key(group)
+        {
+            return Ok(staging.groups.clone());
+        }
+        let snapshot = self.snapshot.load_full();
+        if snapshot.registry.target_map().contains_key(group) {
+            Ok(snapshot.groups.clone())
+        } else {
+            snapshot
+                .retired
+                .get(group)
+                .cloned()
+                .context("proxy group is unavailable")
+        }
+    }
+}
+impl NodeSelector for Selector {
+    fn select(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        destination: SocketAddr,
+    ) -> Result<SelectedNode> {
+        let groups = self.groups_for(group)?;
+        let (SocketAddr::V4(client), SocketAddr::V4(destination)) = (client, destination) else {
+            bail!("only IPv4 proxy connections are supported")
+        };
+        let domain = if let Some(dns) = self
+            .dns
+            .lock()
+            .map_err(|_| anyhow!("DNS selector lock poisoned"))?
+            .upgrade()
+        {
+            dns.domain_for_ip(*destination.ip())?
+        } else {
+            None
+        };
+        let node = groups.select_node(group, *client.ip(), *destination.ip(), domain.as_deref())?;
+        let attribution = crate::proxy::SessionAttribution {
+            node_definition_id: crate::proxy::node_definition_id(&node),
+            ..Default::default()
+        };
+        Ok(SelectedNode {
+            node,
+            groups,
+            attribution,
+        })
+    }
+    fn select_flow(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        destination: SocketAddr,
+        protocol: crate::proxy::SessionProtocol,
+    ) -> Result<SelectedNode> {
+        let key = management::flow_key(protocol, client, destination)?;
+        let evidence = self
+            .flow_control
+            .bpf
+            .lock()
+            .map_err(|_| anyhow!("BPF bridge poisoned"))?
+            .upgrade()
+            .map(|bpf| {
+                bpf.lock()
+                    .map_err(|_| anyhow!("BPF lock poisoned"))?
+                    .flow_identity(key)
+            })
+            .transpose()?
+            .flatten();
+        let history = self
+            .history
+            .lock()
+            .map_err(|_| anyhow!("history lock poisoned"))?;
+        let historical = evidence.and_then(|flow| history.get(&flow.generation).cloned());
+        drop(history);
+        let groups = historical
+            .as_ref()
+            .filter(|snapshot| {
+                evidence.is_some_and(|flow| {
+                    snapshot.registry.target_map().get(group) == Some(&flow.target)
+                })
+            })
+            .map_or_else(
+                || self.groups_for(group),
+                |snapshot| Ok(snapshot.groups.clone()),
+            )?;
+        let (SocketAddr::V4(client_v4), SocketAddr::V4(destination_v4)) = (client, destination)
+        else {
+            bail!("only IPv4 proxy connections are supported")
+        };
+        let domain = self
+            .dns
+            .lock()
+            .map_err(|_| anyhow!("DNS selector lock poisoned"))?
+            .upgrade()
+            .map(|dns| dns.domain_for_ip(*destination_v4.ip()))
+            .transpose()?
+            .flatten();
+        let node = groups.select_node(
+            group,
+            *client_v4.ip(),
+            *destination_v4.ip(),
+            domain.as_deref(),
+        )?;
+        let attribution = crate::proxy::SessionAttribution {
+            expected_flow_cookie: evidence.map(|flow| flow.cookie),
+            config_generation: evidence
+                .filter(|flow| flow.generation != 0)
+                .map(|flow| flow.generation),
+            rule_index: evidence
+                .filter(|flow| flow.rule_id != u16::MAX)
+                .map(|flow| u32::from(flow.rule_id)),
+            rule_text: historical.as_ref().and_then(|snapshot| {
+                evidence.and_then(|flow| {
+                    snapshot
+                        .rules
+                        .rule_labels()
+                        .get(flow.rule_id as usize)
+                        .cloned()
+                })
+            }),
+            domain_source: domain
+                .as_ref()
+                .map(|_| "dns_mapping_observed_at_accept".into()),
+            domain,
+            node_definition_id: crate::proxy::node_definition_id(&node),
+        };
+        Ok(SelectedNode {
+            node,
+            groups,
+            attribution,
+        })
+    }
+    fn select_preview(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        destination: SocketAddr,
+    ) -> Result<SelectedNode> {
+        // Independent scheduler state prevents diagnostic DNS/provider requests
+        // from advancing live round robin or reporting passive node failures.
+        let groups = Arc::new(self.groups_for(group)?.diagnostic_clone());
+        let (SocketAddr::V4(client), SocketAddr::V4(destination)) = (client, destination) else {
+            bail!("only IPv4 proxy connections are supported")
+        };
+        let domain = self
+            .dns
+            .lock()
+            .map_err(|_| anyhow!("DNS selector lock poisoned"))?
+            .upgrade()
+            .map(|dns| dns.domain_for_ip(*destination.ip()))
+            .transpose()?
+            .flatten();
+        let node = groups.select_node(group, *client.ip(), *destination.ip(), domain.as_deref())?;
+        Ok(SelectedNode {
+            attribution: crate::proxy::SessionAttribution {
+                node_definition_id: crate::proxy::node_definition_id(&node),
+                ..Default::default()
+            },
+            node,
+            groups,
+        })
+    }
+    fn select_hostname(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        hostname: &str,
+        _port: u16,
+    ) -> Result<SelectedNode> {
+        let SocketAddr::V4(client) = client else {
+            bail!("only IPv4 proxy connections are supported")
+        };
+        let groups = self.groups_for(group)?;
+        let node =
+            groups.select_node(group, *client.ip(), Ipv4Addr::UNSPECIFIED, Some(hostname))?;
+        let attribution = crate::proxy::SessionAttribution {
+            node_definition_id: crate::proxy::node_definition_id(&node),
+            ..Default::default()
+        };
+        Ok(SelectedNode {
+            node,
+            groups,
+            attribution,
+        })
+    }
+    fn udp_idle(&self) -> Option<Duration> {
+        Some(self.snapshot.load().config.flow.udp_idle)
+    }
+}

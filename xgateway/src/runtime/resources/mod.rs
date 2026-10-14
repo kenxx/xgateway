@@ -390,5 +390,4 @@ fn gc_staging_directory(
 }
 
 #[cfg(test)]
-#[path = "runtime_api_resources_tests.rs"]
 mod tests;

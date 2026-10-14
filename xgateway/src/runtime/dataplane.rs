@@ -1,0 +1,95 @@
+//! Kernel configuration translation and DNS map publication.
+
+use super::*;
+
+pub(super) struct MapSink {
+    pub(super) bpf: Arc<Mutex<Bpf>>,
+}
+impl DnsMapSink for MapSink {
+    fn upsert(&self, ip: Ipv4Addr, record: &DnsIpRecord) -> Result<()> {
+        let remaining = record.expires_at.saturating_duration_since(Instant::now());
+        let expiry = monotonic_ns()?.saturating_add(nanos(remaining));
+        self.bpf
+            .lock()
+            .map_err(|_| anyhow!("BPF map lock poisoned"))?
+            .upsert_dns(
+                xgateway_common::ipv4_key(ip.octets()),
+                xgateway_common::DnsEntry::new_at_generation(
+                    record.target,
+                    record.rule_id,
+                    expiry,
+                    record.generation,
+                ),
+            )
+    }
+}
+pub fn monotonic_ns() -> Result<u64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // bpf_ktime_get_ns and CLOCK_MONOTONIC use the same boot-relative clock.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok((ts.tv_sec as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(ts.tv_nsec as u64))
+}
+pub(super) fn nanos(duration: Duration) -> u64 {
+    duration.as_nanos().min(u64::MAX as u128) as u64
+}
+pub(super) fn group_names(config: &Config) -> Vec<String> {
+    config.groups.iter().map(|g| g.name.clone()).collect()
+}
+pub(super) fn cidrs(
+    rules: &Rules,
+    generation: u32,
+) -> Vec<(xgateway_common::CidrPrefix, xgateway_common::CidrEntry)> {
+    rules
+        .cidrs()
+        .iter()
+        .map(|(net, decision)| {
+            (
+                xgateway_common::CidrPrefix {
+                    prefix_len: net.prefix_len() as u32,
+                    address: xgateway_common::ipv4_key(net.network().octets()),
+                },
+                xgateway_common::CidrEntry {
+                    target: decision.target,
+                    rule_id: decision.rule_id,
+                    generation,
+                },
+            )
+        })
+        .collect()
+}
+pub(super) fn bpf_config(snapshot: &Snapshot) -> xgateway_common::Config {
+    let default = snapshot.rules.default_decision();
+    xgateway_common::Config {
+        lan_addr: xgateway_common::ipv4_key(snapshot.config.lan.address.addr().octets()),
+        dns_port: snapshot.config.dns.listen_port,
+        default_target: default.target,
+        flags: if snapshot.config.proxy.block_quic {
+            xgateway_common::BLOCK_QUIC
+        } else {
+            0
+        },
+        generation: snapshot.generation,
+        fwmark: snapshot.config.routing.fwmark,
+        default_rule_id: default.rule_id,
+        _pad: 0,
+    }
+}
+pub(super) fn dns_snapshot(snapshot: &Snapshot) -> DnsSnapshot {
+    DnsSnapshot {
+        config: snapshot.config.dns.clone(),
+        resolver: Arc::new(RulesResolver::new(
+            snapshot.rules.clone(),
+            snapshot.providers.clone(),
+        )),
+    }
+}
+pub(super) fn state_dir(config: &Config) -> &Path {
+    config.storage.path.parent().unwrap_or(Path::new("."))
+}

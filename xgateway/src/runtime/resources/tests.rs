@@ -5,7 +5,7 @@ use crate::{
 use std::os::unix::fs::PermissionsExt;
 
 fn snapshot(generation: u32) -> Arc<Snapshot> {
-    let config = Config::parse(include_str!("../../config.example.yaml")).unwrap();
+    let config = Config::parse(include_str!("../../../../config.example.yaml")).unwrap();
     let registry = GroupRegistry::from_names(
         &config
             .groups

@@ -4,7 +4,7 @@ use crate::config::{GroupKind, LbStrategy};
 
 fn fixture(directory: &Path, extra: &str) -> (PathBuf, Config) {
     let path = directory.join("config.yaml");
-    let mut base = include_str!("../../config.example.yaml").to_owned();
+    let mut base = include_str!("../../../config.example.yaml").to_owned();
     let target = directory.join("state.db").to_string_lossy().into_owned();
     if base.contains("storage:\n") {
         base = base.replace("/var/lib/xgateway/xgateway.db", &target);

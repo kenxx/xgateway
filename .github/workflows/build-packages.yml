@@ -1,0 +1,65 @@
+name: Build gateway packages
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        type: string
+        required: true
+      artifact-prefix:
+        type: string
+        default: release
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bpf_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bpf_arch: aarch64
+    env:
+      XGATEWAY_GIT_COMMIT: ${{ inputs.source-sha }}
+      XGATEWAY_BPF_TARGET_ARCH: ${{ matrix.bpf_arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: packages-${{ matrix.target }}
+      - name: Build daemon and CLI
+        run: cargo build --release --locked -p xgateway --bins --target '${{ matrix.target }}'
+      - name: Install the pinned BPF compiler
+        run: |
+          rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
+          ./scripts/install-bpf-linker.sh
+      - name: Build eBPF for the same architecture
+        run: ./scripts/build-ebpf.sh
+      - name: Install Debian packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev binutils
+      - name: Package tarballs, Debian packages and checksums
+        run: |
+          ./scripts/package-release.sh '${{ matrix.target }}'
+          ./scripts/package-deb.py '${{ matrix.target }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-prefix }}-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

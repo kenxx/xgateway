@@ -1,0 +1,287 @@
+//! Typed configuration schema and defaults.
+use super::codec::{
+    direct, duration, health_interval, health_url, provider_interval, serialize_duration,
+    serialize_redacted_optional_url, serialize_redacted_url, tolerance,
+};
+use ipnet::Ipv4Net;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    net::{Ipv4Addr, SocketAddrV4},
+    path::PathBuf,
+    time::Duration,
+};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Config {
+    pub lan: LanConfig,
+    pub wan: WanConfig,
+    pub storage: StorageConfig,
+    #[serde(default)]
+    pub routing: RoutingConfig,
+    pub dhcp: DhcpConfig,
+    pub dns: DnsConfig,
+    #[serde(default)]
+    pub nodes: Vec<NodeConfig>,
+    #[serde(default)]
+    pub groups: Vec<GroupConfig>,
+    #[serde(default)]
+    pub flow: FlowConfig,
+    #[serde(default)]
+    pub proxy: ProxyConfig,
+    #[serde(default)]
+    pub rule_providers: BTreeMap<String, ProviderConfig>,
+    pub rules: Vec<String>,
+    #[serde(default)]
+    pub api: Option<ApiConfig>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanConfig {
+    pub interface: String,
+    pub address: Ipv4Net,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WanConfig {
+    pub interface: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageConfig {
+    pub path: PathBuf,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoutingConfig {
+    pub fwmark: u32,
+    pub table: u32,
+}
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            fwmark: 1,
+            table: 100,
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DhcpConfig {
+    pub range: [Ipv4Addr; 2],
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub lease: Duration,
+    #[serde(rename = "static", default)]
+    pub static_leases: Vec<StaticLease>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaticLease {
+    pub mac: String,
+    pub ip: Ipv4Addr,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DnsConfig {
+    pub listen_port: u16,
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub grace: Duration,
+    pub upstreams: Vec<DnsUpstream>,
+    #[serde(default)]
+    pub policy: BTreeMap<String, String>,
+    pub default_upstream: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DnsUpstream {
+    pub name: String,
+    pub servers: Vec<String>,
+    pub via: String,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeConfig {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub node_type: String,
+    pub address: String,
+    pub method: String,
+    #[serde(skip_serializing)]
+    pub password: String,
+}
+impl std::fmt::Debug for NodeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeConfig")
+            .field("name", &self.name)
+            .field("type", &self.node_type)
+            .field("address", &self.address)
+            .field("method", &self.method)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct GroupConfig {
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: GroupKind,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum GroupKind {
+    Select {
+        members: Vec<String>,
+        default: String,
+    },
+    Auto {
+        members: Vec<String>,
+        #[serde(default = "health_url")]
+        #[serde(serialize_with = "serialize_redacted_url")]
+        url: String,
+        #[serde(
+            default = "health_interval",
+            deserialize_with = "duration",
+            serialize_with = "serialize_duration"
+        )]
+        interval: Duration,
+        #[serde(
+            default = "tolerance",
+            deserialize_with = "duration",
+            serialize_with = "serialize_duration"
+        )]
+        tolerance: Duration,
+    },
+    Fallback {
+        members: Vec<String>,
+        #[serde(default = "health_url")]
+        #[serde(serialize_with = "serialize_redacted_url")]
+        url: String,
+        #[serde(
+            default = "health_interval",
+            deserialize_with = "duration",
+            serialize_with = "serialize_duration"
+        )]
+        interval: Duration,
+    },
+    Lb {
+        members: Vec<String>,
+        strategy: LbStrategy,
+        #[serde(default = "health_url")]
+        #[serde(serialize_with = "serialize_redacted_url")]
+        url: String,
+        #[serde(
+            default = "health_interval",
+            deserialize_with = "duration",
+            serialize_with = "serialize_duration"
+        )]
+        interval: Duration,
+    },
+}
+impl GroupKind {
+    pub fn members(&self) -> &[String] {
+        match self {
+            Self::Select { members, .. }
+            | Self::Auto { members, .. }
+            | Self::Fallback { members, .. }
+            | Self::Lb { members, .. } => members,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LbStrategy {
+    ConsistentHashing,
+    RoundRobin,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FlowConfig {
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub tcp_idle: Duration,
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub udp_idle: Duration,
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub group_drain_max: Duration,
+}
+impl Default for FlowConfig {
+    fn default() -> Self {
+        Self {
+            tcp_idle: Duration::from_secs(7200),
+            udp_idle: Duration::from_secs(180),
+            group_drain_max: Duration::from_secs(86400),
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ProxyConfig {
+    pub port_base: u16,
+    pub block_quic: bool,
+}
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            port_base: 7890,
+            block_quic: true,
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConfig {
+    #[serde(rename = "type")]
+    pub provider_type: String,
+    pub behavior: Option<String>,
+    pub path: Option<PathBuf>,
+    #[serde(serialize_with = "serialize_redacted_optional_url")]
+    pub url: Option<String>,
+    #[serde(
+        default = "provider_interval",
+        deserialize_with = "duration",
+        serialize_with = "serialize_duration"
+    )]
+    pub interval: Duration,
+    #[serde(default = "direct")]
+    pub via: String,
+}
+/// Management API is disabled unless this optional section is present.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ApiConfig {
+    pub listen: Option<SocketAddrV4>,
+    pub unix_socket: PathBuf,
+    pub allow_lan: bool,
+    pub metrics_auth: bool,
+    pub tokens: Vec<ApiTokenConfig>,
+}
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self {
+            listen: None,
+            unix_socket: PathBuf::from("/run/xgateway/api.sock"),
+            allow_lan: false,
+            metrics_auth: true,
+            tokens: Vec::new(),
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ApiTokenConfig {
+    pub name: String,
+    pub role: ApiRole,
+    #[serde(skip_serializing)]
+    pub token_file: PathBuf,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiRole {
+    Read,
+    Admin,
+}
+impl ApiRole {
+    pub fn permits(self, required: Self) -> bool {
+        self == Self::Admin || required == Self::Read
+    }
+}
