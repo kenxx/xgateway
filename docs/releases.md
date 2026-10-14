@@ -1,0 +1,76 @@
+# Binary 发布
+
+发布由 Changesets 和 GitHub Actions 管理。正式发布分支为 `main`，日常开发在独立分支进行。Rust workspace、daemon 和 CLI 统一使用一个产品版本。
+
+```mermaid
+flowchart LR
+  A[开发分支提交代码和 changeset] --> B[代码 PR 合并到 main]
+  B --> V[Actions 更新指向 main 的版本 PR]
+  V --> C[版本 PR 合并到 main]
+  C --> D[amd64 / arm64 编译]
+  D --> E[CI 与 SHA256 校验]
+  E --> F[GitHub Release]
+```
+
+## 一次性设置
+
+在仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Allow GitHub Actions to create and approve pull requests**。工作流自行申请 `contents: write` 和 `pull-requests: write`，使用 GitHub 提供的 `GITHUB_TOKEN`；无需配置 npm token。
+
+Node 24 和 npm 只用于版本管理。根 `package.json` 是 private，发布资产为 Rust binary。
+
+## 提交变更
+
+```bash
+npm ci --ignore-scripts
+npm run changeset
+```
+
+选择产品 `xgateway` 和 `patch`、`minor` 或 `major`，填写变更说明。把生成的 `.changeset/*.md` 与代码一同提交到开发分支，通过代码 PR 合并到 `main`。开发分支上的提交不会启动发布工作流。
+
+代码 PR 合并到 `main` 后，Actions 生成或更新标题为 **chore: release xgateway** 的版本 PR，分支为 `changeset-release/main`，目标是 `main`。版本 PR 会：
+
+- 消费待发布的 changeset，生成 `CHANGELOG.md`。
+- 同步 `package.json`、`package-lock.json`、Cargo workspace version 和 `Cargo.lock` 中三个本地 crate 的版本。
+- 使用 `Kenneth <kenneth@kenx.cc>` 提交版本修改。
+
+当前首发 changeset 为 patch，未发布的版本基线为 `0.0.0`，第一个正式版本为 `0.0.1`。代码 PR 保留这个 changeset 和 `0.0.0` 版本；版本 PR 才消费 changeset 并升级到 `0.0.1`。审阅并把版本 PR 合并到 `main` 后，Actions 自动开始发布。管理 API 的协议版本 `v0.2` 与产品发布版本分别管理。
+
+GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人工批准。在版本 PR 页面点击 **Approve workflows to run** 后开始运行；这与上面的允许 Actions 创建 PR 设置是两项不同的要求。
+
+版本 PR 合并到 `main` 后，由正常 push 触发现有 core CI，无需上述 PR 工作流批准；发布工作流等待 `main` 上相同 commit 的 push core CI 成功才公开 Release。
+
+## Release 产物
+
+| 架构 | 编译 runner | 发布包 |
+|---|---|---|
+| amd64 | `ubuntu-24.04` | `xgateway-v<VERSION>-x86_64-unknown-linux-gnu.tar.gz` |
+| arm64 | `ubuntu-24.04-arm` | `xgateway-v<VERSION>-aarch64-unknown-linux-gnu.tar.gz` |
+
+两种架构分别原生编译，使用锁定的 Cargo 依赖、nightly `2026-10-13` 和经 SHA256 校验的 bpf-linker `0.11.1`。eBPF 与用户态产物取自相同的 commit，并针对对应架构设置 BPF cfg。
+
+每个压缩包包含：
+
+```text
+xgateway-v<VERSION>-<TARGET>/
+  bin/xgatewayd
+  bin/xgatewayctl
+  lib/xgateway-ebpf
+  config.example.yaml
+  deploy/xgateway.service
+  docs/
+  README.md
+  CHANGELOG.md
+  INSTALL.md
+```
+
+Release 同时提供每个包的 `.sha256` 和汇总 `SHA256SUMS`。GNU binary 要求 glibc **2.39+**、Linux **6.12+**；支持 Debian 13。安装时配套使用同一个 Release 的 daemon 和 eBPF，部署步骤见包内 `INSTALL.md`。
+
+## 发布与重试
+
+工作流先完成两种架构的构建。发布阶段核对 core CI、固定 tag 对应的 commit，再创建 draft、上传并校验全部资产，最后公开 Release。构建或上传失败会使 Actions 报错，不公开缺少架构或校验文件的 Release。
+
+`GITHUB_TOKEN` 创建 tag 不会触发另一个 workflow，因此构建和上传都在同一个发布 workflow 中完成。
+
+失败后从 Actions 对应 run 页面选择 **Re-run all jobs**。已有 draft 或 tag 时继续使用原 tag 的 commit，不移动 tag；已公开的版本会跳过。发布完成后，下一次发布提交新的 changeset。
+
+只有 `main` 触发发布工作流；代码和版本修改均通过 PR 合并到 `main`。将来更换发布分支时，同时更新 `.changeset/config.json` 的 `baseBranch` 和 `.github/workflows/release.yml` 的 push 分支、job 条件、版本 PR 的 base branch。

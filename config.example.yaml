@@ -62,6 +62,22 @@ flow:
 proxy:
   port-base: 7890
   block-quic: true
+# Management API is optional; omitting this section disables it.
+# api: {} enables only the default root-only Unix socket, with TCP off.
+# To enable TCP, create root-owned 0600 token files containing random ASCII
+# tokens generated from at least 32 random bytes; do not put tokens in YAML.
+# api:
+#   unix-socket: /run/xgateway/api.sock
+#   listen: 127.0.0.1:9091
+#   allow-lan: false          # LAN/wildcard listen requires true, plus Bearer auth.
+#   metrics-auth: true       # Applies to the separate --metrics-listen endpoint.
+#   tokens:
+#     - name: administrator
+#       role: admin
+#       token-file: /etc/xgateway/tokens/admin
+#     - name: dashboard
+#       role: read
+#       token-file: /etc/xgateway/tokens/read
 # Provider paths are relative to this file, not the working directory.
 # rule-providers:
 #   local-direct:

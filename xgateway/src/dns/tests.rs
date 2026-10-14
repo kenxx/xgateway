@@ -659,3 +659,387 @@ async fn edns_client_specific_options_bypass_shared_cache() {
     }
     assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
 }
+
+struct DelayedTransport {
+    started: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    calls: AtomicUsize,
+}
+impl DnsTransport for DelayedTransport {
+    fn exchange<'a>(
+        &'a self,
+        _server: SocketAddr,
+        _via: &'a str,
+        packet: Vec<u8>,
+        _tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(async move {
+            let number = self.calls.fetch_add(1, Ordering::Relaxed);
+            if number == 0 {
+                self.started.notify_one();
+                self.release.notified().await;
+            }
+            let request = Message::from_vec(&packet)?;
+            Ok(answer(&request, &["203.0.113.10".parse().unwrap()], 60).to_vec()?)
+        })
+    }
+}
+#[tokio::test]
+async fn cache_clear_linearizes_against_inflight_fill_but_preserves_reply_and_mapping() {
+    let transport = Arc::new(DelayedTransport {
+        started: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        calls: AtomicUsize::new(0),
+    });
+    let sink = Arc::new(Sink::default());
+    let state = Arc::new(
+        DnsState::new(snapshot(&["MATCH,proxy"]), sink.clone(), transport.clone()).unwrap(),
+    );
+    state.set_generation(42);
+    let waiting = state.clone();
+    let query = tokio::spawn(async move { ask(&waiting, "clear.test").await });
+    transport.started.notified().await;
+    let cleared = state.clear_cache(Some("CLEAR.TEST."), None, false).unwrap();
+    assert_eq!(cleared.removed, 0);
+    assert_eq!(cleared.revision, "1");
+    transport.release.notify_one();
+    let answer = query.await.unwrap();
+    assert_eq!(answer.answers().len(), 1);
+    assert!(state.cache_view(100).unwrap().is_empty());
+    let mappings = state.mappings_view(100).unwrap();
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].config_generation, 42);
+    assert_eq!(sink.writes.load(Ordering::Relaxed), 1);
+    ask(&state, "clear.test").await;
+    assert_eq!(state.cache_view(100).unwrap().len(), 1);
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
+    let clear = state.clear_cache(None, None, true).unwrap();
+    assert_eq!(clear.removed, 1);
+    assert_eq!(state.mappings_view(100).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn diagnostic_resolution_has_no_business_state_side_effects() {
+    let transport = Arc::new(MockTransport::new(vec!["203.0.113.8".parse().unwrap()], 60));
+    let sink = Arc::new(Sink::default());
+    let state = DnsState::new(snapshot(&["MATCH,proxy"]), sink.clone(), transport).unwrap();
+    let business_before = state.business_counts().unwrap();
+    let result = state.resolve_preview("Preview.Test.").await.unwrap();
+    assert_eq!(
+        result.addresses,
+        vec!["203.0.113.8".parse::<Ipv4Addr>().unwrap()]
+    );
+    assert_eq!(result.upstream, "default");
+    assert!(state.cache_view(100).unwrap().is_empty());
+    assert!(state.mappings_view(100).unwrap().is_empty());
+    assert_eq!(sink.writes.load(Ordering::Relaxed), 0);
+    assert!(state.query_totals().unwrap().is_empty());
+    assert_eq!(
+        state.upstream_views().unwrap()[0].servers[0].queries_total,
+        "0"
+    );
+    assert_eq!(state.business_counts().unwrap(), business_before);
+}
+
+#[tokio::test]
+async fn business_counts_measure_client_answers_cache_hits_and_each_published_a() {
+    let ips = vec![
+        "203.0.113.1".parse().unwrap(),
+        "203.0.113.2".parse().unwrap(),
+    ];
+    let transport = Arc::new(MockTransport::new(ips, 120));
+    let state = DnsState::new(
+        snapshot(&["MATCH,proxy"]),
+        Arc::new(Sink::default()),
+        transport.clone(),
+    )
+    .unwrap();
+    state.set_generation(7);
+    ask(&state, "count.test").await;
+    ask(&state, "count.test").await;
+    let counts = state.business_counts().unwrap();
+    assert_eq!(
+        (
+            counts.queries_total,
+            counts.cache_hits_total,
+            counts.aaaa_suppressed_total
+        ),
+        (2, 1, 0)
+    );
+    assert_eq!(counts.decisions_total, 4);
+    assert_eq!(counts.decisions, BTreeMap::from([((7, 0, 2), 4)]));
+    assert!(counts.decision_counts_complete);
+    assert_eq!(counts.decision_overflow_total, 0);
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn business_counts_suppress_aaaa_once_and_exclude_invalid_packets() {
+    let transport = Arc::new(MockTransport::new(vec![], 60));
+    let state = DnsState::new(
+        snapshot(&["MATCH,proxy"]),
+        Arc::new(Sink::default()),
+        transport.clone(),
+    )
+    .unwrap();
+    assert!(state.query(&[1, 2, 3], false).await.is_err());
+    let mut response = query("response.test", RecordType::A, 1);
+    response.set_message_type(MessageType::Response);
+    assert!(
+        state
+            .query(&response.to_vec().unwrap(), false)
+            .await
+            .is_err()
+    );
+    let request = query("v6.test", RecordType::AAAA, 2);
+    let answer = Message::from_vec(
+        &state
+            .query(&request.to_vec().unwrap(), false)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(answer.response_code(), ResponseCode::NoError);
+    assert!(answer.answers().is_empty());
+    let mut invalid_count = request.clone();
+    invalid_count.add_query(Query::query(
+        Name::from_ascii("extra.test").unwrap(),
+        RecordType::A,
+    ));
+    let reply = Message::from_vec(
+        &state
+            .query(&invalid_count.to_vec().unwrap(), false)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply.response_code(), ResponseCode::FormErr);
+    let counts = state.business_counts().unwrap();
+    assert_eq!(
+        (
+            counts.queries_total,
+            counts.cache_hits_total,
+            counts.aaaa_suppressed_total,
+            counts.decisions_total
+        ),
+        (2, 0, 1, 0)
+    );
+    assert!(counts.decisions.is_empty());
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn business_decisions_preserve_generation_and_skip_administrative_reclassification() {
+    let sink = Arc::new(Sink::default());
+    let transport = Arc::new(MockTransport::new(
+        vec!["10.0.0.1".parse().unwrap(), "203.0.113.1".parse().unwrap()],
+        120,
+    ));
+    let state = DnsState::new(snapshot(&["MATCH,proxy"]), sink.clone(), transport.clone()).unwrap();
+    state.set_generation(7);
+    ask(&state, "generation.test").await;
+    let before = state.business_counts().unwrap();
+    state
+        .update_snapshot_at_generation(snapshot(&["IP-CIDR,10.0.0.0/8,DIRECT", "MATCH,proxy"]), 8)
+        .unwrap();
+    assert_eq!(state.business_counts().unwrap(), before);
+    assert_eq!(sink.writes.load(Ordering::Relaxed), 4);
+    ask(&state, "generation.test").await;
+    let counts = state.business_counts().unwrap();
+    assert_eq!(counts.decisions_total, 4);
+    assert_eq!(
+        counts.decisions,
+        BTreeMap::from([((7, 0, 2), 2), ((8, 0, 0), 1), ((8, 1, 2), 1)])
+    );
+    assert_eq!((counts.queries_total, counts.cache_hits_total), (2, 1));
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn business_decision_overflow_keeps_existing_keys_exact_and_accounts_missing_keys() {
+    let mut state = DnsState::new(
+        snapshot(&[
+            "IP-CIDR,10.0.0.0/8,DIRECT",
+            "IP-CIDR,192.168.0.0/16,REJECT",
+            "MATCH,proxy",
+        ]),
+        Arc::new(Sink::default()),
+        Arc::new(MockTransport::new(
+            vec![
+                "10.0.0.1".parse().unwrap(),
+                "192.168.1.1".parse().unwrap(),
+                "203.0.113.1".parse().unwrap(),
+            ],
+            120,
+        )),
+    )
+    .unwrap();
+    state.decision_count_limit = 2;
+    state.set_generation(9);
+    ask(&state, "overflow.test").await;
+    ask(&state, "overflow.test").await;
+    let counts = state.business_counts().unwrap();
+    assert_eq!(counts.decisions_total, 6);
+    assert_eq!(counts.decision_overflow_total, 2);
+    assert!(!counts.decision_counts_complete);
+    assert_eq!(
+        counts.decisions,
+        BTreeMap::from([((9, 0, 0), 2), ((9, 1, 1), 2)])
+    );
+    assert_eq!(counts.decisions.len(), 2);
+}
+
+#[tokio::test]
+async fn business_counts_count_only_successful_map_publications_even_before_servfail() {
+    #[derive(Default)]
+    struct PartialSink(AtomicUsize);
+    impl DnsMapSink for PartialSink {
+        fn upsert(&self, _: Ipv4Addr, _: &DnsIpRecord) -> Result<()> {
+            if self.0.fetch_add(1, Ordering::Relaxed) == 1 {
+                bail!("second publication failed");
+            }
+            Ok(())
+        }
+    }
+    let state = DnsState::new(
+        snapshot(&["MATCH,proxy"]),
+        Arc::new(PartialSink::default()),
+        Arc::new(MockTransport::new(
+            vec![
+                "203.0.113.1".parse().unwrap(),
+                "203.0.113.2".parse().unwrap(),
+            ],
+            120,
+        )),
+    )
+    .unwrap();
+    state.set_generation(3);
+    let reply = ask(&state, "partial.test").await;
+    assert_eq!(reply.response_code(), ResponseCode::ServFail);
+    let counts = state.business_counts().unwrap();
+    assert_eq!(counts.queries_total, 1);
+    assert_eq!(counts.decisions_total, 1);
+    assert_eq!(counts.decisions, BTreeMap::from([((3, 0, 2), 1)]));
+}
+
+#[tokio::test]
+async fn business_counters_and_existing_decision_counts_saturate() {
+    let mut state = DnsState::new(
+        snapshot(&["IP-CIDR,10.0.0.0/8,DIRECT", "MATCH,proxy"]),
+        Arc::new(Sink::default()),
+        Arc::new(MockTransport::new(
+            vec!["10.0.0.1".parse().unwrap(), "203.0.113.1".parse().unwrap()],
+            120,
+        )),
+    )
+    .unwrap();
+    state.decision_count_limit = 1;
+    state.set_generation(1);
+    ask(&state, "saturate.test").await;
+    state.business_queries.store(u64::MAX, Ordering::Relaxed);
+    state.business_cache_hits.store(u64::MAX, Ordering::Relaxed);
+    state
+        .business_aaaa_suppressed
+        .store(u64::MAX, Ordering::Relaxed);
+    state.business_decisions.store(u64::MAX, Ordering::Relaxed);
+    {
+        let mut counts = state.decision_counts.lock().unwrap();
+        counts.entries.insert((1, 0, 0), u64::MAX);
+        counts.overflow = u64::MAX;
+    }
+    ask(&state, "saturate.test").await;
+    state
+        .query(
+            &query("v6.test", RecordType::AAAA, 3).to_vec().unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+    let counts = state.business_counts().unwrap();
+    assert_eq!(
+        (
+            counts.queries_total,
+            counts.cache_hits_total,
+            counts.aaaa_suppressed_total,
+            counts.decisions_total,
+            counts.decision_overflow_total
+        ),
+        (u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX)
+    );
+    assert_eq!(counts.decisions[&(1, 0, 0)], u64::MAX);
+    assert!(!counts.decision_counts_complete);
+}
+
+#[tokio::test]
+async fn same_target_overwrite_is_not_a_conflict_and_actual_conflict_retains_previous_metadata() {
+    let ip = "203.0.113.9".parse().unwrap();
+    let sink = Arc::new(Sink::default());
+    let state = DnsState::new(
+        snapshot(&["DOMAIN,direct.test,DIRECT", "MATCH,proxy"]),
+        sink.clone(),
+        Arc::new(MockTransport::new(vec![ip], 60)),
+    )
+    .unwrap();
+    state.set_generation(4);
+    ask(&state, "one.test").await;
+    ask(&state, "two.test").await;
+    assert_eq!(state.conflict_count(), 0);
+    assert!(!state.mappings_view(100).unwrap()[0].conflict);
+    ask(&state, "direct.test").await;
+    let view = state.mappings_view(100).unwrap().pop().unwrap();
+    assert!(view.conflict);
+    assert_eq!(view.previous.unwrap().domain, "two.test");
+    assert_eq!(state.conflict_count(), 1);
+    state
+        .update_snapshot_at_generation(snapshot(&["MATCH,REJECT"]), 5)
+        .unwrap();
+    let view = state.mappings_view(100).unwrap().pop().unwrap();
+    assert_eq!(view.config_generation, 5);
+    assert_eq!(view.target, 1);
+    assert!(view.conflict);
+    assert_eq!(sink.records.lock().unwrap()[&ip].generation, 5);
+}
+
+#[tokio::test]
+async fn cache_clear_scope_is_exact_and_revision_exhaustion_is_non_destructive() {
+    let state = DnsState::new(
+        snapshot(&["MATCH,DIRECT"]),
+        Arc::new(Sink::default()),
+        Arc::new(MockTransport::new(vec!["203.0.113.1".parse().unwrap()], 60)),
+    )
+    .unwrap();
+    ask(&state, "example.test").await;
+    ask(&state, "sub.example.test").await;
+    assert!(state.clear_cache(None, None, false).is_err());
+    assert_eq!(
+        state
+            .clear_cache(Some("EXAMPLE.TEST."), Some(RecordType::A), false)
+            .unwrap()
+            .removed,
+        1
+    );
+    assert_eq!(state.cache_view(100).unwrap()[0].domain, "sub.example.test");
+    assert!(domain_suffix_matches("sub.example.test", "example.test"));
+    assert!(!domain_suffix_matches("badexample.test", "example.test"));
+    state.cache_revision.store(u64::MAX, Ordering::Release);
+    assert!(state.clear_cache(None, None, true).is_err());
+    assert_eq!(state.cache_view(100).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn upstream_observations_count_network_attempts_separately_from_cached_clients() {
+    let state = DnsState::new(
+        snapshot(&["MATCH,DIRECT"]),
+        Arc::new(Sink::default()),
+        Arc::new(MockTransport::new(vec!["203.0.113.1".parse().unwrap()], 60)),
+    )
+    .unwrap();
+    ask(&state, "metrics.test").await;
+    ask(&state, "metrics.test").await;
+    let upstream = state.upstream_views().unwrap();
+    let server = &upstream[0].servers[0];
+    assert_eq!(server.queries_total, "1");
+    assert_eq!(server.failures_total, "0");
+    assert_eq!(server.up, Some(true));
+    assert_eq!(state.query_totals().unwrap()[&("default".into(), 0)], 2);
+}

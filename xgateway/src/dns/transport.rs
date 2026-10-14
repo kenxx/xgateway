@@ -18,6 +18,21 @@ pub trait DnsTransport: Send + Sync {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a>;
+    /// The default supports DIRECT diagnostics; proxy transports must explicitly
+    /// supply a selection path that does not advance their production scheduler.
+    fn exchange_preview<'a>(
+        &'a self,
+        server: SocketAddr,
+        via: &'a str,
+        request: Vec<u8>,
+        tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        if via == "DIRECT" {
+            self.exchange(server, via, request, tcp)
+        } else {
+            Box::pin(async { anyhow::bail!("diagnostic_transport_unavailable") })
+        }
+    }
 }
 
 pub struct DirectDnsTransport {

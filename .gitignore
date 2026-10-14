@@ -1,6 +1,9 @@
 /target/
 /.cargo/
 /.rustup/
+/node_modules/
+/dist/
+/.release/
 *.db
 *.db-shm
 *.db-wal

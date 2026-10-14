@@ -20,7 +20,8 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use xgateway::bpf::Bpf;
 use xgateway_common::{
-    BLOCK_QUIC, Config, DIRECT, DnsEntry, FIN_TIMEOUT_NS, RECOVERED_RULE, REJECT, ipv4_key,
+    BLOCK_QUIC, CidrEntry, CidrPrefix, Config, DIRECT, DnsEntry, FIN_TIMEOUT_NS, FlowKey,
+    GUARD_CLOSED, REJECT, ipv4_key,
 };
 // Exercise the production socket plumbing without making it a public API.
 #[path = "../src/proxy/transparent.rs"]
@@ -200,6 +201,35 @@ fn kernel_packet_path() -> Result<()> {
         "table",
         "100",
     ])?;
+    ip(&[
+        "-n",
+        gateway,
+        "address",
+        "add",
+        "192.168.50.5/32",
+        "dev",
+        "lo",
+    ])?;
+    ip(&[
+        "-n",
+        upstream,
+        "address",
+        "add",
+        "192.168.50.5/32",
+        "dev",
+        "lo",
+    ])?;
+    ip(&[
+        "-n",
+        gateway,
+        "route",
+        "add",
+        "192.168.50.5/32",
+        "via",
+        "10.99.0.2",
+        "dev",
+        "xg-wan",
+    ])?;
     fixture
         .children
         .push(spawn_role(upstream, "upstream", &fixture.directory)?);
@@ -250,6 +280,16 @@ async fn echo_stream(mut stream: tokio::net::TcpStream, prefix: &[u8]) -> Result
 }
 async fn run_upstream(directory: &Path) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(DEST).await?;
+    let same_port = tokio::net::TcpListener::bind("0.0.0.0:9090").await?;
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = same_port.accept().await.unwrap();
+            tokio::spawn(async move {
+                let _ = echo_stream(stream, b"direct:").await;
+            });
+        }
+    });
+
     let raw = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::TCP))?;
     raw.set_read_timeout(Some(Duration::from_millis(100)))?;
     let counter_path = directory.join("raw.count");
@@ -284,6 +324,29 @@ async fn run_upstream(directory: &Path) -> Result<()> {
     }
 }
 async fn run_gateway(directory: &Path) -> Result<()> {
+    // ip netns exec installs a new sysfs view, hiding the caller's /sys/fs/bpf
+    // mount. Use a real bpffs in this fixture's private mount namespace.
+    let pin_root = "/run/xgateway-test-bpf";
+    fs::create_dir_all(pin_root)?;
+    let source = std::ffi::CString::new("bpf")?;
+    let target = std::ffi::CString::new(pin_root)?;
+    ensure!(
+        unsafe {
+            libc::mount(
+                source.as_ptr(),
+                target.as_ptr(),
+                source.as_ptr(),
+                0,
+                std::ptr::null(),
+            )
+        } == 0,
+        "mount fixture bpffs: {}",
+        std::io::Error::last_os_error()
+    );
+    unsafe {
+        std::env::set_var("XGATEWAY_GUARD_PIN_ROOT", pin_root);
+    }
+
     for path in [
         "/proc/sys/net/ipv4/ip_forward",
         "/proc/sys/net/ipv4/conf/all/rp_filter",
@@ -302,6 +365,16 @@ async fn run_gateway(directory: &Path) -> Result<()> {
     let tcp = transparent::tcp_listener("10.88.0.1:7890".parse()?, 2)?;
     let udp = transparent::TransparentUdp::bind("10.88.0.1:7890".parse()?, 2)?;
     let dhcp = tokio::net::UdpSocket::bind("0.0.0.0:67").await?;
+    let management = tokio::net::TcpListener::bind("192.168.50.5:9090").await?;
+    let management_task = tokio::spawn(async move {
+        loop {
+            let (stream, _) = management.accept().await.unwrap();
+            tokio::spawn(async move {
+                let _ = echo_stream(stream, b"api-local:").await;
+            });
+        }
+    });
+
     let original_destinations = Arc::new(AtomicUsize::new(0));
     let udp_destinations = original_destinations.clone();
     let udp_task = tokio::spawn(async move {
@@ -341,14 +414,23 @@ async fn run_gateway(directory: &Path) -> Result<()> {
     let mut bpf = Bpf::load(std::env::var("XGATEWAY_EBPF_OBJECT")?)?;
     bpf.set_config(config)?;
     bpf.set_group_port(0, 7890)?;
+    bpf.set_local_tcp_endpoints(&[("192.168.50.5".parse()?, 9090)])?;
     bpf.attach("xg-lan")?;
     publish(&directory.join("gateway.ready"), "ready")?;
     let mut accepted = Vec::new();
+    let mut termination: Option<(FlowKey, u64)> = None;
+    let mut retransmit_cookie: Option<u64> = None;
     loop {
         tokio::select! {
             result = tcp.accept() => {
                 let (stream, _) = result?;
                 ensure!(transparent::original_tcp_destination(&stream, 2)? == DEST.parse::<SocketAddr>()?, "TCP original destination");
+                let client = stream.peer_addr()?;
+                let destination = transparent::original_tcp_destination(&stream, 2)?;
+                let (SocketAddr::V4(client), SocketAddr::V4(destination)) = (client, destination) else { bail!("IPv4 fixture"); };
+                let key = FlowKey { saddr:ipv4_key(client.ip().octets()), daddr:ipv4_key(destination.ip().octets()), sport:client.port(), dport:destination.port(), proto:6, _pad:[0;3] };
+                let entry = bpf.flow_identity(key)?.context("accepted socket FLOW identity")?;
+                bpf.register_session(key, entry.cookie)?;
                 SockRef::from(&stream).set_linger(Some(Duration::ZERO))?;
                 accepted.push(tokio::spawn(async move { let _ = echo_stream(stream, b"proxy:").await; }));
             }
@@ -357,16 +439,27 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                     let _ = fs::remove_file(directory.join("command"));
                     let mut response = "OK".to_string();
                     match operation.as_str() {
-                        "direct" => { config.default_target = DIRECT; config.generation += 1; bpf.set_config(config)?; }
+                        "direct" => { config.default_target = DIRECT; config.default_rule_id = 21; config.generation += 1; bpf.set_config(config)?; }
                         "group" => { config.default_target = 2; config.flags = BLOCK_QUIC; config.generation += 1; bpf.set_config(config)?; }
                         "quic_allowed" => { config.default_target = 2; config.flags = 0; config.generation += 1; bpf.set_config(config)?; }
                         "reject" => { config.default_target = REJECT; config.generation += 1; bpf.set_config(config)?; }
-                        "evict_group_flows" => { bpf.remove_target_flows(2)?; }
+                        "evict_group_flows" => { for (key,entry) in bpf.flows()?.into_iter().filter(|(_,entry)|entry.target == 2) { bpf.evict_flow_cache(key,entry.cookie)?; } }
                         "check_recovered" => {
-                            ensure!(bpf.flows()?.iter().any(|(key, value)| key.sport == 55000 && value.target == 2 && value.rule_id == RECOVERED_RULE), "LRU recovery must restore originating group");
+                            ensure!(bpf.flows()?.iter().any(|(key, value)| key.sport == 55000 && value.target == 2 && value.rule_id == 20 && value.generation == 1), "LRU recovery must restore originating group and immutable generation/rule");
                         }
                         "check_rst_cleanup" => {
                             ensure!(!bpf.flows()?.iter().any(|(key,_)| key.sport == 55000), "client RST must remove FLOW");
+                        }
+                        "check_guard_closed" => {
+                            let (key,cookie)=termination.context("terminated identity")?;
+                            ensure!(bpf.tcp_guards()?.iter().any(|(current,guard)|*current==key && guard.cookie()==cookie && guard.state()==GUARD_CLOSED),"invalid SYN flags must retain CLOSED protection");
+                        }
+                        "capture_retransmit_cookie" => {
+                            retransmit_cookie=Some(bpf.flows()?.into_iter().find(|(key,_)|key.sport==55000).context("live GROUP for SYN retransmit")?.1.cookie);
+                        }
+                        "check_retransmit_cookie" => {
+                            let current=bpf.flows()?.into_iter().find(|(key,_)|key.sport==55000).context("GROUP after SYN retransmit")?.1;
+                            ensure!(Some(current.cookie)==retransmit_cookie && current.target==2,"same live GROUP SYN retransmit must retain incarnation");
                         }
                         "check_fin_cleanup" => {
                             let flows = bpf.flows()?;
@@ -374,10 +467,86 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             bpf.cleanup(closed + FIN_TIMEOUT_NS, 7_200_000_000_000, 180_000_000_000)?;
                             ensure!(!bpf.flows()?.iter().any(|(_,value)| value.target == DIRECT && value.closing()), "FIN flow must expire after 60 seconds");
                         }
+                        "guard_rollback" => {
+                            let (key,entry)=bpf.flows()?.into_iter().find(|(key,_)|key.sport==55000).context("live session")?;
+                            ensure!(bpf.reserve_tcp_guard_new(key,entry.cookie)?,"first reserve owns new guard");
+                            ensure!(!bpf.reserve_tcp_guard_new(key,entry.cookie)?,"duplicate prepare does not own reservation");
+                            ensure!(bpf.cancel_tcp_guard(key,entry.cookie)?,"unstarted reservation cancels");
+                            ensure!(bpf.flow_identity(key)?.is_some_and(|restored|restored.cookie==entry.cookie && restored.generation==entry.generation && restored.rule_id==entry.rule_id),"rollback restores fixed GROUP before releasing guard");
+                        }
+                        "api_guard_on" => {
+                            let output=Command::new("nft").args(["add","table","inet","xgateway"]).output()?;ensure!(output.status.success(),"nft input table");
+                            let output=Command::new("nft").args(["add","chain","inet","xgateway","management_input","{ type filter hook input priority -10; policy accept; }"]).output()?;ensure!(output.status.success(),"nft input chain");
+                            let output=Command::new("nft").args(["add","rule","inet","xgateway","management_input","iifname","xg-lan","ip","daddr","192.168.50.5","fib","daddr","type","local","tcp","dport","9090","drop"]).output()?;ensure!(output.status.success(),"nft local TCP drop");
+                        }
+                        "api_guard_off" => {ensure!(Command::new("nft").args(["delete","table","inet","xgateway"]).status()?.success(),"remove api nft guard");}
+                        "remove_api_alias" => {ip(&["address","del","192.168.50.5/32","dev","lo"])?;}
+                        "stats_l3_probe" => { config.default_target=REJECT;config.default_rule_id=39;config.generation=100;bpf.set_config(config)?; }
+                        "check_l3_stats" | "check_l3_cached_stats" => {
+                            let stats=bpf.stats()?;
+                            let value=stats.iter().find(|(key,_)|key.generation==100 && key.rule_id==39).context("L3 probe stats")?.1;
+                            let packets=if operation=="check_l3_stats" {1} else {2};
+                            ensure!(value.packets==packets && value.bytes==40*packets && value.flows_created==1,"counters must use 40 byte IPv4 total_len and one observation: {value:?}");
+                        }
+                        "guard_terminate" => {
+                            let (key,entry) = bpf.flows()?.into_iter().find(|(key,_)| key.sport == 55000).context("proxy to terminate")?;
+                            ensure!(bpf.reserve_tcp_guard(key, entry.cookie + 1).is_err(), "stale cookie must not reserve guard");
+                            bpf.reserve_tcp_guard(key, entry.cookie)?;
+                            // Protect before closing sockets, then stop queues and invalidate only this incarnation.
+                            for task in accepted.drain(..) { task.abort(); let _ = task.await; }
+                            bpf.invalidate_flow(key, entry.cookie)?;
+                            bpf.close_tcp_guard(key, entry.cookie)?;
+                            ensure!(!bpf.cancel_tcp_guard(key,entry.cookie)?,"rollback never releases CLOSED protection");
+                            ensure!(bpf.tcp_guards()?.iter().any(|(k,v)| *k == key && v.state() == GUARD_CLOSED), "closed persistent guard");
+                            termination = Some((key,entry.cookie));
+                        }
+                        "detach_classifier" => { bpf.detach(); }
+                        "restart_classifier" => {
+                            config.default_target = REJECT; config.generation += 1;
+                            bpf.detach(); drop(bpf);
+                            bpf = Bpf::load(std::env::var("XGATEWAY_EBPF_OBJECT")?)?;
+                            bpf.set_config(config)?; bpf.set_group_port(0,7890)?; bpf.set_local_tcp_endpoints(&[("192.168.50.5".parse()?,9090)])?; bpf.attach("xg-lan")?;
+                        }
+                        "check_new_cookie" => {
+                            let (key,old) = termination.context("terminated identity")?;
+                            let current = bpf.flow_identity(key)?.context("fresh SYN identity")?;
+                            ensure!(current.cookie != old && current.target == DIRECT, "fresh SYN must create new incarnation under current rules");
+                            ensure!(!bpf.invalidate_flow(key,old)?, "old incarnation must not invalidate fresh FLOW");
+                            ensure!(bpf.flow_identity(key)?.is_some_and(|entry|entry.cookie == current.cookie), "new FLOW survives old cleanup");
+                        }
                         "close_accepted" => { for task in accepted.drain(..) { task.abort(); let _ = task.await; } }
-                        "dns_reject" => { bpf.upsert_dns(ipv4_key([10,99,0,2]), DnsEntry::new(REJECT, 30, u64::MAX))?; }
-                        "dns_expired" => { bpf.upsert_dns(ipv4_key([10,99,0,2]), DnsEntry::new(REJECT, 30, 0))?; }
+                        "dns_reject" => { bpf.upsert_dns(ipv4_key([10,99,0,2]), DnsEntry::new_at_generation(REJECT, 30, u64::MAX,config.generation))?; }
+                        "dns_expired" => { bpf.upsert_dns(ipv4_key([10,99,0,2]), DnsEntry::new_at_generation(REJECT, 30, 0,config.generation))?; }
+                        "dns_future_generation" => { bpf.upsert_dns(ipv4_key([10,99,0,2]), DnsEntry::new_at_generation(REJECT,31,u64::MAX,99))?; }
+                        "cidr_future_generation" => { bpf.apply_cidr(&[(CidrPrefix{prefix_len:24,address:ipv4_key([10,99,0,0])},CidrEntry{target:REJECT,rule_id:32,generation:98})])?; }
+                        "clear_cidr" => { bpf.apply_cidr(&[])?; }
+                        "check_entry_generation" => {
+                            let stats=bpf.stats()?;
+                            ensure!(stats.iter().any(|(key,value)|key.generation==99 && key.rule_id==31 && value.packets>0), "new DNS entry generation independent of current CONFIG");
+                            ensure!(stats.iter().any(|(key,value)|key.generation==98 && key.rule_id==32 && value.packets>0), "new CIDR entry generation independent of current CONFIG");
+                        }
+
+                        "check_generation_stats" => {
+                            let stats = bpf.stats()?;
+                            ensure!(stats.iter().any(|(key,value)| key.generation == 1 && key.rule_id == 20 && key.target == 2 && value.packets > 0), "pinned old sessions retain original rule generation counters");
+                            ensure!(stats.iter().any(|(key,value)| key.generation == 2 && key.rule_id == 21 && key.target == DIRECT && value.packets > 0), "newly indexed rules have independent generation counters");
+                        }
                         "check_stats" => {
+                            let mut nft=Command::new("nft").args(["-f","-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+                            nft.stdin.take().unwrap().write_all(br#"table inet xgateway {
+ flowtable ft { hook ingress priority 0; devices = { "xg-wan", "xg-lan" }; }
+ chain management_input { type filter hook input priority -10; policy accept;
+ iifname "xg-lan" ip daddr 192.168.50.5 fib daddr type local tcp dport 9090 drop; }
+ chain forward { type filter hook forward priority 0; policy accept; ct state established,related flow add @ft; }
+ chain postrouting { type nat hook postrouting priority 100; oifname "xg-wan" masquerade; }
+}
+"#)?;
+                            let output=nft.wait_with_output()?;
+                            ensure!(output.status.success(), "nft API input guard fixture: {}",String::from_utf8_lossy(&output.stderr));
+                            let output=Command::new("nft").args(["-j","list","table","inet","xgateway"]).output()?;
+                            ensure!(output.status.success(),"nft JSON inspection");
+                            println!("XGATEWAY_NFT_JSON={}",String::from_utf8_lossy(&output.stdout).trim());
+                            ensure!(Command::new("nft").args(["delete","table","inet","xgateway"]).status()?.success(),"remove fixture nft");
                             let stats = bpf.stats()?;
                             for target in [DIRECT, REJECT, 2] { ensure!(stats.iter().any(|(key,value)| key.target == target && value.packets > 0 && value.bytes > 0), "missing packet/byte stats for target {target}"); }
                             ensure!(original_destinations.load(Ordering::SeqCst) >= 2, "UDP source-preserving replies missing");
@@ -386,7 +555,7 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                         "stop" => {
                             bpf.detach();
                             for task in accepted { task.abort(); }
-                            udp_task.abort(); dhcp_task.abort();
+                            udp_task.abort(); dhcp_task.abort(); management_task.abort();
                             publish(&directory.join("response"), "OK stopped")?;
                             return Ok(());
                         }
@@ -440,6 +609,9 @@ fn checksum(bytes: &[u8]) -> u16 {
     !(sum as u16)
 }
 fn inject_closed_flow_packet(flags: u8) -> Result<()> {
+    inject_tuple_packet(flags, 55000)
+}
+fn inject_tuple_packet(flags: u8, sport: u16) -> Result<()> {
     let raw = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::TCP))?;
     raw.set_header_included_v4(true)?;
     let mut packet = [0u8; 40];
@@ -449,7 +621,7 @@ fn inject_closed_flow_packet(flags: u8) -> Result<()> {
     packet[9] = 6;
     packet[12..16].copy_from_slice(&[10, 88, 0, 2]);
     packet[16..20].copy_from_slice(&[10, 99, 0, 2]);
-    packet[20..22].copy_from_slice(&55000u16.to_be_bytes());
+    packet[20..22].copy_from_slice(&sport.to_be_bytes());
     packet[22..24].copy_from_slice(&4433u16.to_be_bytes());
     packet[24..28].copy_from_slice(&RAW_SEQUENCE.to_be_bytes());
     packet[32] = 0x50;
@@ -476,7 +648,18 @@ fn run_client(directory: &Path) -> Result<()> {
     fixed.set_read_timeout(Some(Duration::from_secs(3)))?;
     fixed.set_write_timeout(Some(Duration::from_secs(3)))?;
     tcp_exchange(&mut fixed, b"initial", b"proxy:").context("initial proxy TCP echo")?;
+    control(directory, "capture_retransmit_cookie")?;
+    inject_closed_flow_packet(0x02)?;
+    thread::sleep(Duration::from_millis(100));
+    control(directory, "check_retransmit_cookie")?;
+    tcp_exchange(&mut fixed, b"after-syn-retransmit", b"proxy:")?;
     println!("initial proxy TCP handshake/echo passed");
+    let mut api =
+        TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_secs(3))?;
+    api.set_read_timeout(Some(Duration::from_secs(3)))?;
+    tcp_exchange(&mut api, b"management-alias", b"api-local:")?;
+    drop(api);
+
     udp_exchange(DEST, b"udp-original-destination", true)
         .context("transparent UDP original destination/source")?;
     control(directory, "dns_reject")?;
@@ -484,7 +667,13 @@ fn run_client(directory: &Path) -> Result<()> {
         TcpStream::connect_timeout(&DEST.parse()?, Duration::from_millis(700)).is_err(),
         "live DNS REJECT must win default GROUP"
     );
+    control(directory, "dns_future_generation")?;
+    udp_exchange(DEST, b"dns-new-generation", false)?;
     control(directory, "dns_expired")?;
+    control(directory, "cidr_future_generation")?;
+    udp_exchange(DEST, b"cidr-new-generation", false)?;
+    control(directory, "check_entry_generation")?;
+    control(directory, "clear_cidr")?;
     let mut fresh = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
     fresh.set_read_timeout(Some(Duration::from_secs(3)))?;
     tcp_exchange(&mut fresh, b"expired-dns", b"proxy:").context("expired DNS fallback TCP")?;
@@ -495,6 +684,9 @@ fn run_client(directory: &Path) -> Result<()> {
     let mut direct = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
     direct.set_read_timeout(Some(Duration::from_secs(3)))?;
     tcp_exchange(&mut direct, b"new-direct", b"direct:").context("new DIRECT TCP connection")?;
+    let mut preexisting = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
+    preexisting.set_read_timeout(Some(Duration::from_secs(3)))?;
+    tcp_exchange(&mut preexisting, b"before-restart", b"direct:")?;
     drop(direct);
     thread::sleep(Duration::from_millis(100));
     control(directory, "check_fin_cleanup")?;
@@ -502,7 +694,10 @@ fn run_client(directory: &Path) -> Result<()> {
     tcp_exchange(&mut fixed, b"recover-originating-group", b"proxy:")
         .context("TCP group recovery after FLOW eviction")?;
     control(directory, "check_recovered")?;
-    control(directory, "close_accepted")?;
+    control(directory, "guard_rollback")?;
+    tcp_exchange(&mut fixed, b"after-batch-reservation-rollback", b"proxy:")?;
+    control(directory, "check_generation_stats")?;
+    control(directory, "guard_terminate")?;
     thread::sleep(Duration::from_millis(100));
     inject_closed_flow_packet(0x10)?;
     thread::sleep(Duration::from_millis(400));
@@ -513,6 +708,57 @@ fn run_client(directory: &Path) -> Result<()> {
     inject_closed_flow_packet(0x04)?;
     thread::sleep(Duration::from_millis(100));
     control(directory, "check_rst_cleanup")?;
+    for flags in [0x03, 0x06] {
+        // SYN|FIN and SYN|RST are not connection attempts.
+        inject_closed_flow_packet(flags)?;
+        inject_closed_flow_packet(0x10)?;
+        thread::sleep(Duration::from_millis(100));
+        control(directory, "check_guard_closed")?;
+        ensure!(
+            fs::read_to_string(directory.join("raw.count"))?.trim() == "0",
+            "closing SYN flags {flags:#x} must not release old non-SYN protection"
+        );
+    }
+    control(directory, "detach_classifier")?;
+    inject_closed_flow_packet(0x10)?;
+    inject_closed_flow_packet(0x02)?;
+    thread::sleep(Duration::from_millis(200));
+    ensure!(
+        fs::read_to_string(directory.join("raw.count"))?.trim() == "0",
+        "pinned protection must drop old ACK and fresh SYN with classifier absent"
+    );
+    control(directory, "restart_classifier")?;
+    tcp_exchange(
+        &mut preexisting,
+        b"old-direct-survives-reject-restart",
+        b"direct:",
+    )?;
+    inject_closed_flow_packet(0x10)?;
+    thread::sleep(Duration::from_millis(150));
+    ensure!(
+        fs::read_to_string(directory.join("raw.count"))?.trim() == "0",
+        "old ACK must remain blocked after restart"
+    );
+    control(directory, "direct")?;
+    inject_closed_flow_packet(0x02)?;
+    thread::sleep(Duration::from_millis(150));
+    ensure!(
+        fs::read_to_string(directory.join("raw.count"))?.trim() != "0",
+        "active classifier fresh SYN must hand off to current DIRECT decision"
+    );
+    drop(fixed);
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_reuse_address(true)?;
+    socket.bind(&SockAddr::from("10.88.0.2:55000".parse::<SocketAddr>()?))?;
+    socket.connect_timeout(
+        &SockAddr::from(DEST.parse::<SocketAddr>()?),
+        Duration::from_secs(3),
+    )?;
+    let mut reused: TcpStream = socket.into();
+    reused.set_read_timeout(Some(Duration::from_secs(3)))?;
+    tcp_exchange(&mut reused, b"fresh-incarnation", b"direct:")?;
+    control(directory, "check_new_cookie")?;
+    drop(reused);
     control(directory, "group")?;
     udp_exchange("10.99.0.2:443", b"blocked-quic", false)?;
     control(directory, "quic_allowed")?;
@@ -523,6 +769,28 @@ fn run_client(directory: &Path) -> Result<()> {
         TcpStream::connect_timeout(&DEST.parse()?, Duration::from_millis(700)).is_err(),
         "REJECT TCP must be dropped"
     );
+    let mut api =
+        TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_secs(3))?;
+    api.set_read_timeout(Some(Duration::from_secs(3)))?;
+    tcp_exchange(&mut api, b"allowed-local-api-under-reject", b"api-local:")?;
+    drop(api);
+    control(directory, "api_guard_on")?;
+    ensure!(
+        TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_millis(700))
+            .is_err(),
+        "LAN-disabled management must hit nft INPUT drop"
+    );
+    control(directory, "api_guard_off")?;
+    ensure!(
+        TcpStream::connect_timeout(&"10.99.0.2:9090".parse()?, Duration::from_millis(700)).is_err(),
+        "remote same TCP port must retain REJECT policy"
+    );
+    control(directory, "remove_api_alias")?;
+    ensure!(
+        TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_millis(700))
+            .is_err(),
+        "stale local endpoint entry must not exempt new forwarded route"
+    );
     let dhcp = UdpSocket::bind("10.88.0.2:68")?;
     dhcp.set_broadcast(true)?;
     dhcp.send_to(b"dhcp-broadcast-must-bypass-reject", "255.255.255.255:67")?;
@@ -531,6 +799,13 @@ fn run_client(directory: &Path) -> Result<()> {
             == "dhcp-broadcast-must-bypass-reject",
         "DHCP broadcast interception"
     );
+    control(directory, "stats_l3_probe")?;
+    inject_tuple_packet(0x02, 55111)?;
+    thread::sleep(Duration::from_millis(150));
+    control(directory, "check_l3_stats")?;
+    inject_tuple_packet(0x10, 55111)?;
+    thread::sleep(Duration::from_millis(150));
+    control(directory, "check_l3_cached_stats")?;
     control(directory, "check_stats")?;
     println!(
         "Real TCX packet path passed: GROUP TCP/UDP, original destinations, DNS TTL, live rule flip, DIRECT, LRU recovery, closed GROUP drop, REJECT, QUIC and DHCP broadcast"

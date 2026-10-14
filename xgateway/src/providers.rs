@@ -150,6 +150,22 @@ impl ProviderManager {
         tokio::task::spawn_blocking(move || std::fs::File::open(directory)?.sync_all()).await??;
         Ok(())
     }
+    /// Called only after runtime publication. Preparation never replaces the
+    /// effective cache, including when two immutable candidates coexist.
+    pub async fn publish_frozen(
+        &mut self,
+        specs: &BTreeMap<String, ProviderConfig>,
+        bytes: &BTreeMap<String, Arc<Vec<u8>>>,
+    ) -> Result<()> {
+        for (name, spec) in specs {
+            if spec.url.is_some() {
+                self.save(name, bytes.get(name).context("prepared provider missing")?)
+                    .await?;
+            }
+            self.last.insert(name.clone(), Instant::now());
+        }
+        Ok(())
+    }
     pub fn due(&self, specs: &BTreeMap<String, ProviderConfig>) -> bool {
         specs.iter().any(|(name, spec)| {
             spec.url.is_some()

@@ -1,0 +1,19 @@
+{
+  "name": "xgateway",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Release tooling for the Rust xgateway workspace; not an npm package",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "changeset": "changeset",
+    "version:release": "changeset version && node scripts/release.mjs sync",
+    "release:plan": "node scripts/release.mjs plan",
+    "release:publish": "node scripts/release.mjs publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.0.3",
+    "@iarna/toml": "2.2.5"
+  }
+}

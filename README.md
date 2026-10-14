@@ -2,28 +2,27 @@
 
 为单个 SSID/VLAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。直连流量由内核转发，分流由 tc/eBPF 完成，代理使用 Shadowsocks 2022。
 
-核心实现按 [设计稿 v0.3](docs/design-v0.3.md) 编写。项目处于早期实现与验证阶段；当前没有前端或管理 API。`GET /metrics` 是设计规定的可选 Prometheus 出口。
-
-管理接口提案见 [API 设计 v0.2](docs/api-v0.2.md)，覆盖不可变配置候选、操作与审计、持久 select 选择、安全代理终止、统计归属、分页和 SSE 恢复。文档列明所需核心扩展，尚未实现这些接口；[原稿 v0.1](docs/api-v0.1.md) 保留供对照。
+已实现 [核心设计 v0.3](docs/design-v0.3.md) 和 [管理 API v0.2](docs/api-v0.2.md)，管理接口路径为 `/api/v1`。项目仍处于早期实现与验证阶段，提供 daemon、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口；没有前端。接口定义见 [OpenAPI 3.1](docs/openapi.json)，[API 原稿 v0.1](docs/api-v0.1.md) 保留供对照。
 
 ## 核心能力
 
 - **有序规则**：从上到下首次匹配。域名规则与 IP 规则按原始序号比较；LPM 编译保留首次匹配语义。
 - **规则集**：GeoIP/GeoSite protobuf `.dat`、Country MMDB、Clash text/YAML 的 `domain`、`ipcidr`、`classical`。GeoSite 属性按固定版本上游的键存在性语义取交集。远程文件可直连或经指定组下载，先验证再替换缓存；失败使用上一有效版本。不支持 sing-box `.srs` 或 mihomo `.mrs`。
-- **代理组**：嵌套 `select`、`auto`、`fallback`、`lb`，加载时检测环。`lb.strategy` 必填，可选 `consistent-hashing` 或 `round-robin`。测速结果在组间共享，包含容差、驻留时间、失败阈值及退避。
-- **DHCP**：动态池、静态绑定、Offer 保留、续租、Release、Decline、Inform 与 SQLite 恢复。ACK 先落盘，更新保留仍占用的地址，避免新静态绑定抢占已有租约。
-- **DNS**：UDP/TCP 转发、独立上游策略、AAAA 空应答、TTL 缓存、多个 A 记录分别判定。写入 `DNS_IP` 后才回包，透明 UDP 回复保持原 DNS 服务器源地址。
+- **代理组**：嵌套 `select`、`auto`、`fallback`、`lb`，加载时检测环。`lb.strategy` 必填，可选 `consistent-hashing` 或 `round-robin`。API select 选择持久保存，优先于配置 default；切换只影响新连接。
+- **DHCP**：动态池、静态绑定、Offer 保留、续租、Release、Decline、Inform 与 SQLite 恢复。ACK 先落盘；撤销使用稳定 lease ID 和持久地址 guard，与分配/续租/ACK 串行，避免旧租约仍有效时重新分配地址。
+- **DNS**：UDP/TCP 转发、独立上游策略、AAAA 空应答、TTL 缓存、多个 A 记录分别判定。写入 `DNS_IP` 后才回包，透明 UDP 回复保持原 DNS 服务器源地址。主动规则预览使用独立解析与调度状态。
 - **SS2022**：三个 `2022-blake3-*` cipher，实际加密 TCP/UDP、透明监听、原目的地址恢复、UDP 会话粘滞、重放窗口和回包 socket 缓存。TCP 支持服务器先发数据及半关闭。
-- **连接固定**：`FLOW` 保存首包的 target、rule_id 和 generation。后续包保持原目标；代理 socket 消失时丢弃，不回落直连。LRU 淘汰后的 TCP 连接通过已建立 socket 的组标记恢复。
-- **热更新**：配置文件变更、`SIGHUP` 和远程规则更新。先解析、编译并准备监听，再更新 map 和用户态快照。DNS 缓存保留，地址映射原地重判；删除的组保留组号并排空，默认最长 24 小时。
-- **持久化与统计**：SQLite WAL/NORMAL 保存租约和 select 选择；导出规则、代理组、节点、DNS、租约、FLOW 与旧 generation 连接指标。
+- **连接固定与终止**：FLOW 保存首包目标及规则 generation/index；代理 session 有独立实例 ID。终止按 incarnation 条件清理，TCP 先安装保护再关闭，UDP 仅取消指定 association。
+- **统一热更新**：API、配置文件监控、SIGHUP 与 provider 定时更新共用候选/提交管线。冻结输入、检查版本并合并最新有效 override；先写持久意图，再发布并确认。结构变化报告 `restart_required`。
+- **持久控制与观测**：daemon 使用 SQLite WAL/FULL，保存租约、选择、operation、幂等、审计、outbox 和规则历史。规则统计按 generation 归属；列表冻结分页，SSE 按连续发布水位补发。
 
 ## 环境
 
 - Debian 13 / Linux 6.12 或更新版本，IPv4、单个 VLAN。
-- Rust stable（本次验证为 1.99.0）、nightly 的 `rust-src`、`bpf-linker`。
+- Rust stable（本次验证环境为 1.99.0）、nightly 的 `rust-src`、`bpf-linker`。
 - `nftables`；编译 bundled SQLite 需要 C 编译器。
 - 网关运行需要 root、`CAP_NET_ADMIN`、`CAP_NET_RAW`、`CAP_BPF` 及绑定低端口的权限。
+- `/sys/fs/bpf` 挂载 bpffs，供最小 TCP 保护 hook 与 map 持久 pin。
 
 `xgatewayd` 管理 LAN 地址、sysctl、策略路由、独占的 `inet xgateway` nftables 表及 TCX link。WAN 应已由宿主机提供正常上游连接和默认路由。无线控制器/交换机需要将该 SSID 的 VLAN 送到 LAN 接口，并停用该 VLAN 上其他 DHCP server/relay。
 
@@ -34,35 +33,75 @@ rustup component add rustfmt clippy
 rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
 # 安装 bpf-linker 官方预编译程序，并确保它在 PATH 中。
 ./scripts/build-ebpf.sh
-cargo build --release -p xgateway
+cargo build --release -p xgateway --bins
 ```
 
-`bpf-linker` 安装说明：[官方仓库](https://github.com/aya-rs/bpf-linker#installation)。直接 `cargo install` 需要匹配的 LLVM 开发环境；本次验证使用官方 0.11.1 预编译程序。
+`bpf-linker` 安装说明：[官方仓库](https://github.com/aya-rs/bpf-linker#installation)。直接 `cargo install` 需要匹配的 LLVM 开发环境；本次验证环境使用官方 0.11.1 预编译程序。
 
-产物为 `target/release/xgatewayd` 和 `target/bpfel-unknown-none/release/xgateway-ebpf`。
+产物为 `target/release/xgatewayd`、`target/release/xgatewayctl` 和 `target/bpfel-unknown-none/release/xgateway-ebpf`。
+
+## Binary Release
+
+在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64 并发布到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。发布包包含 daemon、CLI、同版本 eBPF、示例配置、systemd 单元与 SHA256 校验文件。
+
+```bash
+npm ci --ignore-scripts
+npm run changeset
+```
+
+GNU 发布包需要 glibc 2.39+、Linux 6.12+，支持 Debian 13。一次性 Actions 设置、版本更新与重试流程见 [发布说明](docs/releases.md)。
 
 ## 配置和运行
 
-[config.example.yaml](config.example.yaml) 是可解析的完整配置示例。里面的 SS 地址和全零密钥只展示格式，部署前必须替换，并调整接口和网段。
+[config.example.yaml](config.example.yaml) 是可解析的完整示例，包含可选 API 的注释配置。里面的 SS 地址和全零密钥只展示格式，部署前必须替换，并调整接口和网段。
 
 ```bash
-# 校验配置、规则和 provider，不修改宿主机网络。
+# 校验配置、规则、provider 和已配置的 token 文件。
 target/release/xgatewayd --check -c config.example.yaml
 
-# 在目标网关上运行。
+# 在目标网关上运行；事先挂载 bpffs。
+sudo mount -t bpf bpf /sys/fs/bpf  # 已挂载时无需重复执行
 sudo target/release/xgatewayd -c /etc/xgateway/config.yaml \
   --bpf-object target/bpfel-unknown-none/release/xgateway-ebpf
 ```
 
-`--check` 会读取本地 provider，或下载并缓存远程 provider；下载使用配置的 `via`。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
+`--check` 读取本地 provider，或按配置的 `via` 下载远程 provider；下载失败可读取上一有效缓存。校验只使用内存输入，不创建或更新 provider 缓存、SQLite、staging 或宿主网络。配置含受保护 token 文件时，调用者需要相应读取权限。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
 
-需要 Prometheus 时增加 `--metrics-listen 127.0.0.1:9090`，抓取 `/metrics`。默认不开放 HTTP 监听。select 选择通过配置的 `default` 修改并热更新，目前没有管理接口。
+[deploy/xgateway.service](deploy/xgateway.service) 提供 systemd 单元，安装产物到对应路径后使用。启用服务前挂载 bpffs；长期部署通过 `/etc/fstab` 或 `sys-fs-bpf.mount` 提供 `/sys/fs/bpf` 挂载。单元声明挂载依赖并检查挂载点，保持 `ProtectSystem=strict`，只允许写配置目录、state/runtime 目录与 bpffs。
 
-[deploy/xgateway.service](deploy/xgateway.service) 提供 systemd 单元；安装产物到单元对应路径后使用。退出先卸载 tc，再关闭服务和清理路由/nftables。link 不 pin，异常退出后不会留下 tc 程序。
+`/etc/xgateway` 应由 root 管理。daemon 在配置旁写入私有 `.config.yaml.xgateway-state.json`（root、0600），保存配置与数据库路径，供配置损坏时查找未完成提交并恢复；不会把节点密钥或 token 写进 locator。配置文件监控和 `systemctl reload xgateway` 都会准备并提交新候选。
+
+正常退出卸载普通 classifier，关闭服务并清理所属路由/nftables；最小 TCP 保护 hook 和保护 map 保持 pin。同一内核启动周期内，旧代理 TCP 包在停止、崩溃、重启的间隙继续受保护，不回落 DIRECT。恢复判定继续允许未标记 DIRECT TCP。整机重启不保留这些 TCP session。
+
+## 管理 API 与 CLI
+
+没有 `api` 配置时管理 API 关闭。加入 `api: {}` 即启用默认 `/run/xgateway/api.sock`，权限 0600；检查 `SO_PEERCRED`，只有 root 获得 admin 身份。TCP 默认关闭，可显式配置 IPv4 `listen`。
+
+TCP 使用 Bearer token；token 文件须为 root 所有、不可供组或其他用户访问（推荐 0600），内容为至少 32 字节随机熵的 ASCII token。`admin` 可写和主动诊断，`read` 可 GET/SSE 和受保护 metrics；`resolve=true` 需要 admin。监听地址在 LAN 或为 wildcard 时须 `allow-lan: true`，认证仍然必需。管理网地址无需开放 LAN；nft input 保护同时阻止 LAN 经路由到达管理地址，不影响转发到远端相同端口的流量。
+
+默认 Unix socket 用法：
 
 ```bash
-sudo systemctl reload xgateway
+sudo target/release/xgatewayctl GET /system
+sudo target/release/xgatewayctl GET /groups
+sudo target/release/xgatewayctl --wait 30 --idempotency-key validate-1 \
+  POST /config/validate
 ```
+
+TCP 和 OpenAPI：
+
+```bash
+sudo target/release/xgatewayctl --url http://127.0.0.1:9091 \
+  --token-file /etc/xgateway/tokens/admin GET /system
+
+target/release/xgatewayctl openapi > docs/openapi.json
+```
+
+写配置后调用 validate，检查 `result` 中的差异和 `restart_required`，再将候选 ID 与基准 generation 传给 `/config/reload`。select PUT/DELETE 同样带页面读到的配置 generation 和 selection revision。完整请求示例见 [API 文档](docs/api-v0.2.md)。
+
+写请求统一返回持久 operation。`wait` 为 0–30 秒；未完成返回 202，终态返回 200，**HTTP 200 仍可能是 `status: failed`**。失败可以同时包含已确认的部分 `result`。客户端断开不取消操作；响应丢失用相同 Idempotency-Key 重试。CLI 对失败 HTTP 或 failed operation 返回非零退出码。
+
+Prometheus 使用独立 `--metrics-listen 127.0.0.1:9090`，仅开放 `/metrics`。启用 API 时默认 `metrics-auth: true`，抓取需 Bearer token；未配置 API 时保留原独立 metrics 的无 token 行为。API/metrics 的 IPv4 LAN 边界分别检查，关闭 metrics 认证不会取消网络边界。TCP 不内置 TLS，跨网使用受信任的 TLS 反向代理。
 
 ## 测试
 
@@ -76,33 +115,39 @@ cargo clippy --workspace --all-targets -- -D warnings
 XGATEWAY_EBPF_OBJECT="$PWD/target/bpfel-unknown-none/release/xgateway-ebpf" \
   cargo test -p xgateway --lib bpf_object_schema -- --ignored
 
-# 隔离 Linux 6.12 虚拟机中的真实内核测试。
+# 隔离 Linux 6.12 虚拟机中的真实内核、数据包、daemon 和管理 API 测试。
 python3 scripts/kernel-vm.py --daemon target/release/xgatewayd
 ```
 
-测试包含随机 LPM/有序规则差分、二进制规则集 fixture、真实 SQLite 事务、DHCP/DNS socket、三个 SS2022 cipher 的 TCP/UDP、本地 HTTP(S)、缓存与热更新、UDP 粘滞、TCP 半关闭和取消。默认测试不修改宿主机网络；受限执行环境仍需允许 localhost 网络。
+测试覆盖规则差分、二进制规则集、SQLite 并发/恢复、DHCP/DNS socket、三个 SS2022 cipher、TCP 半关闭/取消、候选与选择并发、operation 幂等、HTTP/UDS 认证、分页、SSE 和 CLI。隔离内核测试进一步检查实际 verifier、透明数据包路径、保护 hook、LAN 防火墙与管理操作。默认测试不修改宿主机网络；受限执行环境仍需允许 localhost 网络。
 
 虚拟机脚本按 SHA256 校验并缓存固定版本 Debian 包，使用软件模拟，无需宿主机 root 或 KVM。首次运行需要下载依赖并构建测试程序。特权网络测试只在显式隔离环境中执行。
 
 ## 当前边界
 
-- IPv6、多 VLAN、前端和管理 API 不在这次实现范围。
+- 数据面和 API/metrics 监听仅支持 IPv4，当前为单 VLAN；没有前端，不兼容 Clash API，也不提供配置上传/编辑接口。
 - 非本机 IPv4 分片当前丢弃，防止无法解析端口的分片绕过分流；需要关注路径 MTU。
-- 规则、节点、组、DNS 策略和 DHCP 等可在进程内更新；接口、LAN 地址、路由 mark/table、数据库路径及监听端口变更目前会被拒绝并保留旧配置。这些结构变更需要停机重配。
+- 规则、节点、组、DNS、DHCP 与 API token 可热更新。接口/LAN 地址、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan 和 metrics-auth 变化需要停机重配。
 - 同一个 IP 被不同域名解析时使用最近一次域名并累计冲突；共享 CDN 地址仍有设计稿所述限制。
-- 进程重启会中断用户态代理连接；连接固定保证的是进程内规则/节点更新。
+- 代理连接不能跨 daemon 重启继续传输；持续 TCP 保护保证旧包安全，客户端需要重连。UDP 终止允许下一数据报建立新 association，不是永久封禁。
+- TCP 保护容量为 65,536；容量不足时管理终止失败，超过 `group-drain-max` 的强制排空延后，保留旧 listener/组号。完整扫描或保护尚未确认时同样延后，不提前释放有引用的资源。
+- FLOW 数量是可淘汰缓存的观测，不是全网活动连接数；未能证明的规则/节点归属和不完整计数显示 null。历史元数据有引用保留期及预算，达到配额会拒绝新提交。
+- 数据面统计覆盖进入分流计数路径的 LAN 包，字节为 IPv4 total length；DHCP、本机管理、53 劫持和保护 hook 提前丢弃的包不计入。FLOW 插入计数可因 LRU 重建重复增加。
 
 ## 目录
 
 ```text
 xgateway-common/        # no_std ABI、包解析及共享判定逻辑
-xgateway-ebpf/          # 实际 tc classifier
+xgateway-ebpf/          # classifier 与持续 TCP 保护程序
 xgateway/src/           # xgatewayd、配置、规则、DNS、DHCP、组、代理、存储
+xgateway/src/api/       # 管理 API、认证、operation、归档、快照、SSE、OpenAPI
+xgateway/src/bin/       # xgatewayctl HTTP/UDS 客户端
 xgateway/proto/         # 固定版本官方 GeoIP/GeoSite protobuf schema
-xgateway/tests/         # 特权包路径集成测试
+xgateway/tests/         # 特权包路径及管理 API 集成测试
 scripts/                # eBPF 构建与隔离内核测试
-docs/design-v0.3.md     # 核心设计稿
-docs/api-v0.2.md        # 管理 API 提案（尚未实现）
+docs/design-v0.3.md     # 历史核心设计稿
+docs/api-v0.2.md        # 已实现管理 API 契约
+docs/openapi.json      # 导出的 OpenAPI 3.1 定义
 deploy/                 # systemd 单元
 ```
 

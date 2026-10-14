@@ -1,5 +1,7 @@
 //! DNS forwarding and routing. Cached answers contain DNS data only; every reply
 //! recomputes routing using the current rules and writes the map before release.
+mod management;
+pub use management::*;
 mod server;
 mod transport;
 
@@ -18,9 +20,9 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU16, AtomicU64, Ordering},
+        atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use xgateway_common::Target;
 
@@ -43,6 +45,9 @@ pub struct DnsIpRecord {
     pub rule_id: u16,
     /// Monotonic deadline. Hot rule updates must not extend this deadline.
     pub expires_at: Instant,
+    pub generation: u32,
+    pub published_at: SystemTime,
+    pub previous: Option<DnsConflict>,
 }
 
 /// This operation is deliberately synchronous: the response cannot be sent until
@@ -131,7 +136,52 @@ pub struct DnsState {
     query_id: AtomicU16,
     conflicts: AtomicU64,
     cache_limit: usize,
+    cache_revision: AtomicU64,
+    generation: AtomicU32,
+    upstream_observations: Mutex<BTreeMap<(String, String), UpstreamObservation>>,
     query_totals: Mutex<BTreeMap<(String, u16), u64>>,
+    business_queries: AtomicU64,
+    business_cache_hits: AtomicU64,
+    business_aaaa_suppressed: AtomicU64,
+    business_decisions: AtomicU64,
+    decision_counts: Mutex<DecisionCounts>,
+    decision_count_limit: usize,
+}
+
+const DECISION_COUNT_LIMIT: usize = 8192;
+pub type DnsDecisionKey = (u32, u16, Target);
+#[derive(Default)]
+struct DecisionCounts {
+    entries: BTreeMap<DnsDecisionKey, u64>,
+    overflow: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DnsBusinessCounts {
+    pub queries_total: u64,
+    pub cache_hits_total: u64,
+    pub aaaa_suppressed_total: u64,
+    pub decisions_total: u64,
+    pub decision_overflow_total: u64,
+    pub decision_counts_complete: bool,
+    pub decisions: BTreeMap<DnsDecisionKey, u64>,
+}
+impl Default for DnsBusinessCounts {
+    fn default() -> Self {
+        Self {
+            queries_total: 0,
+            cache_hits_total: 0,
+            aaaa_suppressed_total: 0,
+            decisions_total: 0,
+            decision_overflow_total: 0,
+            decision_counts_complete: true,
+            decisions: BTreeMap::new(),
+        }
+    }
+}
+fn increment_business_count(counter: &AtomicU64) {
+    let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+        Some(count.saturating_add(1))
+    });
 }
 
 impl DnsState {
@@ -151,13 +201,26 @@ impl DnsState {
             query_id: AtomicU16::new(1),
             conflicts: AtomicU64::new(0),
             cache_limit: 65_536,
+            cache_revision: AtomicU64::new(0),
+            generation: AtomicU32::new(0),
+            upstream_observations: Mutex::new(BTreeMap::new()),
             query_totals: Mutex::new(BTreeMap::new()),
+            business_queries: AtomicU64::new(0),
+            business_cache_hits: AtomicU64::new(0),
+            business_aaaa_suppressed: AtomicU64::new(0),
+            business_decisions: AtomicU64::new(0),
+            decision_counts: Mutex::new(DecisionCounts::default()),
+            decision_count_limit: DECISION_COUNT_LIMIT,
         })
     }
 
     /// Keep both the DNS cache and the IP reverse table during a reload.
     /// Each live IP is re-evaluated with its most recently observed domain.
     pub fn update_snapshot(&self, next: DnsSnapshot) -> Result<()> {
+        self.update_snapshot_at_generation(next, self.generation())
+    }
+
+    pub fn update_snapshot_at_generation(&self, next: DnsSnapshot, generation: u32) -> Result<()> {
         validate_snapshot(&next)?;
         let _publication = self
             .publication
@@ -177,6 +240,8 @@ impl DnsState {
             let mut updated = record.clone();
             updated.target = route.target;
             updated.rule_id = route.rule_id;
+            updated.generation = generation;
+            updated.published_at = SystemTime::now();
             updates.push((ip, updated));
         }
         for (index, (ip, record)) in updates.iter().enumerate() {
@@ -198,7 +263,16 @@ impl DnsState {
         for (ip, record) in updates {
             reverse.insert(ip, record);
         }
+        if let Ok(mut observations) = self.upstream_observations.lock() {
+            observations.retain(|(name, address), _| {
+                next.config
+                    .upstreams
+                    .iter()
+                    .any(|upstream| upstream.name == *name && upstream.servers.contains(address))
+            });
+        }
         self.snapshot.store(Arc::new(next));
+        self.generation.store(generation, Ordering::Release);
         Ok(())
     }
 
@@ -211,10 +285,45 @@ impl DnsState {
     }
 
     fn count_query(&self, upstream: &str, rcode: ResponseCode) {
+        increment_business_count(&self.business_queries);
         if let Ok(mut totals) = self.query_totals.lock() {
-            *totals
+            let count = totals
                 .entry((upstream.to_string(), u16::from(rcode)))
-                .or_default() += 1;
+                .or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// Cumulative values belong to this daemon's counter epoch. Snapshot fields
+    /// are individually sampled; the bounded decision map never evicts keys.
+    pub fn business_counts(&self) -> Result<DnsBusinessCounts> {
+        let counts = self
+            .decision_counts
+            .lock()
+            .map_err(|_| anyhow!("DNS decision metrics lock poisoned"))?;
+        Ok(DnsBusinessCounts {
+            queries_total: self.business_queries.load(Ordering::Relaxed),
+            cache_hits_total: self.business_cache_hits.load(Ordering::Relaxed),
+            aaaa_suppressed_total: self.business_aaaa_suppressed.load(Ordering::Relaxed),
+            decisions_total: self.business_decisions.load(Ordering::Relaxed),
+            decision_overflow_total: counts.overflow,
+            decision_counts_complete: counts.overflow == 0,
+            decisions: counts.entries.clone(),
+        })
+    }
+    /// Called only after a client reply's A decision reached its map sink.
+    /// Administrative reclassification and diagnostic queries do not call it.
+    fn count_decision(&self, record: &DnsIpRecord) {
+        increment_business_count(&self.business_decisions);
+        if let Ok(mut counts) = self.decision_counts.lock() {
+            let key = (record.generation, record.rule_id, record.target);
+            if let Some(count) = counts.entries.get_mut(&key) {
+                *count = count.saturating_add(1);
+            } else if counts.entries.len() < self.decision_count_limit {
+                counts.entries.insert(key, 1);
+            } else {
+                counts.overflow = counts.overflow.saturating_add(1);
+            }
         }
     }
 
@@ -276,6 +385,7 @@ impl DnsState {
                 .context("encode DNS FORMERR");
         }
         if request.query().unwrap().query_type() == RecordType::AAAA {
+            increment_business_count(&self.business_aaaa_suppressed);
             self.count_query("local", ResponseCode::NoError);
             return error_response(&request, ResponseCode::NoError)
                 .to_vec()
@@ -324,21 +434,23 @@ impl DnsState {
             .extensions()
             .as_ref()
             .is_none_or(|edns| edns.version() == 0 && edns.options().as_ref().is_empty());
-        let cached = {
+        let (cached, cache_revision) = {
             let mut cache = self
                 .cache
                 .lock()
                 .map_err(|_| anyhow!("DNS cache lock poisoned"))?;
-            match cache.get(&key).filter(|_| can_cache) {
+            let cached = match cache.get(&key).filter(|_| can_cache) {
                 Some(answer) if answer.inserted.elapsed() < answer.lifetime => Some(answer.clone()),
                 Some(_) => {
                     cache.remove(&key);
                     None
                 }
                 None => None,
-            }
+            };
+            (cached, self.cache_revision.load(Ordering::Acquire))
         };
         let (mut answer, upstream_label) = if let Some(cached) = cached {
+            increment_business_count(&self.business_cache_hits);
             let mut message = cached.message;
             age_ttls(&mut message, cached.inserted.elapsed().as_secs());
             (message, cached.upstream)
@@ -364,24 +476,34 @@ impl DnsState {
                         continue;
                     }
                 };
-                let result = self
-                    .transport
-                    .exchange(server, &upstream.via, bytes.clone(), tcp)
-                    .await;
-                let decoded =
-                    match result.and_then(|bytes| decode_upstream(&bytes, &upstream_request)) {
-                        Ok(message) => message,
-                        Err(error) => {
-                            last_error = error;
-                            continue;
-                        }
-                    };
+                let decoded = match self
+                    .exchange_observed(
+                        (upstream_name, address),
+                        server,
+                        &upstream.via,
+                        bytes.clone(),
+                        tcp,
+                        &upstream_request,
+                    )
+                    .await
+                {
+                    Ok(message) => message,
+                    Err(error) => {
+                        last_error = error;
+                        continue;
+                    }
+                };
                 let decoded = if !tcp && decoded.truncated() {
                     match self
-                        .transport
-                        .exchange(server, &upstream.via, bytes.clone(), true)
+                        .exchange_observed(
+                            (upstream_name, address),
+                            server,
+                            &upstream.via,
+                            bytes.clone(),
+                            true,
+                            &upstream_request,
+                        )
                         .await
-                        .and_then(|bytes| decode_upstream(&bytes, &upstream_request))
                     {
                         Ok(message) => message,
                         Err(error) => {
@@ -417,15 +539,17 @@ impl DnsState {
                 {
                     cache.remove(&oldest);
                 }
-                cache.insert(
-                    key,
-                    CachedAnswer {
-                        message: received.clone(),
-                        upstream: upstream_name.to_string(),
-                        inserted: Instant::now(),
-                        lifetime,
-                    },
-                );
+                if self.cache_revision.load(Ordering::Acquire) == cache_revision {
+                    cache.insert(
+                        key,
+                        CachedAnswer {
+                            message: received.clone(),
+                            upstream: upstream_name.to_string(),
+                            inserted: Instant::now(),
+                            lifetime,
+                        },
+                    );
+                }
             }
             (received, upstream_name.to_string())
         };
@@ -460,6 +584,9 @@ impl DnsState {
                         target: route.target,
                         rule_id: route.rule_id,
                         expires_at: now.checked_add(lifetime).context("DNS expiry overflow")?,
+                        generation: self.generation(),
+                        published_at: SystemTime::now(),
+                        previous: None,
                     },
                 ));
             }
@@ -467,15 +594,42 @@ impl DnsState {
                 .reverse
                 .lock()
                 .map_err(|_| anyhow!("DNS reverse lock poisoned"))?;
-            for (ip, record) in decisions {
-                self.sink.upsert(ip, &record)?;
-                if reverse
-                    .get(&ip)
-                    .is_some_and(|previous| previous.domain != domain && previous.expires_at > now)
-                {
-                    self.conflicts.fetch_add(1, Ordering::Relaxed);
-                    tracing::debug!(%ip,domain,"DNS IP shared by different domains; most recent domain wins");
+            for (ip, mut record) in decisions {
+                // Metadata is bounded independently of the kernel LRU map. Missing
+                // association is reported as unattributed by the API's map scan.
+                if !reverse.contains_key(&ip) && reverse.len() >= self.cache_limit {
+                    reverse.retain(|_, value| value.expires_at > now);
+                    if reverse.len() >= self.cache_limit
+                        && let Some(oldest) = reverse
+                            .iter()
+                            .min_by_key(|(_, value)| value.expires_at)
+                            .map(|(&ip, _)| ip)
+                    {
+                        reverse.remove(&oldest);
+                    }
                 }
+                if let Some(previous) = reverse
+                    .get(&ip)
+                    .filter(|previous| previous.expires_at > now)
+                {
+                    record.previous = previous.previous.clone();
+                    if previous.domain != domain && previous.target != record.target {
+                        record.previous = Some(DnsConflict {
+                            generation: previous.generation,
+                            domain: previous.domain.clone(),
+                            target: previous.target,
+                            observed_at: previous.published_at,
+                        });
+                        let _ = self.conflicts.try_update(
+                            Ordering::Relaxed,
+                            Ordering::Relaxed,
+                            |count| Some(count.saturating_add(1)),
+                        );
+                        tracing::debug!(%ip,domain,"DNS IP shared by different domains; most recent domain wins");
+                    }
+                }
+                self.sink.upsert(ip, &record)?;
+                self.count_decision(&record);
                 reverse.insert(ip, record);
             }
         }
@@ -489,6 +643,17 @@ impl DnsState {
 }
 
 fn validate_snapshot(snapshot: &DnsSnapshot) -> Result<()> {
+    if snapshot.config.upstreams.len() > 1024
+        || snapshot
+            .config
+            .upstreams
+            .iter()
+            .map(|v| v.servers.len())
+            .sum::<usize>()
+            > 4096
+    {
+        bail!("DNS upstream observation capacity exceeded");
+    }
     if !snapshot
         .config
         .upstreams

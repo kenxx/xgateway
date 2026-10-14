@@ -56,6 +56,36 @@ impl GroupRegistry {
         Self::new().prepare(names, now)
     }
 
+    /// Restore the encoded target allocation of an already published
+    /// generation. Reassigning IDs on restart would change that generation.
+    pub fn from_targets(targets: &BTreeMap<String, Target>) -> Result<Self> {
+        if targets.len() > MAX_GROUPS as usize {
+            bail!("proxy group IDs exhausted");
+        }
+        let mut registry = Self::new();
+        let mut used = BTreeSet::new();
+        for (name, target) in targets {
+            if name.is_empty()
+                || matches!(name.as_str(), "DIRECT" | "REJECT")
+                || !used.insert(*target)
+            {
+                bail!("invalid or duplicate persisted group allocation");
+            }
+            let id = xgateway_common::target_group(*target)
+                .ok_or_else(|| anyhow::anyhow!("invalid persisted group target"))?
+                as u16;
+            let entry = GroupEntry {
+                name: name.clone(),
+                id,
+                target: *target,
+                status: GroupStatus::Active,
+            };
+            registry.added.push(entry.clone());
+            registry.entries.insert(name.clone(), entry);
+        }
+        Ok(registry)
+    }
+
     /// Preserve all occupied IDs, including groups already draining. Names are
     /// assigned the lowest unused ID in configuration order, only on first use.
     pub fn prepare(&self, names: &[String], now: Instant) -> Result<Self> {

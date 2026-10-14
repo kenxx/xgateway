@@ -462,6 +462,7 @@ async fn unprivileged_udp_handshake_and_shutdown() {
     let mut service = DhcpService {
         interface: lan.interface.clone(),
         manager,
+        management: None,
     };
     let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_address = server.local_addr().unwrap();
@@ -653,6 +654,7 @@ async fn live_configuration_uses_the_same_udp_socket() {
     let mut service = DhcpService {
         interface: lan.interface.clone(),
         manager,
+        management: None,
     };
     let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_address = server.local_addr().unwrap();
@@ -758,6 +760,7 @@ async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_comma
     let mut service = DhcpService {
         interface: lan.interface.clone(),
         manager,
+        management: None,
     };
     let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_address = server.local_addr().unwrap();
@@ -904,4 +907,335 @@ async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_comma
         .unwrap()
         .unwrap()
         .unwrap();
+}
+
+#[derive(Clone)]
+struct FakeClock(std::sync::Arc<std::sync::Mutex<ClockSample>>);
+impl FakeClock {
+    fn new(now: i64) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(ClockSample {
+            boot_id: "boot-test".into(),
+            boottime_ms: now * 1000,
+            unix_seconds: now,
+            utc_trusted: true,
+        })))
+    }
+    fn update(&self, wall: i64, mono: i64) {
+        let mut value = self.0.lock().unwrap();
+        value.unix_seconds = wall;
+        value.boottime_ms = mono;
+    }
+    fn reboot(&self, trusted: bool) {
+        let mut value = self.0.lock().unwrap();
+        value.boot_id = "boot-reboot".into();
+        value.boottime_ms = 0;
+        value.utc_trusted = trusted;
+    }
+}
+impl DhcpClock for FakeClock {
+    fn sample(&self) -> Result<ClockSample> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+async fn controlled(
+    config: &DhcpConfig,
+    lan: &LanConfig,
+    store: Store,
+    clock: &FakeClock,
+) -> LeaseManager {
+    LeaseManager::new_with_clock(config, lan, store, std::sync::Arc::new(clock.clone()))
+        .await
+        .unwrap()
+}
+fn current_id(manager: &LeaseManager, client: u8) -> String {
+    manager.identities[&format!("02:00:00:00:00:{client:02x}")]
+        .lease_id
+        .clone()
+}
+
+#[tokio::test]
+async fn lease_identity_is_stable_on_renew_and_changes_after_release_or_expiry() {
+    let (config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let first = current_id(&manager, 1);
+    let mut renew = request(1, MessageType::Request);
+    renew.set_ciaddr(ip);
+    clock.update(200, 200_000);
+    assert_eq!(
+        message_type(&manager.handle(&renew, 200).await.unwrap().unwrap()),
+        MessageType::Ack
+    );
+    assert_eq!(current_id(&manager, 1), first);
+    drop(manager);
+    let mut manager = controlled(&config, &lan, store, &clock).await;
+    assert_eq!(current_id(&manager, 1), first);
+    let mut changed = renew.clone();
+    changed
+        .opts_mut()
+        .insert(DhcpOption::ClientIdentifier(vec![1, 99]));
+    assert_eq!(
+        message_type(&manager.handle(&changed, 201).await.unwrap().unwrap()),
+        MessageType::Nak
+    );
+    assert_eq!(current_id(&manager, 1), first);
+    let mut release = request(1, MessageType::Release);
+    release.set_ciaddr(ip);
+    release
+        .opts_mut()
+        .insert(DhcpOption::ServerIdentifier(lan.address.addr()));
+    manager.handle(&release, 202).await.unwrap();
+    acknowledge(&mut manager, 1, 203).await;
+    let second = current_id(&manager, 1);
+    assert_ne!(first, second);
+    clock.update(4000, 4_000_000);
+    acknowledge(&mut manager, 1, 4000).await;
+    assert_ne!(second, current_id(&manager, 1));
+}
+
+#[tokio::test]
+async fn revoke_guard_blocks_every_identity_survives_refresh_and_restart() {
+    let (config, lan) = configuration();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("guards.db");
+    let store = Store::open(&path).await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    assert!(
+        manager
+            .revoke("02:00:00:00:00:01", "wrong")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("lease_conflict")
+    );
+    let revoked = manager.revoke("02:00:00:00:00:01", &id).await.unwrap();
+    assert!(!revoked.already_revoked);
+    assert_eq!(revoked.revoked.hold_until, 3761);
+    assert!(store.load_leases(100).await.unwrap().is_empty());
+    assert!(
+        manager
+            .revoke("02:00:00:00:00:01", &id)
+            .await
+            .unwrap()
+            .already_revoked
+    );
+    let mut renew = request(1, MessageType::Request);
+    renew.set_ciaddr(ip);
+    assert_eq!(
+        message_type(&manager.handle(&renew, 102).await.unwrap().unwrap()),
+        MessageType::Nak
+    );
+    assert_ne!(acknowledge(&mut manager, 1, 103).await, ip);
+    let next = current_id(&manager, 1);
+    assert_ne!(id, next);
+    assert!(
+        manager
+            .revoke("02:00:00:00:00:01", &id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("lease_conflict")
+    );
+    let mut changed = config.clone();
+    changed.static_leases.push(StaticLease {
+        mac: "02:00:00:00:00:02".into(),
+        ip,
+    });
+    let mut manager = manager.refresh(&changed, &lan, 105).await.unwrap();
+    assert!(
+        manager
+            .handle(&request(2, MessageType::Discover), 106)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    drop(manager);
+    drop(store);
+    let store = Store::open(&path).await.unwrap();
+    let mut manager = controlled(&changed, &lan, store, &clock).await;
+    assert!(
+        manager
+            .handle(&request(2, MessageType::Discover), 107)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let view = manager.view(100).unwrap();
+    assert_eq!(view.pool.held_by_guards, 1);
+    assert_eq!(view.pool.reserved_in_pool, 1);
+    assert_eq!(view.pool.unavailable_unique_ips, 2);
+    assert_eq!(view.items.iter().filter(|v| v.kind == "guard").count(), 1);
+}
+
+#[tokio::test]
+async fn revoke_static_fails_and_effect_failure_rolls_back_every_persistent_change() {
+    let (mut config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    config.static_leases.push(StaticLease {
+        mac: "02:00:00:00:00:02".into(),
+        ip: config.range[1],
+    });
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    acknowledge(&mut manager, 2, 100).await;
+    let static_id = current_id(&manager, 2);
+    assert!(
+        manager
+            .revoke("02:00:00:00:00:02", &static_id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("lease_static")
+    );
+    acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    let error = manager
+        .revoke_with_effect(
+            "02:00:00:00:00:01",
+            &id,
+            Some(Box::new(|_| anyhow::bail!("audit write failed"))),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("audit write"));
+    assert_eq!(store.load_leases(100).await.unwrap().len(), 2);
+    assert!(store.dhcp_guards().await.unwrap().is_empty());
+    assert_eq!(manager.active_leases(100), 2);
+    let result = manager
+        .revoke_with_effect(
+            "02:00:00:00:00:01",
+            &id,
+            Some(Box::new(|tx| {
+                tx.execute_batch("CREATE TABLE audit_probe(id TEXT)")?;
+                tx.execute("INSERT INTO audit_probe VALUES('revoked')", [])?;
+                Ok(())
+            })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.revoked.lease_id, id);
+    assert_eq!(store.dhcp_guards().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn guards_ignore_wall_clock_jumps_and_recover_unknown_cross_boot_conservatively() {
+    let (config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    manager.revoke("02:00:00:00:00:01", &id).await.unwrap();
+    clock.update(99_999_999, 101_000);
+    manager.cleanup(99_999_999);
+    assert!(!manager.available("02:00:00:00:00:02", ip));
+    clock.update(0, 102_000);
+    manager.cleanup(0);
+    assert!(!manager.available("02:00:00:00:00:02", ip));
+    drop(manager);
+    clock.reboot(false);
+    let manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let guard = manager.guards[&id].clone();
+    assert!(guard.degraded);
+    assert_eq!(guard.deadline_ms, 3_660_000);
+    assert!(!manager.available("02:00:00:00:00:02", ip));
+    // Another daemon restart within this kernel must not restart the conservative duration.
+    drop(manager);
+    clock.update(99_999_999, 3_659_999);
+    let mut manager = controlled(&config, &lan, store, &clock).await;
+    assert!(!manager.available("02:00:00:00:00:02", ip));
+    clock.update(0, 3_660_000);
+    manager.cleanup(0);
+    assert!(manager.available("02:00:00:00:00:02", ip));
+}
+
+#[tokio::test]
+async fn shorter_renewal_preserves_the_longest_already_committed_ack_promise() {
+    let (mut config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store, &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    config.lease = Duration::from_secs(60);
+    let mut manager = manager.refresh(&config, &lan, 110).await.unwrap();
+    clock.update(110, 110_000);
+    let mut renew = request(1, MessageType::Request);
+    renew.set_ciaddr(ip);
+    manager.handle(&renew, 110).await.unwrap();
+    let result = manager.revoke("02:00:00:00:00:01", &id).await.unwrap();
+    assert_eq!(result.revoked.hold_until, 3761);
+    assert_eq!(result.revoked.deadline_ms, 3_760_000);
+}
+
+#[tokio::test]
+async fn socket_owner_serializes_renew_ack_and_revoke_and_keeps_old_address_guarded() {
+    let (config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let now = unix_now().unwrap();
+    let mut manager = LeaseManager::new_at(&config, &lan, store.clone(), now)
+        .await
+        .unwrap();
+    let ip = acknowledge(&mut manager, 1, now).await;
+    let id = current_id(&manager, 1);
+    let mut service = DhcpService {
+        interface: lan.interface.clone(),
+        manager,
+        management: None,
+    };
+    let handle = service.management_handle();
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = client.local_addr().unwrap().port();
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        service
+            .serve_inner(socket, shutdown, Some(port), None, None)
+            .await
+    });
+    let mut renew = request(1, MessageType::Request);
+    renew.set_ciaddr(ip);
+    client
+        .send_to(&encode_packet(&renew).unwrap(), address)
+        .await
+        .unwrap();
+    let result = handle.revoke("02:00:00:00:00:01", &id).await.unwrap();
+    let mut buffer = [0; 4096];
+    let (n, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buffer))
+        .await
+        .unwrap()
+        .unwrap();
+    let reply = decode_packet(&buffer[..n]).unwrap();
+    assert!(matches!(
+        message_type(&reply),
+        MessageType::Ack | MessageType::Nak
+    ));
+    // Whichever request was first, every formed ACK was included in the persistent guard.
+    assert!(result.revoked.hold_until >= now + 3660);
+    assert!(store.load_leases(now).await.unwrap().is_empty());
+    let view = handle.snapshot(100).await.unwrap();
+    assert_eq!(view.pool.held_by_guards, 1);
+    let mut other = request(2, MessageType::Request);
+    other.set_ciaddr(ip);
+    client
+        .send_to(&encode_packet(&other).unwrap(), address)
+        .await
+        .unwrap();
+    let (n, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buffer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        message_type(&decode_packet(&buffer[..n]).unwrap()),
+        MessageType::Nak
+    );
+    stop.send(true).unwrap();
+    task.await.unwrap().unwrap();
+    assert!(handle.snapshot(100).await.is_err());
 }

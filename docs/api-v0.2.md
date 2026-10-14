@@ -1,8 +1,8 @@
 # xgateway 管理 API 设计 v0.2
 
-> 状态：设计提案，尚未实现。日期：2026-10-13。Author: Kenneth <kenneth@kenx.cc>。
+> 状态：已实现管理 API v1；本文为实现契约。日期：2026-10-13。Author: Kenneth <kenneth@kenx.cc>。
 >
-> 本文修订 [API v0.1](api-v0.1.md)，沿用其接口路径。仓库目前可核对的核心设计是 [v0.3](design-v0.3.md)；原稿提到的核心 v0.4 未包含在本次资料中。本文需要的核心扩展列在第 17 节，不能视为现有实现已经具备的能力。
+> 本文修订 [API v0.1](api-v0.1.md)，沿用其接口路径。仓库目前可核对的核心设计是 [v0.3](design-v0.3.md)；原稿提到的核心 v0.4 未包含在本次资料中。第 17 节列出的核心扩展已经落地；接口定义见 [OpenAPI 3.1](openapi.json)，操作用法与部署边界见 [README](../README.md)。未包含前端。
 
 ## 1. 范围与使用方式
 
@@ -34,13 +34,15 @@
 |---|---|---|
 | HTTP/1.1 over IPv4 TCP | 不启用；显式配置时推荐 loopback 或管理网地址 | Bearer token |
 | Unix socket | 启用 API 时默认 /run/xgateway/api.sock，0600，root 所有 | 检查 SO_PEERCRED；root 为 admin |
-| Prometheus /metrics | 保留现有独立可选监听 | 由 metrics-auth 决定 |
+| Prometheus /metrics | 保留现有独立可选监听 | 启用 API 时由 metrics-auth 决定 |
 
-JSON API 前缀为 /api/v1。API 契约版本与文档修订号分别管理：v0.2 文档仍设计 /api/v1。尚无部署客户端，因此本版统一替换原稿的混合写响应。
+未配置 api 时，独立 metrics 监听保留无 token 的兼容行为。启用 api 后默认 metrics-auth=true，metrics 抓取需要已配置的 Bearer token。
 
-TCP 不内置 TLS，远程跨网使用受信任的 TLS 反向代理。代理传来的身份头不会赋予权限；始终检查 Bearer。v1 API 监听仅支持 IPv4，拒绝 IPv6 和双栈 wildcard，避免遗漏 IPv6 防火墙保护。监听地址、端口、UDS 路径变化需要重启。
+JSON API 前缀为 /api/v1。API 契约版本与文档修订号分别管理：v0.2 文档对应已经实现的 /api/v1，写接口统一返回 operation。
 
-配置草案；这是拟新增的字段，不是当前 config.example.yaml 已支持的配置：
+TCP 不内置 TLS，远程跨网使用受信任的 TLS 反向代理。代理传来的身份头不会赋予权限；始终检查 Bearer。v1 API 监听仅支持 IPv4，拒绝 IPv6 和双栈 wildcard，避免遗漏 IPv6 防火墙保护。API 启停、监听地址/端口、UDS 路径、allow-lan 和 metrics-auth 变化需要重启；token 内容/角色可通过候选提交更新。
+
+以下字段已由配置 schema 支持；[config.example.yaml](../config.example.yaml) 包含注释示例。省略整个 api 段关闭管理 API；api: {} 仅启用默认 Unix socket，TCP 不开放：
 
 ~~~yaml
 api:
@@ -79,7 +81,7 @@ Authorization: Bearer <token>
 
 GET /rules/match?resolve=true 会发起独立网络解析，要求 admin；resolve=false 的计算预览允许 read。这个例外写入 OpenAPI。
 
-token 只从受权限保护的文件读取，至少 32 字节随机熵，常量时间比较。名字必须唯一，空 token 和重复 token 拒绝。token 文件随候选提交一起更新。TCP 没有 token 不开放匿名 GET。不启用跨域访问；后续面板的 origin 必须显式配置。
+token 只从受权限保护的文件读取，至少 32 字节随机熵，常量时间比较。名字必须唯一，空 token 和重复 token 拒绝。token 文件随候选提交一起更新。TCP JSON API 没有 token 不开放匿名 GET。不启用跨域访问；后续面板的 origin 必须显式配置。
 
 actor 为 api:<name>、unix:0 或 system:<source>。同时记录不含秘密的 credential revision，以区别同名 token 的轮换。认证身份、权限在 operation 接受时固定；轮换不取消已接受操作。SSE 在 token 被删除、降权或 credential revision 改变时关闭。
 
@@ -113,7 +115,7 @@ API、审计和错误中均不返回 SS 密钥、token、含凭据的 URL query/
 }
 ~~~
 
-instance_id 每次 daemon 启动随机生成。config_generation 是已提交配置的持久单调 u32 序号，不复用；提交前耗尽时失败，不允许回绕。control_revision 是持久单调序号，在配置、selection、DHCP 撤销等控制状态成功提交时增加；它不是统计采样号或健康探测次数。
+instance_id 每次 daemon 启动随机生成。config_generation 是已提交配置的持久单调 u32 序号，不复用；内核发布前持久预留序号，失败尝试也消耗其高水位，因此允许跳号。提交前耗尽时失败，不允许回绕。control_revision 是持久单调序号，在配置、selection、DHCP 撤销等控制状态成功提交时增加；它不是统计采样号或健康探测次数。
 
 同一读请求持有一个配置和组选择快照。实时 BPF、计数器、socket、宿主状态是带时间的采样，不能宣称所有字段对应同一瞬间。更新发布期间可能读到过渡状态，meta.updating=true；各条记录的 generation 仍必须真实。
 
@@ -145,10 +147,10 @@ status：pending → running → succeeded / failed。phase 可为 queued、prep
 
 - 接受并持久记录前，格式、认证、静态资源检查错误直接返回相应 HTTP 错误。
 - 未完成返回 202，含 Location: /api/v1/operations/{id} 和 Retry-After: 1。
-- 等待内到达任何终态返回 200，包括 failed；GET operation 也返回 200。客户端必须检查 status，HTTP 200 不表示动作成功。
+- 等待内到达任何终态返回 200，包括 failed；GET operation 也返回 200。客户端必须检查 status，HTTP 200 不表示动作成功。failed operation 如有已确认的部分结果，保留在 result，同时保留原 error。
 - 执行中发生的冲突、校验错误或超时放在 operation.error；结构为 {code,message,details,http_status}，不再套一层 error。
 - 客户端断开、wait 超时不取消操作；v1 不提供取消接口。
-- SQLite 保存 operation 终态 90 天；运行中记录不按 TTL 删除。最近 100 个终态仅是内存缓存。不存在或已清理的 operation ID 统一 404；不无限保留 tombstone 来区别历史过期与从未存在。
+- SQLite 保存 operation 终态 90 天；运行中记录不按 TTL 删除。operation 查询以持久记录为准。不存在或已清理的 operation ID 统一 404；不无限保留 tombstone 来区别历史过期与从未存在。
 
 ### 3.2 幂等与恢复
 
@@ -301,7 +303,7 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 
 ~~~json
 {
-  "version": "0.1.0",
+  "version": "0.0.1",
   "git_commit": "059e5cf",
   "started_at": "2026-10-13T01:02:03Z",
   "uptime_ms": 9489000,
@@ -637,7 +639,7 @@ STATS key 必须包含 generation 和 rule_index，必要时还有 target 编码
 
 FLOW 因淘汰恢复时，若无法恢复原 generation/rule_index，记录 attribution=unattributed，计入独立未归属计数；不得猜成当前规则。socket/session registry 应保存原归属以尽量恢复。
 
-历史规则元数据和归属 key 至少保留到所有可引用它们的 FLOW/session 结束，之后保留 24 小时再回收。配置每分钟最多提交 6 次，历史空间有预算；预算不足时拒绝新的配置提交，不回收仍在引用的 key。计数器随 daemon 的 counter_epoch 重置，不宣称跨重启累计；保留的规则元数据不等于保留了上次进程的累计数。
+历史规则元数据和归属 key 至少保留到所有可引用它们的 FLOW/session 结束，之后保留 24 小时再回收。配置每分钟最多提交 6 次，历史空间有预算；预算不足时拒绝新的配置提交，不回收仍在引用的 key。计数器随 daemon 的 counter_epoch 重置，不宣称跨重启累计；保留的规则元数据不等于保留了上次进程的累计数。轻量规则/target 名字另存 SQLite，重启后仍可解释旧 generation；完整引用扫描证明无引用后才开始 24 小时回收计时，同一 boot 使用 boottime，跨 boot 保守重新计时。当前历史快照预算为 512 MiB，轻量归档预算为 64 MiB（最多 16,384 代，单代最多 8 MiB），不以淘汰仍受保护的资料腾出空间。
 
 本 API 不使用含糊的 hits 或 bytes 字段。数据面字节和代理 payload 是不同测量，不能相加；缓存观察数不能叫完整连接数。Prometheus 使用同一口径。
 
@@ -783,17 +785,17 @@ TCP 的必要顺序：
 2. 原子将旧 session/guard 置 TERMINATING。保护优先于普通 FLOW/socket 恢复；此阶段该五元组全部被拦，含 SYN。
 3. 停止接收新数据，取消自身任务，清空自身队列，关闭自身上游与客户端 socket，向客户端尝试 RST。
 4. 带 cookie 条件清理旧 FLOW、session 关联和回调；迟到清理不能删除已复用的新项。
-5. 确认旧 owner 已关闭，将 guard 置 CLOSED。旧非 SYN 继续 DROP；只有 SYN=1、ACK=0 的新建连接尝试可在活跃核心中原子替换旧保护并按当前配置判定。
+5. 确认旧 owner 已关闭，将 guard 置 CLOSED。旧非 SYN 继续 DROP；只有 SYN=1、ACK=0、FIN=0、RST=0 的新建连接尝试可在活跃核心中原子替换旧保护并按当前配置判定；合法 ECN SYN 标志可保留。
 
-guard 独立于 FLOW LRU、配置 generation 与计数重置，不设到期后自动放行的 TTL，不按容量淘汰。满时拒绝新 TCP 终止，报告占用供管理者规划容量。
+guard 独立于 FLOW LRU、配置 generation 与计数重置，不设到期后自动放行的 TTL，不按容量淘汰。容量为 65,536；满时拒绝新 TCP 终止，报告占用供管理者规划容量。删除组超过 group-drain-max 的强制排空也必须先取得保护；容量不足、扫描不完整或 owner 关闭未确认时延后排空，保留 listener/组号。
 
-**连续保护是发布门槛。** 同一内核启动周期内，成功终止的 guard 必须在 daemon 崩溃、重启、正常停服务和程序升级的间隙继续生效。推荐独立 pin 的非 LRU map 与保护 hook，先复用保护再恢复普通 classifier；只 pin map、重启时重建或只依赖会过期的 conntrack mark 均不足。保护 hook 在 daemon 不在线时不自行清除 CLOSED guard。整机重启的恢复属于部署边界，本版不声称跨内核重启保持这些 session。
+**连续保护是发布门槛。** 同一内核启动周期内，成功终止的 guard 在 daemon 崩溃、重启、正常停服务和程序升级的间隙继续生效。实现使用独立 pin 的非 LRU map 与最小保护 hook，先复用保护再恢复普通 classifier；只 pin map、重启时重建或只依赖会过期的 conntrack mark 均不足。保护 hook 在 daemon 不在线时不自行清除 CLOSED guard。运行需要在 /sys/fs/bpf 挂载 bpffs；同 netns 使用独立 pin 目录。不兼容的 pinned map schema 拒绝启动，需要先完成保护迁移，不自动清空旧保护。整机重启的恢复属于部署边界，本版不声称跨内核重启保持这些 session。
 
-这项核心扩展需要改变现有全部 TCX link 不 pin 的生命周期；应单独管理最小保护 hook，不能让普通已死代理 session 因 pin 一个旧 classifier 被无限保留。已有未标记 DIRECT 的非 SYN 恢复路径保留，不把所有未知 TCP 改成 DROP。
+现有实现单独管理持续保护 hook：普通 classifier 不 pin，停机时卸载；最小保护 hook 与 map 保持 pin，不让已死代理 session 因保留完整旧 classifier 而继续路由。已有未标记 DIRECT 的非 SYN 恢复路径保留，不把所有未知 TCP 改成 DROP。
 
 恢复时核对旧 instance/owner：确认旧 socket 与任务已不存在后，按 cookie 将遗留 TERMINATING 置 CLOSED，保留旧非 SYN 保护，不清空 map；不得改动已经由新 owner 接管的项。guard 已存在而 operation 状态不明时先保证保护，再将操作核对为 completed 或 interrupted。
 
-尚未实现/无法验证连续保护和原子 incarnation 时，capabilities.terminate_tcp=false，接口返回 501 feature_unavailable。禁止先返回成功，再将“下次重启可能直连”作为隐含例外。已存在的保护不能因 capability 临时关闭而被清空。
+运行环境无法确认持续保护和原子 incarnation 时，capabilities.terminate_tcp=false，接口返回 501 feature_unavailable。禁止先返回成功，再将“下次重启可能直连”作为隐含例外。已存在的保护不能因 capability 临时关闭而被清空。
 
 UDP 终止取消指定 association 的任务、队列和回调，并用同一原子 incarnation 协议条件失效旧 FLOW，之后的新包才能按当前规则建立新观察/association；保留共享透明监听和回复 socket。异步结果带 cookie，旧结果一律丢弃。没有 SYN，下一数据报可建立新 association 并重新匹配；无法分辨迟到旧数据报和新请求，不承诺封禁该五元组。
 
@@ -985,6 +987,8 @@ result：
 
 ### 14.1 GET /stats
 
+dataplane 的 lan_ingress 范围指进入分流计数路径的数据包。DHCP、本机管理连接、53 端口劫持和持续保护 hook 提前丢弃的包不包含在这些计数中。l3_bytes_total 使用 IPv4 total length，不含二层头与填充。flow_observations_created_total 记录 FLOW 插入观察，LRU 淘汰后重新建立观察会再次计数，不能用它推算唯一连接数。
+
 ~~~json
 {
   "counter_epoch": "ctr_inst_8be41a",
@@ -1016,6 +1020,9 @@ result：
     "queries_total": "225318",
     "cache_hits_total": "139697",
     "aaaa_suppressed_total": "80331",
+    "decisions_total": "160214",
+    "decision_overflow_total": "0",
+    "decision_counts_complete": true,
     "mapping_conflicts_total": "42"
   },
   "dhcp": {"leases_active": 37, "revocation_guards": 1},
@@ -1024,6 +1031,8 @@ result：
 ~~~
 
 session gauges 为 registry 的实际数量；FLOW 数是缓存观察，REJECT 条目也不代表活动连接。没有 DIRECT 双向连接跟踪时不提供“全网活动连接数”和“全网下载字节”的伪精确值。
+
+DNS 业务总数按本 counter_epoch 累计；主动诊断和热更新重判不增加计数。规则决策按 generation、rule index 和 target 记录，最多保留 8192 个计数 key，无淘汰。已存在的 key 在容量满后仍持续精确累计；新 key 无法记录时增加 decision_overflow_total，并使 decision_counts_complete=false。此时未记录规则的计数显示 null，不能冒充零。
 
 counter_epoch 变化后累计数不可直接求差。cache_hit_ratio 如需展示由同一 epoch 的两个计数计算，分母为零时 null。所有累计字段遵循十进制字符串；gauges 为有界整数。
 
@@ -1129,11 +1138,11 @@ group.switched 在本版也持久化并可回放。heartbeat、stream.ready、st
 
 断线重连不自动重发管理写请求。SSE 使用同一身份权限；连接数每 principal 最多 4 条，全局 128 条，超限 429。
 
-## 17. 实现依赖与顺序
+## 17. 实现状态与回归要求
 
-### 17.1 核心必须新增的能力
+### 17.1 已实现的核心能力
 
-| 能力 | 核心改动 | 未就绪行为 |
+| 能力 | 现有实现 | 环境或资源未就绪行为 |
 |---|---|---|
 | 安全 TCP 终止 | 非 LRU guard、持续 pin 保护 hook、与新 SYN/清理共享的 incarnation 协议、容量预留 | terminate_tcp=false；501 |
 | UDP session 终止 | 独立 association registry、带 cookie 的任务/回调取消，共享 socket 所有权 | terminate_udp=false；501 |
@@ -1144,11 +1153,11 @@ group.switched 在本版也持久化并可回放。heartbeat、stream.ready、st
 | API LAN 保护 | input hook 的本机 TCP 匹配、配置校验、独立 metrics 同等边界 | 不开放监听 |
 | 有界观测 | registry、map 有界采集、签名 cursor、资源配额 | 429/截断信息，不无界扫描 |
 
-表中的关闭能力是实现过渡和环境探测机制，不能用它把所有难点永久留空后宣称“API 完成”。完整 API v1 的交付要求这些发布门槛通过。
+这些能力均有实现与对应测试。capabilities 反映当前运行环境与资源的实际状态；不可确认的保护、归属或完整采样仍按表中规则拒绝操作或返回未知值。测试命令见 README；不以静态声明代替运行时状态。
 
 ### 17.2 实现结构
 
-建议沿用 Rust/tokio，HTTP 使用 axum/tower，OpenAPI 3.1 由共享 DTO + utoipa 生成。xgatewayctl 仅作为 HTTP/UDS 客户端，不建第二套控制协议。管理服务调用核心 typed command，不从 handler 直接操作 map、nft 或 SQLite。
+实现使用 Rust/tokio 和 axum/tower，OpenAPI 3.1 由 api/openapi.rs 维护，可用 xgatewayctl openapi 导出到 docs/openapi.json。xgatewayctl 仅作为 HTTP/UDS 客户端，不建第二套控制协议。管理服务调用核心 typed command，不从 handler 直接操作 map、nft 或 SQLite。
 
 ~~~text
 HTTP/UDS
@@ -1169,18 +1178,18 @@ HTTP/UDS
 
 接口、enum、错误 code、nullable、计数字符串、分页 envelope、所有 role 和条件参数均放入 OpenAPI。HTTP 和 UDS 共用路由与校验；UDS 只替换认证入口。
 
-SQLite 至少扩展 operations、idempotency、changes/outbox、commit_intents、control_metadata、lease identity、revocation_guards。候选秘密不作为普通 JSON 列写入操作结果；需要崩溃恢复的 staging 文件权限受限并有清理策略。
+daemon 采用 SQLite WAL/FULL，在共享连接上持久保存 operations、idempotency、changes/outbox、commit_intents、control_metadata、lease identity、revocation_guards 和轻量规则归档。候选秘密不作为普通 JSON 列写入操作结果；需要崩溃恢复的 staging 文件权限受限并有清理策略。
 
-### 17.3 分阶段落地
+### 17.3 已落地模块
 
-1. 先做 DTO/OpenAPI、认证/UDS、只读快照、稳定 ID、统计归属和有界扫描。
-2. 增加 operation/审计/outbox、提交协调器、候选 validate/reload、持久 selection、provider 与探测结果版本检查。
-3. 做 DHCP guard 和 DNS cache revision；在隔离内核验证持续 TCP guard 与 incarnation 后开放终止。
-4. 最后做 host reconcile、SSE 恢复及 CLI。前端直接按本契约接入。
+1. DTO/OpenAPI、认证/UDS、只读快照、稳定 ID、统计归属和有界扫描。
+2. operation/审计/outbox、提交协调器、候选 validate/reload、持久 selection、provider 与探测结果版本检查。
+3. DHCP guard、DNS cache revision、持续 TCP guard、incarnation 与代理 session 终止。
+4. host reconcile、SSE 恢复及 HTTP/UDS CLI。前端可按本契约接入，当前仓库不包含前端。
 
 ### 17.4 验收场景
 
-实现时必须验证以下行为；这些是未来实现的验收要求，本次文档修订不新增或运行代码测试：
+以下场景作为持续回归要求，覆盖单元测试、HTTP/UDS 集成测试及隔离内核/daemon 测试。运行方式见 README；测试是否通过以实际执行结果为准：
 
 - YAML 相同但本地 provider/token 已改：候选提交拒绝；远端在 validate 后变化不改变该候选。
 - 两个同基准候选、两个同 candidate 并发提交：最多一次发布；no-op 候选也不能重复消费。
@@ -1197,4 +1206,4 @@ SQLite 至少扩展 operations、idempotency、changes/outbox、commit_intents�
 - allow-lan 各组合、wildcard、管理地址经 LAN 到达、远端同端口流量、独立 metrics 监听验证正确 hook 与目的地址范围。
 - reconcile 与配置提交并发：旧宿主命令不能覆盖新期望；失败明确报告已完成项。
 
-本次产物是一套可实现、可评审的管理 API 契约。后端、CLI 和前端的开发应以这些可验证语义为完成标准。
+本文描述已实现的管理 API 与 CLI 契约；后续后端修改和客户端接入继续遵循这些可验证语义。

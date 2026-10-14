@@ -55,6 +55,8 @@ pub struct NodeHealth {
     pub available: bool,
     pub latency: Option<Duration>,
     pub consecutive_failures: u32,
+    pub last_checked_at: Option<SystemTime>,
+    pub last_error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -71,6 +73,8 @@ impl HealthState {
                 available: true,
                 latency: None,
                 consecutive_failures: 0,
+                last_checked_at: None,
+                last_error: None,
             },
             next_probe: now,
             in_flight: false,
@@ -81,6 +85,7 @@ impl HealthState {
 #[derive(Clone)]
 struct GroupState {
     selected: Option<String>,
+    explicit_override: bool,
     switched_at: Instant,
     round_robin: u64,
     ring: Arc<[(u64, String)]>,
@@ -92,6 +97,7 @@ struct ProbeSchedule {
     interval: Duration,
 }
 
+#[derive(Clone)]
 struct Inner {
     nodes: HashMap<String, Arc<NodeConfig>>,
     groups: HashMap<String, GroupConfig>,
@@ -109,6 +115,22 @@ pub struct GroupManager {
 }
 
 impl GroupManager {
+    /// A diagnostic owns its own RR, selection and health state. Immutable
+    /// node definitions may be shared, but no write reaches the live manager.
+    pub fn diagnostic_clone(&self) -> Self {
+        let inner = self
+            .inner
+            .lock()
+            .expect("group state mutex poisoned")
+            .clone();
+        Self {
+            inner: Mutex::new(inner),
+            reload_lock: tokio::sync::Mutex::new(()),
+            store: None,
+            options: self.options.clone(),
+        }
+    }
+
     pub fn new(groups: &[GroupConfig], nodes: &[NodeConfig]) -> Result<Self> {
         Self::new_with_options(groups, nodes, HealthOptions::default())
     }
@@ -145,7 +167,7 @@ impl GroupManager {
         let persisted = store.load_selections().await?;
         let inner = build_inner(groups, nodes, &persisted, Instant::now())?;
         store
-            .set_selections(select_choices(&inner), unix_seconds())
+            .replace_selections(select_choices(&inner), unix_seconds())
             .await?;
         Ok(Self {
             inner: Mutex::new(inner),
@@ -182,8 +204,7 @@ impl GroupManager {
             .with_context(|| format!("no usable node in proxy group {group:?}"))
     }
 
-    /// Validate before changing live state. A changed select default overrides
-    /// the old persisted selection; an unchanged default preserves it.
+    /// A valid explicit API override survives changes to the YAML default.
     pub async fn reload(&self, groups: &[GroupConfig], nodes: &[NodeConfig]) -> Result<()> {
         let _reload = self.reload_lock.lock().await;
         let now = Instant::now();
@@ -194,7 +215,7 @@ impl GroupManager {
         }
         if let Some(store) = &self.store {
             store
-                .set_selections(select_choices(&replacement), unix_seconds())
+                .replace_selections(select_choices(&replacement), unix_seconds())
                 .await?;
         }
         let mut current = self.inner.lock().expect("group state mutex poisoned");
@@ -253,7 +274,7 @@ impl GroupManager {
             select_choices(&inner)
         };
         if let Some(store) = &self.store {
-            store.set_selections(choices, unix_seconds()).await?;
+            store.replace_selections(choices, unix_seconds()).await?;
         }
         Ok(())
     }
@@ -276,6 +297,101 @@ impl GroupManager {
             .and_then(|state| state.selected.clone())
     }
 
+    /// Publish a selection whose durable transaction is owned by the caller.
+    /// This method deliberately performs no SQLite writes.
+    pub fn set_selection_in_memory(&self, group: &str, member: Option<&str>) -> Result<()> {
+        let mut inner = self.inner.lock().expect("group state mutex poisoned");
+        let config = inner.groups.get(group).context("unknown proxy group")?;
+        let GroupKind::Select { members, default } = &config.kind else {
+            bail!("proxy group is not selectable");
+        };
+        let selected = match member {
+            Some(member) if members.iter().any(|item| item == member) => member.to_owned(),
+            Some(_) => bail!("unknown member in proxy group"),
+            None => default.clone(),
+        };
+        let state = inner
+            .group_states
+            .get_mut(group)
+            .expect("validated group state");
+        state.selected = Some(selected);
+        state.explicit_override = member.is_some();
+        state.switched_at = Instant::now();
+        Ok(())
+    }
+
+    pub fn selected_source(&self, group: &str) -> &'static str {
+        let inner = self.inner.lock().expect("group state mutex poisoned");
+        if inner
+            .group_states
+            .get(group)
+            .is_some_and(|state| state.explicit_override)
+        {
+            "api"
+        } else {
+            "default"
+        }
+    }
+
+    /// Capture all decisions under one lock for one HTTP read request.
+    pub fn selection_snapshot(&self) -> HashMap<String, (Option<String>, &'static str)> {
+        self.inner
+            .lock()
+            .expect("group state mutex poisoned")
+            .group_states
+            .iter()
+            .map(|(name, state)| {
+                (
+                    name.clone(),
+                    (
+                        state.selected.clone(),
+                        if state.explicit_override {
+                            "api"
+                        } else {
+                            "default"
+                        },
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    pub fn explicit_choices(&self) -> HashMap<String, String> {
+        select_choices(&self.inner.lock().expect("group state mutex poisoned"))
+    }
+
+    /// Capture probe definitions without advancing any load-balancer cursor.
+    pub fn probe_nodes(&self, group: &str) -> Result<Vec<(Arc<NodeConfig>, String)>> {
+        let inner = self.inner.lock().expect("group state mutex poisoned");
+        if !inner.groups.contains_key(group) {
+            bail!("unknown proxy group");
+        }
+        let mut names: Vec<_> = leaf_nodes(group, &inner.groups, &inner.nodes)
+            .into_iter()
+            .collect();
+        names.sort();
+        Ok(names
+            .into_iter()
+            .map(|name| {
+                let url = inner.schedules.get(&name).map_or_else(
+                    || "http://www.gstatic.com/generate_204".to_owned(),
+                    |schedule| schedule.url.clone(),
+                );
+                (inner.nodes[&name].clone(), url)
+            })
+            .collect())
+    }
+
+    pub fn node_for_probe(&self, name: &str) -> Result<(Arc<NodeConfig>, String)> {
+        let inner = self.inner.lock().expect("group state mutex poisoned");
+        let node = inner.nodes.get(name).context("unknown proxy node")?.clone();
+        let url = inner.schedules.get(name).map_or_else(
+            || "http://www.gstatic.com/generate_204".to_owned(),
+            |schedule| schedule.url.clone(),
+        );
+        Ok((node, url))
+    }
+
     pub fn node_health(&self) -> HashMap<String, NodeHealth> {
         self.inner
             .lock()
@@ -286,11 +402,33 @@ impl GroupManager {
             .collect()
     }
 
+    pub fn health_snapshot(&self) -> HashMap<String, (NodeHealth, SystemTime)> {
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        self.inner
+            .lock()
+            .expect("group state mutex poisoned")
+            .health
+            .iter()
+            .map(|(name, state)| {
+                (
+                    name.clone(),
+                    (
+                        state.value.clone(),
+                        wall + state.next_probe.saturating_duration_since(now),
+                    ),
+                )
+            })
+            .collect()
+    }
+
     pub fn passive_success(&self, node: &str) {
         let mut inner = self.inner.lock().expect("group state mutex poisoned");
         if let Some(health) = inner.health.get_mut(node) {
             health.value.available = true;
             health.value.consecutive_failures = 0;
+            health.value.last_checked_at = Some(SystemTime::now());
+            health.value.last_error = None;
         }
     }
 
@@ -372,6 +510,8 @@ impl GroupManager {
             .map_or(Duration::from_secs(300), |s| s.interval);
         if let Some(state) = inner.health.get_mut(node) {
             state.value.consecutive_failures = state.value.consecutive_failures.saturating_add(1);
+            state.value.last_checked_at = Some(SystemTime::now());
+            state.value.last_error = Some("node transport or probe failed".into());
             if state.value.consecutive_failures >= self.options.failure_threshold {
                 state.value.available = false;
                 let exponent = state
@@ -408,6 +548,8 @@ impl GroupManager {
                     state.value.available = true;
                     state.value.consecutive_failures = 0;
                     state.value.latency = Some(latency);
+                    state.value.last_checked_at = Some(SystemTime::now());
+                    state.value.last_error = None;
                 }
             }
             Err(_) => self.failure_at(inner, node, now),
@@ -510,6 +652,8 @@ fn build_inner(
             group.name.clone(),
             GroupState {
                 selected,
+                explicit_override: matches!(&group.kind, GroupKind::Select { members, .. }
+                    if persisted.get(&group.name).is_some_and(|member| members.contains(member))),
                 switched_at: now,
                 round_robin: 0,
                 ring: make_ring(members(&group.kind)),
@@ -544,19 +688,15 @@ fn preserve_group_state(current: &Inner, replacement: &mut Inner) {
             .get_mut(name)
             .expect("validated group state");
         match (&previous.kind, &config.kind) {
-            (
-                GroupKind::Select { default: old, .. },
-                GroupKind::Select {
-                    default: new,
-                    members,
-                },
-            ) if old == new => {
-                if previous_state
-                    .selected
-                    .as_ref()
-                    .is_some_and(|member| members.contains(member))
+            (GroupKind::Select { .. }, GroupKind::Select { members, .. }) => {
+                if previous_state.explicit_override
+                    && previous_state
+                        .selected
+                        .as_ref()
+                        .is_some_and(|member| members.contains(member))
                 {
                     new_state.selected = previous_state.selected.clone();
+                    new_state.explicit_override = true;
                 }
             }
             (GroupKind::Auto { .. }, GroupKind::Auto { members, .. }) => {
@@ -599,7 +739,8 @@ fn select_choices(inner: &Inner) -> HashMap<String, String> {
         .groups
         .iter()
         .filter_map(|(name, group)| match group.kind {
-            GroupKind::Select { .. } => inner.group_states[name]
+            GroupKind::Select { .. } if inner.group_states[name].explicit_override => inner
+                .group_states[name]
                 .selected
                 .clone()
                 .map(|member| (name.clone(), member)),
@@ -817,7 +958,7 @@ fn resolve(
     }
 }
 
-fn make_ring(members: &[String]) -> Arc<[(u64, String)]> {
+pub(crate) fn make_ring(members: &[String]) -> Arc<[(u64, String)]> {
     let mut ring = Vec::with_capacity(members.len() * RING_REPLICAS);
     for member in members {
         for replica in 0..RING_REPLICAS {
@@ -831,7 +972,11 @@ fn make_ring(members: &[String]) -> Arc<[(u64, String)]> {
     ring.into()
 }
 
-fn connection_hash(client: Ipv4Addr, destination: Ipv4Addr, domain: Option<&str>) -> u64 {
+pub(crate) fn connection_hash(
+    client: Ipv4Addr,
+    destination: Ipv4Addr,
+    domain: Option<&str>,
+) -> u64 {
     let mut input = client.octets().to_vec();
     if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
         input.push(1);
