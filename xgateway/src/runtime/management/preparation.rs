@@ -37,6 +37,9 @@ pub(in crate::runtime) fn restart_fields(old: &Config, next: &Config) -> Vec<Str
             if a.unix_socket != b.unix_socket {
                 changed.push("api.unix-socket".into());
             }
+            if a.ui_directory != b.ui_directory {
+                changed.push("api.ui-directory".into());
+            }
             if a.allow_lan != b.allow_lan {
                 changed.push("api.allow-lan".into());
             }

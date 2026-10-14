@@ -40,7 +40,7 @@
 
 JSON API 前缀为 /api/v1。API 契约版本与文档修订号分别管理：v0.2 文档对应已经实现的 /api/v1，写接口统一返回 operation。
 
-TCP 不内置 TLS，远程跨网使用受信任的 TLS 反向代理。代理传来的身份头不会赋予权限；始终检查 Bearer。v1 API 监听仅支持 IPv4，拒绝 IPv6 和双栈 wildcard，避免遗漏 IPv6 防火墙保护。API 启停、监听地址/端口、UDS 路径、allow-lan 和 metrics-auth 变化需要重启；token 内容/角色可通过候选提交更新。
+TCP 不内置 TLS，远程跨网使用受信任的 TLS 反向代理。代理传来的身份头不会赋予权限；API 始终检查 Bearer。v1 API 监听仅支持 IPv4，拒绝 IPv6 和双栈 wildcard，避免遗漏 IPv6 防火墙保护。API 启停、监听地址/端口、UDS 路径、ui-directory、allow-lan 和 metrics-auth 变化需要重启；token 内容/角色可通过候选提交更新。
 
 以下字段已由配置 schema 支持；[config.example.yaml](../config.example.yaml) 包含注释示例。省略整个 api 段关闭管理 API；api: {} 仅启用默认 Unix socket，TCP 不开放：
 
@@ -48,6 +48,7 @@ TCP 不内置 TLS，远程跨网使用受信任的 TLS 反向代理。代理传�
 api:
   listen: 192.168.50.5:9091      # 示例管理网，与客户端 LAN 10.88.0.0/24 不同
   unix-socket: /run/xgateway/api.sock
+  ui-directory: /usr/share/xgateway/ui  # 默认；设为 null 关闭同源管理面板
   allow-lan: false
   metrics-auth: true
   tokens:
@@ -64,7 +65,7 @@ api:
 1. listen 属于客户端 LAN 子网，或为 0.0.0.0，且 allow-lan=false：拒绝启动。
 2. 对 TCP API 建立 nftables input hook 保护：匹配 LAN 入接口、TCP、该 API 实际监听的本机目的地址及端口。allow-lan=false 时 DROP，true 时移除这条 API 专用 DROP；已有其他防火墙仍可拒绝访问。
 3. wildcard 的本机目的地址匹配使用 local 地址类型，不能只靠端口。规则不放在 forward hook，不影响客户端访问远端相同端口。
-4. allow-lan=true 只允许 LAN 客户端到达认证入口，所有 TCP 请求仍须 token。绑定管理网地址无需打开 allow-lan；仍阻止 LAN 经路由访问该本机管理地址。
+4. allow-lan=true 允许 LAN 客户端到达面板首页和认证入口，所有 TCP API 请求仍须 token。绑定管理网地址无需打开 allow-lan；仍阻止 LAN 经路由访问该本机管理地址。
 5. /metrics 若使用独立 TCP 监听，其地址有独立的同等 LAN 保护检查；metrics-auth=false 不取消网络边界。
 6. API 保护规则纳入 host 期望状态，先安装保护再开放监听。reconcile 不覆盖其他程序管理的表。
 
@@ -81,11 +82,15 @@ Authorization: Bearer <token>
 
 GET /rules/match?resolve=true 会发起独立网络解析，要求 admin；resolve=false 的计算预览允许 read。这个例外写入 OpenAPI。
 
-token 只从受权限保护的文件读取，至少 32 字节随机熵，常量时间比较。名字必须唯一，空 token 和重复 token 拒绝。token 文件随候选提交一起更新。TCP JSON API 没有 token 不开放匿名 GET。不启用跨域访问；后续面板的 origin 必须显式配置。
+token 只从受权限保护的文件读取，至少 32 字节随机熵，常量时间比较。名字必须唯一，空 token 和重复 token 拒绝。token 文件随候选提交一起更新。TCP JSON API 没有 token 不开放匿名 GET。不启用跨域访问；管理面板使用同源 API，开发时通过 Vite 的本地代理接入。
 
 actor 为 api:<name>、unix:0 或 system:<source>。同时记录不含秘密的 credential revision，以区别同名 token 的轮换。认证身份、权限在 operation 接受时固定；轮换不取消已接受操作。SSE 在 token 被删除、降权或 credential revision 改变时关闭。
 
 API、审计和错误中均不返回 SS 密钥、token、含凭据的 URL query/userinfo、秘密原文或秘密的独立哈希。配置脱敏应按 schema 实施，不以搜索 password 字段代替。provider URL 返回脱敏显示地址和非秘密的 source ID。
+
+`GET /api/v1/auth` 在认证成功后返回 `{"actor":"api:administrator","role":"admin"}`（只读角色为 `read`；root UDS 为 `unix:0` / `admin`）。不接受 query 参数，不返回 token 或 credential revision，也不访问运行时视图。登录面板使用该接口确认角色；401 表示凭据缺失或失效。与 operation 响应一样，该身份对象没有视图 `meta`。
+
+仅 TCP 管理监听托管面板静态文件，`api.ui-directory` 默认 `/usr/share/xgateway/ui`，设为 `null` 关闭。首页 `/`、`/index.html`、`/assets/*` 和 favicon 无需 token；它们只包含编译后的界面，不含运行状态或凭据。UDS 与独立 metrics 监听不托管页面，API 和 metrics 认证规则保持独立。缺失构建或未知路径返回 404，不回退到首页；面板使用 URL hash 路由。只支持 GET / HEAD，静态文件最大 16 MiB，限定 MIME，目录内符号链接不跟随。首页和未带 hash 的资源使用 `no-store`，带 hash 的 assets 可长期缓存。响应设置 CSP、禁止嗅探和 iframe 嵌入，浏览器只连接同源服务。
 
 ### 2.4 数字、时间和请求
 
@@ -269,6 +274,7 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 
 | 方法 | 路径 | 角色 | 用途 |
 |---|---|---|---|
+| GET | /auth | read | 当前凭据的 actor 与 role |
 | GET | /system | read | 实例、版本、配置摘要与能力 |
 | GET | /system/health | read | 组件健康 |
 | GET | /system/host | read | 期望/实际宿主状态 |

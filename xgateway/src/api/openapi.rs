@@ -10,6 +10,13 @@ pub fn document() -> Value {
         json!({"type":"integer","minimum":0,"maximum":4294967295u64}),
     );
     schemas.insert("Meta".into(),object(&["instance_id","config_generation","control_revision","observed_at","updating"],json!({"instance_id":string(),"config_generation":reference("Generation"),"control_revision":reference("Decimal"),"observed_at":timestamp(),"updating":{"type":"boolean"}})));
+    schemas.insert(
+        "Auth".into(),
+        object(
+            &["actor", "role"],
+            json!({"actor":string(),"role":{"type":"string","enum":["read","admin"]}}),
+        ),
+    );
     schemas.insert("Snapshot".into(),object(&["id","started_at","completed_at","expires_at","complete","consistency","captured_count","truncation_reason"],json!({"id":string(),"started_at":timestamp(),"completed_at":timestamp(),"expires_at":timestamp(),"complete":{"type":"boolean"},"consistency":{"enum":["config_snapshot","database_snapshot","bounded_scan"]},"captured_count":{"type":"integer","minimum":0},"truncation_reason":nullable(string())})));
     schemas.insert("Error".into(),object(&["error"],json!({"error":object(&["code","message","details","request_id"],json!({"code":error_codes(),"message":string(),"details":{},"request_id":string()}))})));
     schemas.insert("OperationError".into(),object(&["code","message","details","http_status"],json!({"code":error_codes(),"message":string(),"details":{},"http_status":{"type":"integer","minimum":400,"maximum":599}})));
@@ -128,6 +135,11 @@ pub fn document() -> Value {
     ] {
         add(&mut paths, path, "get", read(schema, vec![]));
     }
+    let mut auth = read("Auth", vec![]);
+    auth["description"] = json!(
+        "Authenticated actor and read/admin role only; no credential revision or runtime view metadata. No query parameters accepted."
+    );
+    add(&mut paths, "/auth", "get", auth);
     add(
         &mut paths,
         "/operations/{id}",
@@ -537,7 +549,7 @@ mod tests {
         let document = document();
         assert_eq!(document["openapi"], "3.1.0");
         let paths = document["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 31);
+        assert_eq!(paths.len(), 32);
         assert_eq!(
             document["paths"]["/groups/{name}/selection"]["put"]["x-required-role"],
             "admin"

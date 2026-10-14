@@ -1,6 +1,8 @@
 # Debian 安装与部署
 
-推荐 **Debian 13、Linux 6.12 或更新的内核**，提供 `amd64` 和 `arm64` 包。包包含同一次构建的 daemon、CLI、eBPF、systemd 单元和部署工具。实际 libc / libgcc 等动态库依赖由构建时 `dpkg-shlibdeps` 检测，`apt` 会安装 Python、YAML、iproute2、nftables 等依赖；目标内核需提供 BTF `/sys/kernel/btf/vmlinux`。
+推荐 **Debian 13、Linux 6.12 或更新的内核**，提供 `amd64` 和 `arm64` 包。包包含同一次构建的 daemon、CLI、eBPF、Web 后台、systemd 单元和部署工具。实际 libc / libgcc 等动态库依赖由构建时 `dpkg-shlibdeps` 检测，`apt` 会安装 Python、YAML、iproute2、nftables 等依赖；目标内核需提供 BTF `/sys/kernel/btf/vmlinux`。
+
+默认安装只提供 root-only Unix socket。浏览器入口、已有配置保留及只读凭据见 [后台部署说明](web-deployment.md)。
 
 ## 安装后一步配置
 

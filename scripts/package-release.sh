@@ -28,6 +28,8 @@ install -d -m 0755 "$package" "$package/bin" "$package/lib" "$package/deploy" "$
 install -m 0755 "$daemon" "$package/bin/xgatewayd"
 install -m 0755 "$client" "$package/bin/xgatewayctl"
 install -m 0644 "$bpf" "$package/lib/xgateway-ebpf"
+install -d -m 0755 "$package/share/xgateway"
+python3 scripts/web_assets.py "$package/share/xgateway/ui"
 install -m 0644 config.example.yaml README.md "$package/"
 python3 - "$package/deploy" <<'PY'
 from pathlib import Path
@@ -66,7 +68,9 @@ For manual tar installation:
    from the download directory, then extract the archive.
 2. Install bin/xgatewayd and bin/xgatewayctl into /usr/bin (mode 0755).
 3. Install lib/xgateway-ebpf into /usr/lib/xgateway/xgateway-ebpf (mode 0644).
-4. Install deploy/python/xgateway_deploy into /usr/lib/xgateway/xgateway_deploy
+4. Copy share/xgateway/ui to /usr/share/xgateway/ui (directories 0755, files
+   0644). The daemon serves these static files; Node.js is not a runtime
+   dependency. Install deploy/python/xgateway_deploy into /usr/lib/xgateway/xgateway_deploy
    (directories 0755, Python files 0644), deploy/xgateway-preflight and
    deploy/xgateway-postinstall into /usr/lib/xgateway (0755), and
    deploy/xgateway-setup into /usr/bin (0755).
@@ -78,6 +82,9 @@ For manual tar installation:
    --lan-address <GATEWAY/CIDR>`. It creates a private configuration with a DHCP
    pool and DIRECT routing, validates it and enables the service. See
    docs/deployment.md for optional settings, upgrade and recovery behavior.
+   Add `--web-listen 127.0.0.1:9091` to explicitly enable the web UI, or use
+   `xgateway-setup --enable-web --web-listen 127.0.0.1:9091` for an existing
+   configuration. See docs/web-deployment.md for remote access and credentials.
 
 Read README.md for API credentials, configuration, and deployment details.
 Keep the daemon and BPF object from the same release together.

@@ -7,6 +7,7 @@ mod read;
 mod request;
 mod response;
 mod routing;
+mod static_ui;
 mod write_validation;
 
 pub use listeners::{bind_unix, serve_metrics, serve_tcp, serve_unix};
@@ -16,6 +17,7 @@ use super::{Backend, auth::TokenSet, persistence::ControlStore, snapshots::Snaps
 use arc_swap::ArcSwap;
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 use tokio::sync::Semaphore;
@@ -29,6 +31,7 @@ pub struct App {
     jobs: Arc<Semaphore>,
     streams: Arc<Mutex<BTreeMap<String, usize>>>,
     stopping: Arc<AtomicBool>,
+    ui_directory: Option<PathBuf>,
 }
 impl App {
     #[cfg(test)]
@@ -51,6 +54,14 @@ impl App {
             jobs: Arc::new(Semaphore::new(64)),
             streams: Arc::new(Mutex::new(BTreeMap::new())),
             stopping: Arc::new(AtomicBool::new(false)),
+            ui_directory: None,
         }
+    }
+
+    /// Static files are exposed only by the TCP management router. The API,
+    /// metrics listener and root Unix socket keep their authentication rules.
+    pub fn with_ui_directory(mut self, directory: Option<PathBuf>) -> Self {
+        self.ui_directory = directory;
+        self
     }
 }

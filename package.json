@@ -10,7 +10,9 @@
     "changeset": "changeset",
     "version:release": "changeset version && node scripts/release.mjs sync",
     "release:plan": "node scripts/release.mjs plan",
-    "release:publish": "node scripts/release.mjs publish"
+    "release:publish": "node scripts/release.mjs publish",
+    "ui:dev": "pnpm --dir web dev",
+    "ui:build": "pnpm --dir web build"
   },
   "devDependencies": {
     "@changesets/cli": "3.0.3",

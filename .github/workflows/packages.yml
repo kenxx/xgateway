@@ -12,6 +12,7 @@ on:
       - 'xgateway/**'
       - 'xgateway-common/**'
       - 'xgateway-ebpf/**'
+      - 'web/**'
       - 'scripts/**'
       - 'deploy/**'
       - 'docs/**'

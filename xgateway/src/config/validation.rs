@@ -285,6 +285,14 @@ impl Config {
             if !api.unix_socket.is_absolute() || api.unix_socket.as_os_str().is_empty() {
                 bail!("API Unix socket path must be absolute")
             }
+            if let Some(directory) = &api.ui_directory
+                && (!directory.is_absolute()
+                    || directory
+                        .components()
+                        .any(|component| matches!(component, std::path::Component::ParentDir)))
+            {
+                bail!("API UI directory must be absolute without parent traversal")
+            }
             if let Some(listen) = api.listen {
                 if listen.port() == 0 || listen.ip().is_multicast() || listen.ip().is_broadcast() {
                     bail!("API requires a unicast IPv4 address and a nonzero port")

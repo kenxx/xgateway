@@ -94,6 +94,11 @@ def listener_conflicts(config, *, ignore_pid=None):
         device = None
         if "%" in host:
             host, device = host.rsplit("%", 1)
+        api = config.get("api") or {}
+        if api.get("listen") and protocol == "tcp":
+            listen_host, listen_port = api["listen"].rsplit(":", 1)
+            if port == int(listen_port) and (listen_host == "0.0.0.0" or host in ("*", "0.0.0.0", "::", listen_host)):
+                raise DeploymentError("web/API TCP listener conflicts with an existing service; choose a free --web-listen address/port")
         if device and device != lan:
             continue
         wildcard = host in ("*", "0.0.0.0", "::")

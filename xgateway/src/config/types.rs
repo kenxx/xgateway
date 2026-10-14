@@ -251,6 +251,8 @@ pub struct ProviderConfig {
 pub struct ApiConfig {
     pub listen: Option<SocketAddrV4>,
     pub unix_socket: PathBuf,
+    /// TCP-only public UI shell. `null` disables static hosting.
+    pub ui_directory: Option<PathBuf>,
     pub allow_lan: bool,
     pub metrics_auth: bool,
     pub tokens: Vec<ApiTokenConfig>,
@@ -260,6 +262,7 @@ impl Default for ApiConfig {
         Self {
             listen: None,
             unix_socket: PathBuf::from("/run/xgateway/api.sock"),
+            ui_directory: Some(PathBuf::from("/usr/share/xgateway/ui")),
             allow_lan: false,
             metrics_auth: true,
             tokens: Vec::new(),

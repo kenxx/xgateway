@@ -238,6 +238,13 @@ pub(super) async fn run_initialized(
         control.clone(),
         tokens,
         SnapshotCache::new(selector.sessions.instance_id()),
+    )
+    .with_ui_directory(
+        snapshot
+            .config
+            .api
+            .as_ref()
+            .and_then(|api| api.ui_directory.clone()),
     );
     // Every fallible supervisor preflight is complete before launching tasks or
     // attaching tc. Sockets drop automatically if one of these steps fails.
