@@ -34,7 +34,9 @@ Actions 生成或更新标题为 **chore: release xgateway** 的版本 PR，目�
 
 当前首发 changeset 为 minor，版本会从 `0.1.0` 升至 `0.2.0`。审阅并合并版本 PR 后，Actions 自动开始发布。
 
-GitHub 默认 token 创建的版本 PR 不会触发另一轮 push/PR CI。合并后由正常 push 触发现有 core CI；发布工作流等待相同 commit 的 core CI 成功才公开 Release。
+GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人工批准。在版本 PR 页面点击 **Approve workflows to run** 后开始运行；这与上面的允许 Actions 创建 PR 设置是两项不同的要求。
+
+合并后由正常 push 触发现有 core CI，无需上述 PR 工作流批准；发布工作流等待相同 commit 的 core CI 成功才公开 Release。
 
 ## Release 产物
 
