@@ -11,6 +11,7 @@ xgateway 的用户态代码按领域和资源所有权组织。模块门面保�
 | `runtime/management/` | 将 API 命令适配到运行中的网关；捕获一次观测，再交给各领域视图渲染 |
 | `runtime/resources/` | 运行时资源准备、激活与清理，配置发布仍由运行时统一负责 |
 | `api/server/` | HTTP 路由、身份边界、请求校验、响应、监听器和 SSE |
+| `api/server/static_ui.rs` | TCP 同源静态页面；限定资源路径、文件类型和体积，不接管 API 路由 |
 | `api/views/` | 不可变读取模型、过滤与分页参数、规则与选择预览、脱敏输出 |
 | `api/persistence/` | operation、幂等、generation、commit intent、selection、audit、event outbox 和保留策略 |
 | `api/history/` | 定义归档、容量配额、引用及垃圾回收；为旧 generation 提供可解释元数据 |
@@ -20,10 +21,13 @@ xgateway 的用户态代码按领域和资源所有权组织。模块门面保�
 | `dns/`、`dhcp/`、`group/`、`rules/` | 各自领域的协议、业务状态和规则判定 |
 | `scripts/release/` | 版本同步、GitHub API、发布计划、产物校验和 draft 发布 |
 | `deploy/python/xgateway_deploy/` | 安装配置、宿主前置检查、包升级/移除生命周期 |
+| `web/src/api/`、`web/src/hooks/` | 类型化 API、内存凭据、SSE 恢复、操作生命周期和冻结分页 |
+| `web/src/pages/`、`web/src/components/` | React 管理页面、权限控制、操作确认及共享控件 |
 
 ```mermaid
 flowchart LR
   HTTP[API server] --> Backend[运行时管理适配]
+  Web[React 管理后台] --> HTTP
   Backend --> Runtime[配置与资源发布]
   Backend --> Store[operation / intent / audit / outbox]
   Runtime --> Domain[DNS / DHCP / group / proxy]
@@ -51,3 +55,5 @@ Changesets 以 `main` 为发布分支。开发代码和 changeset 先通过代�
 Tar 和 Debian 包共用 `scripts/release_artifacts.py` 的版本、架构和 ELF 检查。两个架构的四个包、各自校验文件和汇总校验全部通过后，draft 才成为公开 Release。
 
 部署入口为 Debian 包和 `xgateway-setup`，详见 [部署说明](deployment.md)；版本与发布过程详见 [发布说明](releases.md)。
+
+Web 通过 pnpm/Vite 构建，Deb/tar 包含完整静态资源。`xgatewayd` 的 TCP 管理入口提供页面，API 仍验证 Bearer 权限；UDS 与 metrics 不提供页面。后台开启和只读凭据见 [后台部署说明](web-deployment.md)。

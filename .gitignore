@@ -2,6 +2,8 @@
 /.cargo/
 /.rustup/
 /node_modules/
+/web/node_modules/
+/web/dist/
 /dist/
 __pycache__/
 /.release/

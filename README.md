@@ -2,7 +2,7 @@
 
 为单个 SSID/VLAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。直连流量由内核转发，分流由 tc/eBPF 完成，代理使用 Shadowsocks 2022。
 
-已实现 [核心设计 v0.3](docs/design-v0.3.md) 和 [管理 API v0.2](docs/api-v0.2.md)，管理接口路径为 `/api/v1`。项目仍处于早期实现与验证阶段，提供 daemon、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口；没有前端。接口定义见 [OpenAPI 3.1](docs/openapi.json)，[API 原稿 v0.1](docs/api-v0.1.md) 保留供对照。
+已实现 [核心设计 v0.3](docs/design-v0.3.md) 和 [管理 API v0.2](docs/api-v0.2.md)，管理接口路径为 `/api/v1`。项目仍处于早期实现与验证阶段，提供 daemon、Web 管理后台、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口。接口定义见 [OpenAPI 3.1](docs/openapi.json)，[API 原稿 v0.1](docs/api-v0.1.md) 保留供对照。
 
 ## 核心能力
 
@@ -15,6 +15,7 @@
 - **连接固定与终止**：FLOW 保存首包目标及规则 generation/index；代理 session 有独立实例 ID。终止按 incarnation 条件清理，TCP 先安装保护再关闭，UDP 仅取消指定 association。
 - **统一热更新**：API、配置文件监控、SIGHUP 与 provider 定时更新共用候选/提交管线。冻结输入、检查版本并合并最新有效 override；先写持久意图，再发布并确认。结构变化报告 `restart_required`。
 - **持久控制与观测**：daemon 使用 SQLite WAL/FULL，保存租约、选择、operation、幂等、审计、outbox 和规则历史。规则统计按 generation 归属；列表冻结分页，SSE 按连续发布水位补发。
+- **Web 管理后台**：pnpm、Vite、TypeScript、React、Tailwind CSS，直接接入管理 API。支持概览、策略组切换、节点探测、代理会话终止、DNS、DHCP、规则预览、规则集更新、配置候选提交、宿主修复和操作审计；由服务器验证管理员/只读权限。
 
 ## 环境
 
@@ -40,9 +41,18 @@ cargo build --release -p xgateway --bins
 
 产物为 `target/release/xgatewayd`、`target/release/xgatewayctl` 和 `target/bpfel-unknown-none/release/xgateway-ebpf`。
 
+构建后台（Node 24+、pnpm 11.25.0）：
+
+```bash
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web build
+```
+
+产物为 `web/dist/`。构建 Deb/tar 前必须生成此目录；Actions 自动构建并包含全部页面资源。开发模式和前端模块说明见 [web/README.md](web/README.md)。
+
 ## Binary Release
 
-在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64，并发布 `.deb` 与 tar 包到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。包包含 daemon、CLI、同版本 eBPF、配置工具、systemd 单元与 SHA256 校验文件。首个版本为 `0.0.1`。
+在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64，并发布 `.deb` 与 tar 包到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。包包含 daemon、CLI、同版本 eBPF、Web 后台、配置工具、systemd 单元与 SHA256 校验文件。首个版本为 `0.0.1`。
 
 ```bash
 npm ci --ignore-scripts
@@ -64,6 +74,17 @@ sudo xgatewayctl GET /system
 ```
 
 将示例 LAN、WAN 和网关地址换成实际网络参数；arm64 使用对应文件。`xgateway-setup` 自动生成 DHCP 范围和 DIRECT 配置、启用 root-only 管理 API，校验配置并启动服务。已有配置默认保留，升级保留配置和 SQLite。具体前提、选项、升级与恢复见 [部署说明](docs/deployment.md)。
+
+### 开启 Web 管理后台
+
+已有配置执行以下命令，保留节点、规则和其他网关设置：
+
+```bash
+sudo xgateway-setup --enable-web --web-listen 127.0.0.1:9091
+sudo cat /etc/xgateway/tokens/web-admin
+```
+
+打开 `http://127.0.0.1:9091/` 并输入 token。远程使用 SSH 隧道或 HTTPS 同源反向代理。首次 setup 也可增加 `--web-listen`；默认安装不开 TCP。只读凭据、LAN 访问和部署细节见 [后台部署说明](docs/web-deployment.md)。
 
 ## 配置和运行
 
@@ -139,9 +160,9 @@ python3 scripts/kernel-vm.py --daemon target/release/xgatewayd
 
 ## 当前边界
 
-- 数据面和 API/metrics 监听仅支持 IPv4，当前为单 VLAN；没有前端，不兼容 Clash API，也不提供配置上传/编辑接口。
+- 数据面和 API/metrics 监听仅支持 IPv4，当前为单 VLAN；不兼容 Clash API，也不提供配置上传/编辑接口。Web 配置页用于审阅并提交服务器文件变更。
 - 非本机 IPv4 分片当前丢弃，防止无法解析端口的分片绕过分流；需要关注路径 MTU。
-- 规则、节点、组、DNS、DHCP 与 API token 可热更新。接口/LAN 地址、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan 和 metrics-auth 变化需要停机重配。
+- 规则、节点、组、DNS、DHCP 与 API token 可热更新。接口/LAN 地址、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan、metrics-auth 和 ui-directory 变化需要停机重配。
 - 同一个 IP 被不同域名解析时使用最近一次域名并累计冲突；共享 CDN 地址仍有设计稿所述限制。
 - 代理连接不能跨 daemon 重启继续传输；持续 TCP 保护保证旧包安全，客户端需要重连。UDP 终止允许下一数据报建立新 association，不是永久封禁。
 - TCP 保护容量为 65,536；容量不足时管理终止失败，超过 `group-drain-max` 的强制排空延后，保留旧 listener/组号。完整扫描或保护尚未确认时同样延后，不提前释放有引用的资源。
@@ -161,6 +182,7 @@ xgateway/src/config/    # 配置schema、验证与脱敏
 xgateway/src/bin/       # xgatewayctl HTTP/UDS 客户端
 xgateway/proto/         # 固定版本官方 GeoIP/GeoSite protobuf schema
 xgateway/tests/         # 特权包路径及管理 API 集成测试
+web/                   # pnpm/Vite/React/TypeScript/Tailwind 管理后台
 scripts/                # eBPF/包构建、版本管理与隔离内核测试
 docs/design-v0.3.md     # 历史核心设计稿
 docs/api-v0.2.md        # 已实现管理 API 契约

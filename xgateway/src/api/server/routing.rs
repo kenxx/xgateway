@@ -4,6 +4,7 @@ use super::{
     App, operations, read,
     request::{decode_path, query, visible},
     response::fail,
+    static_ui,
 };
 use crate::config::ApiRole;
 use axum::{
@@ -60,9 +61,14 @@ async fn dispatch(State(transport): State<Transport>, request: Request) -> Respo
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         result.headers_mut().insert("x-request-id", value);
     }
-    result
-        .headers_mut()
-        .insert("cache-control", HeaderValue::from_static("no-store"));
+    // API/error envelopes always disable caching; static assets set their own
+    // cache policy before returning from the dispatch boundary.
+    if !result.headers().contains_key("cache-control") {
+        result
+            .headers_mut()
+            .insert("cache-control", HeaderValue::from_static("no-store"));
+    }
+    static_ui::security_headers(result.headers_mut());
     result
 }
 async fn handle(transport: &Transport, request: Request, id: &str) -> Result<Response, ApiError> {
@@ -92,6 +98,15 @@ async fn handle(transport: &Transport, request: Request, id: &str) -> Result<Res
     let tokens = &transport.app.tokens;
     let method = request.method().clone();
     let path = decode_path(request.uri().path())?;
+    if !transport.unix
+        && !transport.metrics_only
+        && path != "/api"
+        && !path.starts_with("/api/")
+        && path != "/metrics"
+        && let Some(directory) = &transport.app.ui_directory
+    {
+        return Ok(static_ui::serve(directory.clone(), path, method).await);
+    }
     let query = query(request.uri())?;
     let is_metrics = path == "/metrics" && method == Method::GET;
     let identity = if transport.unix {

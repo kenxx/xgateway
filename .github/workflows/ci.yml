@@ -1,11 +1,71 @@
 name: core
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
+
+# New commits supersede PR checks. Release CI is isolated by commit and retained.
+concurrency:
+  group: core-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ steps.paths.outputs.web }}
+      core: ${{ steps.paths.outputs.core }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: paths
+        with:
+          filters: |
+            web:
+              - 'web/**'
+              - '.github/workflows/**'
+            core:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'xgateway/**'
+              - 'xgateway-common/**'
+              - 'xgateway-ebpf/**'
+              - 'scripts/**'
+              - 'deploy/**'
+              - 'config.example.yaml'
+              - '.github/workflows/**'
+  web:
+    needs: changes
+    # Missing/failed file detection falls back to running the existing checks.
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.web != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install management UI dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck and build management UI
+        working-directory: web
+        run: pnpm build
   core:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.core != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

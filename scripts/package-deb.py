@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from release_artifacts import release_input
+from web_assets import install_web_assets, web_build
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -39,6 +40,7 @@ def install_payload(stage, inputs):
         install_file(source, stage / destination, mode)
     for source in (ROOT / "deploy/python/xgateway_deploy").glob("*.py"):
         install_file(source, stage / "usr/lib/xgateway/xgateway_deploy" / source.name)
+    install_web_assets(stage / "usr/share/xgateway/ui")
     doc = stage / "usr/share/doc/xgateway"
     install_file(ROOT / "README.md", doc / "README.md")
     install_file(ROOT / "deploy/debian/copyright", doc / "copyright")
@@ -92,7 +94,7 @@ def metadata(stage, inputs, shared_dependencies):
         "Homepage: https://github.com/kenxx/xgateway\n"
         "Description: IPv4 eBPF proxy gateway with DHCP, DNS and management API\n"
         " Linux 6.12+ gateway daemon, command-line client and matching eBPF object.\n"
-        " Includes systemd integration and explicit one-command network setup.\n"
+        " Includes a web administration UI, systemd and explicit network setup.\n"
         " Package installation preserves configuration, state and TCP protection.\n"
     )
     for name in ("postinst", "prerm", "postrm"):
@@ -122,6 +124,7 @@ def package(target):
         if shutil.which(program) is None:
             raise ValueError(f"{program} is required; install dpkg-dev on the native build runner")
     inputs = release_input(target)
+    web_build()
     with tempfile.TemporaryDirectory(prefix="xgateway-deb-") as temporary:
         work = Path(temporary)
         stage = work / "package"

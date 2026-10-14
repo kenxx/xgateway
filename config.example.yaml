@@ -71,6 +71,7 @@ proxy:
 #   listen: 127.0.0.1:9091
 #   allow-lan: false          # LAN/wildcard listen requires true, plus Bearer auth.
 #   metrics-auth: true       # Applies to the separate --metrics-listen endpoint.
+#   ui-directory: /usr/share/xgateway/ui  # TCP-only Web UI; null disables it.
 #   tokens:
 #     - name: administrator
 #       role: admin

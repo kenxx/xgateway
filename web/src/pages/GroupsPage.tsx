@@ -1,0 +1,379 @@
+import { useMemo, useState } from 'react';
+import { Activity, Check, ChevronRight, Layers3, RefreshCw, RotateCcw } from 'lucide-react';
+import type { Group, Query } from '../api/types';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Field,
+  Input,
+  MetaLine,
+  PageHeader,
+  Pagination,
+  Select,
+} from '../components';
+import { useGateway } from '../hooks/useGateway';
+import { useCollection } from '../hooks/useQuery';
+import HealthcheckResults from './HealthcheckResults';
+import { trafficTime, type HealthcheckResult } from './trafficUtils';
+
+const typeLabels: Record<Group['type'], string> = {
+  select: '手动选择',
+  auto: '自动测速',
+  fallback: '故障转移',
+  lb: '负载均衡',
+};
+const resolutionLabels: Record<Group['resolution']['status'], string> = {
+  determined: '已确定节点',
+  indeterminate: '按新连接分配',
+  unavailable: '当前不可用',
+  not_applicable: '无需节点',
+};
+
+export default function GroupsPage() {
+  const { connection, execute } = useGateway();
+  const [status, setStatus] = useState('active');
+  const [type, setType] = useState('');
+  const [name, setName] = useState('');
+  const [appliedName, setAppliedName] = useState('');
+  const query = useMemo<Query>(
+    () => ({ status, type: type || undefined, name: appliedName || undefined, limit: 30 }),
+    [status, type, appliedName],
+  );
+  const collection = useCollection<Group>('/groups', query, {
+    eventFamilies: ['selection', 'config', 'health', 'node'],
+  });
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState('');
+  const [checks, setChecks] = useState<HealthcheckResult | null>(null);
+  const [checkedGroup, setCheckedGroup] = useState('');
+  const data = collection.data;
+  const isAdmin = connection.role === 'admin';
+
+  async function act(group: Group, action: 'select' | 'reset' | 'check') {
+    if (!data || busy || !isAdmin || data.meta.updating || group.status !== 'active') return;
+    if (group.config_generation !== data.meta.config_generation) return;
+    if (action !== 'check' && group.selection_revision == null) return;
+    setBusy(`${group.name}:${action}`);
+    setError(null);
+    setNotice('');
+    try {
+      const path = `/groups/${encodeURIComponent(group.name)}`;
+      if (action === 'check') {
+        const operation = await execute<HealthcheckResult>({
+          method: 'POST',
+          path: `${path}/healthcheck`,
+          body: { expected_generation: data.meta.config_generation },
+        });
+        setChecks(operation.result);
+        setCheckedGroup(group.name);
+      } else if (action === 'reset') {
+        await execute({
+          method: 'DELETE',
+          path: `${path}/selection`,
+          query: {
+            expected_generation: data.meta.config_generation,
+            expected_selection_revision: group.selection_revision,
+          },
+        });
+        setNotice(`已恢复「${group.name}」的配置默认选择。`);
+        setDrafts((current) => {
+          const next = { ...current };
+          delete next[`${group.config_generation}:${group.name}`];
+          return next;
+        });
+      } else {
+        const member =
+          drafts[`${group.config_generation}:${group.name}`] ?? group.selected ?? group.default;
+        if (!member || !group.members.includes(member))
+          throw new Error('请选择当前策略组中的有效成员。');
+        await execute({
+          method: 'PUT',
+          path: `${path}/selection`,
+          body: {
+            member,
+            expected_generation: data.meta.config_generation,
+            expected_selection_revision: group.selection_revision,
+          },
+        });
+        setNotice(`「${group.name}」已选择「${member}」，新连接将使用该选择。`);
+      }
+      await collection.refresh();
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="流量路由"
+        title="策略组"
+        description="查看实际选择与节点解析，控制新建代理连接的出口。"
+        actions={
+          <Button
+            variant="secondary"
+            onClick={() => void collection.refresh()}
+            disabled={collection.loading}
+          >
+            <RefreshCw size={15} />
+            刷新
+          </Button>
+        }
+      />
+      <Card>
+        <form
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[180px_180px_1fr_auto] xl:items-end"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setAppliedName(name.trim());
+          }}
+        >
+          <Field label="生命周期">
+            <Select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="active">当前生效</option>
+              <option value="draining">旧版本排空中</option>
+            </Select>
+          </Field>
+          <Field label="组类型">
+            <Select value={type} onChange={(event) => setType(event.target.value)}>
+              <option value="">全部类型</option>
+              {Object.entries(typeLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="策略组名称" hint="按完整名称精确查询">
+            <Input
+              value={name}
+              placeholder="输入策略组名称"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+          <Button type="submit" variant="secondary">
+            查询
+          </Button>
+        </form>
+      </Card>
+      {!isAdmin && <p className="text-sm text-slate-500">当前为只读账户，可查看策略和状态。</p>}
+      {data?.meta.updating && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          配置正在发布，暂时无法修改选择或启动测速。
+        </div>
+      )}
+      {notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+        >
+          {notice}
+        </div>
+      )}
+      {error != null && (
+        <ErrorState
+          error={error}
+          onRetry={() => {
+            setError(null);
+            void collection.refresh();
+          }}
+        />
+      )}
+      {collection.error != null && (
+        <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
+      )}
+      {collection.snapshotExpired && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          分页快照已过期，请刷新后继续翻页。
+        </p>
+      )}
+      {collection.stale && !collection.snapshotExpired && (
+        <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+          网关已有新的变更。当前页保留原快照，刷新可读取最新选择和健康状态。
+        </p>
+      )}
+      {collection.loading && !data && (
+        <Card>
+          <p className="text-sm text-slate-500">正在读取策略组…</p>
+        </Card>
+      )}
+      {data && data.items.length === 0 && (
+        <Card>
+          <EmptyState
+            title="没有匹配的策略组"
+            description="调整筛选条件，或在服务端配置文件中定义策略组。"
+          />
+        </Card>
+      )}
+      <div className="grid gap-4 2xl:grid-cols-2">
+        {data?.items.map((group) => {
+          const key = `${group.config_generation}:${group.name}`;
+          const writable =
+            isAdmin &&
+            group.status === 'active' &&
+            !data.meta.updating &&
+            group.config_generation === data.meta.config_generation &&
+            !busy;
+          const selectable =
+            writable && group.type === 'select' && group.selection_revision != null;
+          const selected = drafts[key] ?? group.selected ?? group.default ?? '';
+          return (
+            <Card
+              key={key}
+              title={
+                <span className="flex items-center gap-2">
+                  <Layers3 size={17} className="text-indigo-500" />
+                  <span className="break-all">{group.name}</span>
+                </span>
+              }
+              action={
+                <Badge tone={group.status === 'active' ? 'info' : 'warning'}>
+                  {group.status === 'active' ? '生效中' : '排空中'}
+                </Badge>
+              }
+            >
+              <div className="mb-5 flex flex-wrap items-center gap-2">
+                <Badge>{typeLabels[group.type]}</Badge>
+                <span className="text-xs text-slate-500">配置版本 {group.config_generation}</span>
+                {group.listen_port != null && (
+                  <span className="text-xs text-slate-500">监听端口 {group.listen_port}</span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
+                <div>
+                  <p className="text-xs text-slate-500">打开的代理会话</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+                    {group.proxy_sessions_open.toLocaleString('zh-CN')}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">FLOW 缓存观察 · 近似</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+                    {group.flow_observations.count?.toLocaleString('zh-CN') ?? '—'}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 rounded-lg bg-slate-50 p-3">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-slate-500">当前解析</span>
+                  <ChevronRight size={13} className="text-slate-400" />
+                  <span className="font-medium text-slate-900">
+                    {group.resolution.status === 'determined'
+                      ? group.resolution.node
+                      : resolutionLabels[group.resolution.status]}
+                  </span>
+                </div>
+                {group.resolution.status === 'indeterminate' && (
+                  <p className="mt-1.5 break-words text-xs text-slate-500">
+                    候选节点：{group.resolution.candidates.join('、') || '无'}
+                    {group.strategy === 'round-robin'
+                      ? '；由下一条连接的轮询结果决定。'
+                      : '；需要连接来源和目的信息才能确定。'}
+                  </p>
+                )}
+                {group.resolution.status === 'unavailable' && (
+                  <p className="mt-1.5 text-xs text-rose-600">
+                    当前选择无法解析到可用节点，请检查成员健康状态。
+                  </p>
+                )}
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {group.members.map((member) => (
+                  <span
+                    key={member}
+                    className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-1 text-xs ${group.selected === member ? 'border-indigo-200 bg-indigo-50 font-medium text-indigo-700' : 'border-slate-200 text-slate-600'}`}
+                  >
+                    {group.selected === member && <Check size={12} />}
+                    <span className="truncate">{member}</span>
+                  </span>
+                ))}
+              </div>
+              {group.type === 'select' && (
+                <div className="mt-4 space-y-3">
+                  <p className="text-xs text-slate-500">
+                    当前来源：{group.selected_source === 'api' ? 'API 持久选择' : '配置默认'} ·
+                    配置默认：{group.default ?? '—'}
+                  </p>
+                  {isAdmin && group.status === 'active' && (
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Select
+                        aria-label={`选择 ${group.name} 的成员`}
+                        value={selected}
+                        disabled={!selectable}
+                        onChange={(event) =>
+                          setDrafts((current) => ({ ...current, [key]: event.target.value }))
+                        }
+                      >
+                        {group.members.map((member) => (
+                          <option key={member} value={member}>
+                            {member}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button
+                        disabled={!selectable || !group.members.includes(selected)}
+                        onClick={() => void act(group, 'select')}
+                      >
+                        <Check size={14} />
+                        {busy === `${group.name}:select` ? '正在切换…' : '应用选择'}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        disabled={!selectable || group.selected_source !== 'api'}
+                        onClick={() => void act(group, 'reset')}
+                      >
+                        <RotateCcw size={14} />
+                        {busy === `${group.name}:reset` ? '正在恢复…' : '恢复默认'}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <p className="text-xs text-slate-500">
+                  {group.status === 'draining'
+                    ? `排空截止：${trafficTime(group.drain_deadline)}`
+                    : '选择只影响新连接，现有会话保留原出口。'}
+                </p>
+                {isAdmin && group.status === 'active' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!writable}
+                    onClick={() => void act(group, 'check')}
+                  >
+                    <Activity size={14} />
+                    {busy === `${group.name}:check` ? '正在测速…' : '组测速'}
+                  </Button>
+                )}
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      <HealthcheckResults result={checks} title={`「${checkedGroup}」测速结果`} />
+      {data && (
+        <>
+          <Pagination
+            pageIndex={collection.pageIndex}
+            hasNext={Boolean(data.next_cursor) && !collection.snapshotExpired}
+            canPrevious={collection.canPrevious}
+            loading={collection.loading}
+            onNext={() => void collection.next()}
+            onPrevious={() => void collection.previous()}
+            onRefresh={() => void collection.refresh()}
+            snapshot={data.snapshot}
+          />
+          <MetaLine meta={data.meta} />
+        </>
+      )}
+    </div>
+  );
+}

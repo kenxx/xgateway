@@ -22,6 +22,15 @@ pub(super) async fn handle(
     let backend = &transport.app.backend;
     let control = &transport.app.control;
     let snapshots = &transport.app.snapshots;
+    if endpoint == "/auth" {
+        if !query.is_empty() {
+            return Err(invalid("unknown query parameter"));
+        }
+        return Ok(response(
+            json!({"actor":identity.actor,"role":identity.role}),
+            StatusCode::OK,
+        ));
+    }
     if endpoint == "/events" {
         return event_stream(
             transport,

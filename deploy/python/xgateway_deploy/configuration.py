@@ -6,6 +6,7 @@ import socket
 import yaml
 
 from .common import DeploymentError
+from .web import apply_web_config
 
 
 def interface_name(value):
@@ -80,4 +81,5 @@ def build_config(args):
         "api": {"unix-socket": "/run/xgateway/api.sock"},
         "rules": ["MATCH,DIRECT"],
     }
+    config = apply_web_config(config, args)
     return config, yaml.safe_dump(config, sort_keys=False).encode()
