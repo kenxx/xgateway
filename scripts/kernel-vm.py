@@ -173,7 +173,7 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         "export XGATEWAY_EBPF_OBJECT=/app/xgateway-ebpf", "export XGATEWAY_KERNEL_TEST=1",
         "export RUST_BACKTRACE=1", "echo XGATEWAY_GUEST_BEGIN",
         "/app/tests bpf::tests::bpf_kernel_verifier --exact --ignored --nocapture",
-        "/app/tests proxy::tests::privileged_transparent_listener_marks_and_cancellation --exact --ignored --nocapture",
+        "/app/tests proxy::tests::transport::privileged_transparent_listener_marks_and_cancellation --exact --ignored --nocapture",
     ]
     if args.integration_binary:
         commands.append("/app/kernel-flow-tests kernel_packet_path --exact --ignored --nocapture --test-threads=1")
@@ -264,7 +264,7 @@ def main() -> int:
     output = log.read_text(errors="replace")
     print(output)
     required = ["XGATEWAY_GUEST_PASS", "test bpf::tests::bpf_kernel_verifier ... ok",
-        "test proxy::tests::privileged_transparent_listener_marks_and_cancellation ... ok"]
+        "test proxy::tests::transport::privileged_transparent_listener_marks_and_cancellation ... ok"]
     if args.integration_binary:
         required.append("Real TCX packet path passed:")
     if args.daemon:
