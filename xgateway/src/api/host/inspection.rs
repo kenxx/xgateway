@@ -160,7 +160,10 @@ pub(super) fn policy_rule_matches(rule: &Value, config: &Config) -> bool {
             .is_none_or(|mask| numeric_u32(mask) == Some(u32::MAX))
 }
 pub(super) fn local_route_matches(route: &Value) -> bool {
-    route["type"] == "local" && route["dst"] == "default" && route["dev"] == "lo"
+    // `ip -N -j` can emit RTN_LOCAL as a numeric string instead of "local".
+    let local =
+        route["type"] == "local" || numeric_u32(&route["type"]) == Some(u32::from(libc::RTN_LOCAL));
+    local && route["dst"] == "default" && route["dev"] == "lo"
 }
 fn combine(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
     let mut unknown = false;

@@ -49,6 +49,33 @@ setup 非交互执行，并完成：
 
 服务启动前只检查运行时前提，不重新读取并否决当前 YAML，保证 daemon 自身的已验证冻结配置恢复仍能运行。LAN 地址、sysctl、策略路由和独占 `inet xgateway` nftables 表由 daemon 管理，正常停止会按所有权清理；安装脚本不会另写永久 sysctl，也不会修改管理员的防火墙。
 
+### systemd 的 BPF 权限
+
+服务以 root 运行，`CapabilityBoundingSet` 包含网络操作所需的 `CAP_NET_ADMIN`、`CAP_NET_RAW`、`CAP_NET_BIND_SERVICE`，以及：
+
+- `CAP_BPF`：加载 eBPF 程序和管理 map。
+- `CAP_PERFMON`：允许验证器的特权指针检查；缺少时即使 UID 为 0，也可能出现带有 `!root` 的指针运算拒绝。
+- `CAP_SYS_ADMIN`：现有 Aya TCX 查询会按程序 ID 获取 FD，保护程序恢复还需查询关联 map。Linux 6.12 的这些按 ID 获取操作明确要求该能力；仅有 `CAP_BPF`、`CAP_PERFMON` 不够，详见 [内核实现](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/syscall.c#L4357-L4416)。现有 bpffs 中的保护 link pin 不能直接替代程序 FD。
+
+`CAP_SYS_ADMIN` 权限范围较大，是当前按 ID 查询实现的运行要求。服务仍保留 `NoNewPrivileges=yes` 和文件系统限制；root 服务无需另设 `AmbientCapabilities`。bpffs 挂载继续由独立的 `xgateway-bpffs.service` 执行。
+
+对于尚未包含该修复的 `0.0.1`，可在目标机器创建单独的临时 drop-in：
+
+```sh
+sudo install -d -m 0755 /etc/systemd/system/xgateway.service.d
+sudo tee /etc/systemd/system/xgateway.service.d/90-xgateway-bpf-permissions.conf >/dev/null <<'EOF'
+[Service]
+CapabilityBoundingSet=CAP_PERFMON CAP_SYS_ADMIN
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart xgateway
+sudo xgatewayctl GET /system/health
+```
+
+systemd 的多条非取反 `CapabilityBoundingSet` 按并集合并，这会保留包中原有能力，见 [systemd 文档](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#CapabilityBoundingSet=)。配置段和每个配置项必须分别换行。
+
+升级到包含修复的版本后，只删除上述临时文件，再执行 `daemon-reload` 和重启。若此前通过 `systemctl edit` 写在 `override.conf` 中，则审阅后仅移除临时 capability 设置，保留其他配置；不要删除整个 drop-in 目录。
+
 ## 检查、更新与卸载
 
 ```sh
