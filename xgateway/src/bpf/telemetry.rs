@@ -1,10 +1,10 @@
 //! Aggregated counters and observed program, map and attachment metadata.
-use super::{Bpf, MapSample, attachment::link_info, sampling::bounded_sample, schema::map_data};
-use anyhow::{Context, Result};
-use aya::{
-    maps::{PerCpuArray, PerCpuHashMap},
-    programs::{SchedClassifier, TcAttachType},
+use super::{
+    Bpf, MapSample, attachment::link_info, query::ingress_program_ids, sampling::bounded_sample,
+    schema::map_data,
 };
+use anyhow::{Context, Result};
+use aya::maps::{PerCpuArray, PerCpuHashMap};
 use std::path::PathBuf;
 use xgateway_common::{Stats, StatsKey};
 
@@ -33,7 +33,7 @@ impl Bpf {
         let classifier = self.link.as_ref().map(link_info).transpose()?;
         let protection = self.guard_link.as_ref().map(link_info).transpose()?;
         let attached = if let Some(interface) = &self.attached_interface {
-            SchedClassifier::query_tcx(interface, TcAttachType::Ingress)?.1
+            ingress_program_ids(interface)?
         } else {
             Vec::new()
         };
@@ -46,17 +46,6 @@ impl Bpf {
                     tag: format!("{:016x}", info.tag()),
                 });
             }
-        }
-        // On restart the protection program belongs to the previous Ebpf object.
-        if let Some(link) = &protection
-            && !programs.iter().any(|program| program.id == link.prog_id)
-            && let Some(info) = attached.iter().find(|program| program.id() == link.prog_id)
-        {
-            programs.push(BpfProgramMetadata {
-                name: "xgateway_guard".into(),
-                id: info.id(),
-                tag: format!("{:016x}", info.tag()),
-            });
         }
         let mut maps = Vec::new();
         for (name, map) in self.ebpf.maps() {
@@ -83,10 +72,10 @@ impl Bpf {
         Ok(BpfHostMetadata {
             classifier_attached: classifier
                 .as_ref()
-                .is_some_and(|link| attached.iter().any(|program| program.id() == link.prog_id)),
+                .is_some_and(|link| attached.contains(&link.prog_id)),
             protection_attached: protection
                 .as_ref()
-                .is_some_and(|link| attached.iter().any(|program| program.id() == link.prog_id)),
+                .is_some_and(|link| attached.contains(&link.prog_id)),
             classifier_link_id: classifier.as_ref().map(|link| link.id),
             protection_link_id: protection.as_ref().map(|link| link.id),
             protection_pin: self

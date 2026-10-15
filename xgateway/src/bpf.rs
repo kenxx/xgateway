@@ -10,12 +10,15 @@ mod control;
 mod dns;
 mod flows;
 mod lifecycle;
+mod migration;
 mod policy;
 mod protection;
+mod query;
 mod sampling;
 mod schema;
 mod telemetry;
 
+pub use migration::migrate_guardian_pins;
 pub use policy::validate_config;
 pub use sampling::MapSample;
 pub use telemetry::{BpfHostMetadata, BpfMapMetadata, BpfProgramMetadata};

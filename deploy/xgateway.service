@@ -22,9 +22,9 @@ ReadWritePaths=/var/lib/xgateway /run/xgateway /etc/xgateway /sys/fs/bpf
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
-# CAP_PERFMON permits the verifier's privileged pointer checks. Linux 6.12 also
-# requires CAP_SYS_ADMIN for the by-ID program FDs used by Aya's TCX inspection.
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_BPF CAP_NET_BIND_SERVICE CAP_PERFMON CAP_SYS_ADMIN
+# TCX inspection uses IDs only; guardian recovery opens pinned program/link FDs.
+# CAP_PERFMON permits the verifier's privileged pointer checks.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_BPF CAP_NET_BIND_SERVICE CAP_PERFMON
 LimitMEMLOCK=infinity
 Environment=PYTHONDONTWRITEBYTECODE=1
 
