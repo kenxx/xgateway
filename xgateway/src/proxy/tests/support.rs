@@ -404,3 +404,51 @@ impl UdpReplies for BlockedReplies {
         })
     }
 }
+
+pub(super) fn dns_response(request: &[u8]) -> Vec<u8> {
+    let mut response = hickory_proto::op::Message::from_vec(request).unwrap();
+    response.metadata.message_type = hickory_proto::op::MessageType::Response;
+    response.to_vec().unwrap()
+}
+
+pub(super) async fn dns_tcp_echo() -> (SocketAddr, Tasks) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut children = JoinSet::new();
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => {
+                    let (mut stream, _) = accepted.unwrap();
+                    children.spawn(async move {
+                        while let Ok(length) = stream.read_u16().await {
+                            let mut packet = vec![0; usize::from(length)];
+                            if stream.read_exact(&mut packet).await.is_err() { break; }
+                            let response = dns_response(&packet);
+                            if stream.write_u16(response.len() as u16).await.is_err() { break; }
+                            if stream.write_all(&response).await.is_err() { break; }
+                        }
+                    });
+                }
+                Some(_) = children.join_next(), if !children.is_empty() => {}
+            }
+        }
+    });
+    (address, Tasks(vec![task]))
+}
+
+pub(super) async fn dns_udp_echo() -> (SocketAddr, Tasks) {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut packet = [0; 65535];
+        loop {
+            let (length, peer) = socket.recv_from(&mut packet).await.unwrap();
+            socket
+                .send_to(&dns_response(&packet[..length]), peer)
+                .await
+                .unwrap();
+        }
+    });
+    (address, Tasks(vec![task]))
+}

@@ -654,7 +654,9 @@
           "protocol": {
             "enum": [
               "tcp",
-              "udp"
+              "udp",
+              "dot",
+              "doh"
             ]
           },
           "server": {

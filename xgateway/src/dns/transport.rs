@@ -1,7 +1,11 @@
+use super::{
+    DnsEndpoint, DnsProtocol,
+    stream::{BoxDnsIo, DnsStreamPool},
+};
+use crate::config::DnsUpstream;
 use anyhow::{Context, Result, bail};
 use std::{future::Future, net::SocketAddr, pin::Pin, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
     time::timeout,
 };
@@ -9,7 +13,6 @@ use tokio::{
 pub type ExchangeFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
 
 /// `via` is the configured proxy group, independently of the DNS routing target.
-/// Implementations must preserve DNS-over-TCP framing and provide a deadline.
 pub trait DnsTransport: Send + Sync {
     fn exchange<'a>(
         &'a self,
@@ -18,8 +21,6 @@ pub trait DnsTransport: Send + Sync {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a>;
-    /// The default supports DIRECT diagnostics; proxy transports must explicitly
-    /// supply a selection path that does not advance their production scheduler.
     fn exchange_preview<'a>(
         &'a self,
         server: SocketAddr,
@@ -30,22 +31,180 @@ pub trait DnsTransport: Send + Sync {
         if via == "DIRECT" {
             self.exchange(server, via, request, tcp)
         } else {
-            Box::pin(async { anyhow::bail!("diagnostic_transport_unavailable") })
+            Box::pin(async { bail!("diagnostic_transport_unavailable") })
         }
+    }
+    /// Explicit upstream protocols are independent of the downstream socket.
+    /// Legacy implementations remain usable for numeric plain DNS endpoints.
+    fn exchange_server<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        downstream_tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(async move {
+            if !matches!(server.protocol, DnsProtocol::Udp | DnsProtocol::Tcp) {
+                bail!("DNS transport does not support encrypted upstreams")
+            }
+            let address = server
+                .socket_addr()
+                .context("DNS transport requires a numeric upstream")?;
+            self.exchange(
+                address,
+                &upstream.via,
+                request,
+                server.effective_tcp(downstream_tcp),
+            )
+            .await
+        })
+    }
+    fn exchange_server_preview<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        downstream_tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(async move {
+            if !matches!(server.protocol, DnsProtocol::Udp | DnsProtocol::Tcp) {
+                bail!("DNS transport does not support encrypted upstreams")
+            }
+            let address = server
+                .socket_addr()
+                .context("DNS transport requires a numeric upstream")?;
+            self.exchange_preview(
+                address,
+                &upstream.via,
+                request,
+                server.effective_tcp(downstream_tcp),
+            )
+            .await
+        })
+    }
+}
+
+/// A hostname is sent to the SS remote only when no explicit bootstrap exists.
+/// DIRECT never consults the host resolver (which may point back to xgateway).
+#[derive(Clone, Debug)]
+pub(crate) enum DnsDestination {
+    Socket(SocketAddr),
+    Hostname(String, u16),
+}
+pub(crate) fn destinations(
+    server: &DnsEndpoint,
+    upstream: &DnsUpstream,
+) -> Result<Vec<DnsDestination>> {
+    if let Some(address) = server.socket_addr() {
+        return Ok(vec![DnsDestination::Socket(address)]);
+    }
+    if let Some(addresses) = upstream.bootstrap_ips(&server.host) {
+        if addresses.is_empty() {
+            bail!("DNS bootstrap address list is empty")
+        }
+        return Ok(addresses
+            .iter()
+            .map(|ip| DnsDestination::Socket(SocketAddr::new(*ip, server.port)))
+            .collect());
+    }
+    if upstream.via == "DIRECT" {
+        bail!(
+            "DIRECT DNS hostname {} requires bootstrap IP addresses",
+            server.host
+        )
+    }
+    if server.protocol == DnsProtocol::Udp {
+        bail!(
+            "UDP DNS hostname {} requires bootstrap IP addresses",
+            server.host
+        )
+    }
+    Ok(vec![DnsDestination::Hostname(
+        server.host.clone(),
+        server.port,
+    )])
+}
+pub(crate) fn effective_endpoint(server: &DnsEndpoint, downstream_tcp: bool) -> DnsEndpoint {
+    if server.protocol == DnsProtocol::Udp && server.effective_tcp(downstream_tcp) {
+        server.with_tcp()
+    } else {
+        server.clone()
+    }
+}
+pub(crate) fn legacy_upstream(via: &str) -> DnsUpstream {
+    DnsUpstream {
+        name: String::new(),
+        servers: Vec::new(),
+        via: via.into(),
+        bootstrap: Default::default(),
     }
 }
 
 pub struct DirectDnsTransport {
     pub timeout: Duration,
+    pub(crate) streams: DnsStreamPool,
 }
 impl Default for DirectDnsTransport {
     fn default() -> Self {
-        Self {
-            timeout: Duration::from_secs(3),
-        }
+        Self::with_timeout(Duration::from_secs(3))
     }
 }
-
+impl DirectDnsTransport {
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            streams: DnsStreamPool::default(),
+        }
+    }
+    pub(crate) async fn exchange_endpoint(
+        &self,
+        server: &DnsEndpoint,
+        upstream: &DnsUpstream,
+        request: Vec<u8>,
+        downstream_tcp: bool,
+        deadline: Duration,
+    ) -> Result<Vec<u8>> {
+        if upstream.via != "DIRECT" {
+            bail!(
+                "DNS upstream requires proxy group {}; direct transport cannot use it",
+                upstream.via
+            )
+        }
+        let server = effective_endpoint(server, downstream_tcp);
+        let targets = destinations(&server, upstream)?;
+        let mut last = anyhow::anyhow!("DNS upstream has no addresses");
+        // Each explicit bootstrap address gets a bounded attempt, like servers.
+        for target in targets {
+            let DnsDestination::Socket(address) = target else {
+                unreachable!("DIRECT destination is numeric")
+            };
+            let result = timeout(deadline, async {
+                if server.protocol == DnsProtocol::Udp {
+                    exchange_udp(address, &request).await
+                } else {
+                    let key = format!("DIRECT|{server:?}|{address}");
+                    self.streams
+                        .exchange(key, &server, request.clone(), async {
+                            Ok(Box::new(
+                                TcpStream::connect(address)
+                                    .await
+                                    .context("connect DNS upstream")?,
+                            ) as BoxDnsIo)
+                        })
+                        .await
+                }
+            })
+            .await
+            .context("DNS upstream timed out")
+            .and_then(|result| result);
+            match result {
+                Ok(answer) => return Ok(answer),
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
+}
 impl DnsTransport for DirectDnsTransport {
     fn exchange<'a>(
         &'a self,
@@ -55,48 +214,50 @@ impl DnsTransport for DirectDnsTransport {
         tcp: bool,
     ) -> ExchangeFuture<'a> {
         Box::pin(async move {
-            if via != "DIRECT" {
-                bail!("DNS upstream requires proxy group {via}; direct transport cannot use it");
-            }
-            timeout(self.timeout, async move {
-                if tcp {
-                    let mut stream = TcpStream::connect(server)
-                        .await
-                        .context("connect TCP DNS upstream")?;
-                    let length =
-                        u16::try_from(request.len()).context("DNS query exceeds TCP frame size")?;
-                    stream.write_all(&length.to_be_bytes()).await?;
-                    stream.write_all(&request).await?;
-                    let length = stream.read_u16().await?;
-                    if length < 12 {
-                        bail!("upstream TCP DNS frame too short");
-                    }
-                    let mut answer = vec![0; usize::from(length)];
-                    stream.read_exact(&mut answer).await?;
-                    Ok(answer)
-                } else {
-                    let bind = if server.is_ipv4() {
-                        "0.0.0.0:0"
-                    } else {
-                        "[::]:0"
-                    };
-                    let socket = UdpSocket::bind(bind).await?;
-                    socket.connect(server).await?;
-                    socket.send(&request).await?;
-                    let mut answer = vec![0; 65_535];
-                    loop {
-                        let length = socket.recv(&mut answer).await?;
-                        // Ignore delayed/spoofed IDs; the connected socket also
-                        // restricts datagrams to the configured upstream endpoint.
-                        if length >= 12 && request.len() >= 2 && answer[..2] == request[..2] {
-                            answer.truncate(length);
-                            return Ok(answer);
-                        }
-                    }
-                }
-            })
+            self.exchange_endpoint(
+                &DnsEndpoint::parse(&server.to_string())?,
+                &legacy_upstream(via),
+                request,
+                tcp,
+                self.timeout,
+            )
             .await
-            .context("DNS upstream timed out")?
         })
+    }
+    fn exchange_server<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(self.exchange_endpoint(server, upstream, request, tcp, self.timeout))
+    }
+    fn exchange_server_preview<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(self.exchange_endpoint(server, upstream, request, tcp, self.timeout))
+    }
+}
+async fn exchange_udp(server: SocketAddr, request: &[u8]) -> Result<Vec<u8>> {
+    let socket = UdpSocket::bind(if server.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })
+    .await?;
+    socket.connect(server).await?;
+    socket.send(request).await?;
+    let mut answer = vec![0; 65_535];
+    loop {
+        let length = socket.recv(&mut answer).await?;
+        if length >= 12 && request.len() >= 2 && answer[..2] == request[..2] {
+            answer.truncate(length);
+            return Ok(answer);
+        }
     }
 }

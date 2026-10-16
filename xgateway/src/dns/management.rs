@@ -80,7 +80,7 @@ pub struct DnsUpstreamView {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct DnsPreviewAttempt {
-    pub server: SocketAddr,
+    pub server: String,
     pub protocol: &'static str,
     pub via: String,
     pub node: Option<String>,
@@ -315,8 +315,8 @@ impl DnsState {
     pub(crate) async fn exchange_observed(
         &self,
         observation_key: (&str, &str),
-        server: SocketAddr,
-        via: &str,
+        server: &DnsEndpoint,
+        upstream: &crate::config::DnsUpstream,
         request: Vec<u8>,
         tcp: bool,
         expected: &Message,
@@ -333,7 +333,7 @@ impl DnsState {
         }
         let result = self
             .transport
-            .exchange(server, via, request, tcp)
+            .exchange_server(server, upstream, request, tcp)
             .await
             .and_then(|bytes| decode_upstream(&bytes, expected));
         {
@@ -390,22 +390,31 @@ impl DnsState {
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut last = anyhow!("DNS preview upstream has no servers");
             for address in &upstream.servers {
-                let server = parse_server(address)?;
-                match transport
-                    .exchange_preview(server, &upstream.via, packet.clone(), false)
-                    .await
-                    .and_then(|bytes| decode_upstream(&bytes, &request))
-                {
-                    Ok(mut answer) => {
-                        if answer.metadata.truncation {
-                            answer = transport
-                                .exchange_preview(server, &upstream.via, packet.clone(), true)
-                                .await
-                                .and_then(|bytes| decode_upstream(&bytes, &request))?;
-                        }
-                        if answer.metadata.truncation {
-                            bail!("truncated DNS preview answer");
-                        }
+                let server = DnsEndpoint::parse(address)?;
+                let result = async {
+                    let mut answer = transport
+                        .exchange_server_preview(&server, upstream, packet.clone(), false)
+                        .await
+                        .and_then(|bytes| decode_upstream(&bytes, &request))?;
+                    if !server.effective_tcp(false) && answer.metadata.truncation {
+                        answer = transport
+                            .exchange_server_preview(
+                                &server.with_tcp(),
+                                upstream,
+                                packet.clone(),
+                                true,
+                            )
+                            .await
+                            .and_then(|bytes| decode_upstream(&bytes, &request))?;
+                    }
+                    if answer.metadata.truncation {
+                        bail!("truncated DNS preview answer");
+                    }
+                    Ok::<_, anyhow::Error>(answer)
+                }
+                .await;
+                match result {
+                    Ok(answer) => {
                         let mut ips = answer
                             .answers
                             .iter()

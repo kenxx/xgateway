@@ -90,12 +90,35 @@ pub trait NodeSelector: Send + Sync {
             SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
         )
     }
+    fn select_hostname_preview(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        _hostname: &str,
+        port: u16,
+    ) -> Result<SelectedNode> {
+        self.select_preview(
+            group,
+            client,
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        )
+    }
 }
 
 /// Convenient selector for a static group table. Runtime implementations can
 /// atomically load a replacement table and supply a DNS domain to select_node.
 pub struct StaticSelector(pub Arc<GroupManager>);
 impl NodeSelector for StaticSelector {
+    fn select_hostname_preview(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        hostname: &str,
+        port: u16,
+    ) -> Result<SelectedNode> {
+        StaticSelector(Arc::new(self.0.diagnostic_clone()))
+            .select_hostname(group, client, hostname, port)
+    }
     fn select(
         &self,
         group: &str,

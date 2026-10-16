@@ -10,7 +10,7 @@
 - **规则集**：GeoIP/GeoSite protobuf `.dat`、Country MMDB、Clash text/YAML 的 `domain`、`ipcidr`、`classical`。GeoSite 属性按固定版本上游的键存在性语义取交集。远程文件可直连或经指定组下载，先验证再替换缓存；失败使用上一有效版本。不支持 sing-box `.srs` 或 mihomo `.mrs`。
 - **代理组**：嵌套 `select`、`auto`、`fallback`、`lb`，加载时检测环。`lb.strategy` 必填，可选 `consistent-hashing` 或 `round-robin`。API select 选择持久保存，优先于配置 default；切换只影响新连接。
 - **DHCP**：动态池、静态绑定、Offer 保留、续租、Release、Decline、Inform 与 SQLite 恢复。ACK 先落盘；撤销使用稳定 lease ID 和持久地址 guard，与分配/续租/ACK 串行，避免旧租约仍有效时重新分配地址。
-- **DNS**：UDP/TCP 转发、独立上游策略、AAAA 空应答、TTL 缓存、多个 A 记录分别判定。写入 `DNS_IP` 后才回包，透明 UDP 回复保持原 DNS 服务器源地址。主动规则预览使用独立解析与调度状态。
+- **DNS**：UDP/TCP 客户端监听，支持 UDP、TCP、DoH、DoT 上游及独立代理策略、AAAA 空应答、TTL 缓存、多个 A 记录分别判定。上游协议可独立于客户端协议选择，TCP/TLS/HTTPS 连接可复用。写入 `DNS_IP` 后才回包，透明 UDP 回复保持原 DNS 服务器源地址。主动规则预览使用独立解析与调度状态。
 - **SS2022**：三个 `2022-blake3-*` cipher，实际加密 TCP/UDP、透明监听、原目的地址恢复、UDP 会话粘滞、重放窗口和回包 socket 缓存。TCP 支持服务器先发数据及半关闭。
 - **连接固定与终止**：FLOW 保存首包目标及规则 generation/index；代理 session 有独立实例 ID。终止按 incarnation 条件清理，TCP 先安装保护再关闭，UDP 仅取消指定 association。
 - **统一热更新**：API、配置文件监控、SIGHUP 与 provider 定时更新共用候选/提交管线。冻结输入、检查版本并合并最新有效 override；先写持久意图，再发布并确认。结构变化报告 `restart_required`。
@@ -108,6 +108,50 @@ sudo target/release/xgatewayd -c /etc/xgateway/config.yaml \
 
 正常退出卸载普通 classifier，关闭服务并清理所属路由/nftables；最小 TCP 保护 hook 和保护 map 保持 pin。同一内核启动周期内，旧代理 TCP 包在停止、崩溃、重启的间隙继续受保护，不回落 DIRECT。恢复判定继续允许未标记 DIRECT TCP。整机重启不保留这些 TCP session。
 
+### DNS 上游协议
+
+`dns.upstreams[].servers` 支持以下地址。显式指定协议后，客户端发来 UDP 查询也可以通过 TCP、DoH 或 DoT 请求上游；客户端连接方式不决定上游协议。
+
+| 地址示例 | 上游协议 | 默认端口 | 经代理时使用 |
+| --- | --- | --- | --- |
+| `udp://223.5.5.5:53` | DNS over UDP | 53 | SS UDP |
+| `tcp://1.1.1.1:53` | DNS over TCP | 53 | SS TCP |
+| `tls://dns.google:853` | DNS over TLS（DoT） | 853 | SS TCP |
+| `https://cloudflare-dns.com/dns-query` | DNS over HTTPS（DoH） | 443 | SS TCP |
+
+保留裸 IP 写法，例如 `1.1.1.1`：UDP 客户端使用 UDP 上游，TCP 客户端使用 TCP 上游，与旧配置行为一致。要在 SS UDP 不稳定时强制使用 TCP，可配置：
+
+```yaml
+dns:
+  listen-port: 53
+  grace: 60s
+  upstreams:
+    - name: cn
+      servers: [udp://223.5.5.5:53, udp://119.29.29.29:53]
+      via: DIRECT
+    - name: global
+      servers: [tcp://1.1.1.1:53, tcp://8.8.8.8:53]
+      via: proxy
+  default-upstream: global
+```
+
+`via` 为 `DIRECT` 或配置中精确匹配的代理组名，适用于全部上游协议。通过组发起的 DNS 请求及其 TLS/HTTPS 连接都经过 SS；代理失败不会转为直连。服务器按配置顺序尝试，超时或失败后尝试下一台。UDP 收到截断响应（TC=1）时重试同一服务器的 TCP；UDP 超时本身不会隐式切换为 TCP。
+
+DoH、DoT 使用随程序内置的 Mozilla 根证书集合校验证书；当前不支持自定义 CA。域名上游可以配置每个 upstream 独立的 `bootstrap` 地址映射，连接这些 IP，同时保留原始域名用于 TLS SNI、证书校验和 HTTP Host：
+
+```yaml
+- name: encrypted
+  servers:
+    - https://cloudflare-dns.com/dns-query
+    - tls://dns.google:853
+  bootstrap:
+    cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
+    dns.google: [8.8.8.8, 8.8.4.4]
+  via: DIRECT
+```
+
+`via: DIRECT` 的所有域名上游，以及任何 `via` 下的 UDP 域名上游，都必须提供 `bootstrap`，避免循环解析并确保 UDP 响应来源可验证。经代理的 TCP、DoH、DoT 上游未提供 bootstrap 时，域名交给 SS 服务端解析；提供后通过同一个代理组连接映射的 IP，不会另外向本地 DNS 发起引导查询。bootstrap 值是地址清单，不是另一组 DNS 服务器 URL。
+
 ## 管理 API 与 CLI
 
 没有 `api` 配置时管理 API 关闭。加入 `api: {}` 即启用默认 `/run/xgateway/api.sock`，权限 0600；检查 `SO_PEERCRED`，只有 root 获得 admin 身份。TCP 默认关闭，可显式配置 IPv4 `listen`。
@@ -132,7 +176,7 @@ sudo target/release/xgatewayctl --url http://127.0.0.1:9091 \
 target/release/xgatewayctl openapi > docs/openapi.json
 ```
 
-Linux 运行 daemon 和 `xgatewayctl` 需安装 `ca-certificates`。HTTPS 请求通过系统信任库验证服务器证书，内部 CA 需加入系统信任库。
+Linux 运行 daemon 和 `xgatewayctl` 需安装 `ca-certificates`。管理 CLI 的 HTTPS 请求通过系统信任库验证服务器证书，内部 CA 需加入系统信任库。DNS 的 DoH/DoT 使用内置根证书，见上文。
 
 写配置后调用 validate，检查 `result` 中的差异和 `restart_required`，再将候选 ID 与基准 generation 传给 `/config/reload`。select PUT/DELETE 同样带页面读到的配置 generation 和 selection revision。完整请求示例见 [API 文档](docs/api-v0.2.md)。
 

@@ -1,5 +1,6 @@
 //! Validation by responsibility; no host networking is changed here.
 use super::types::*;
+use crate::dns::{DnsEndpoint, DnsProtocol, normalize_dns_host};
 use anyhow::{Context, Result, bail};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -208,19 +209,7 @@ impl Config {
             {
                 bail!("invalid DNS upstream")
             }
-            for server in &upstream.servers {
-                if server.parse::<Ipv4Addr>().is_err()
-                    && server.parse::<std::net::SocketAddrV4>().is_err()
-                {
-                    bail!("DNS upstream server must be an IPv4 address (optionally :port)")
-                }
-                if server
-                    .parse::<std::net::SocketAddrV4>()
-                    .is_ok_and(|a| a.port() == 0)
-                {
-                    bail!("DNS upstream port must be nonzero")
-                }
-            }
+            upstream.validate_servers()?;
         }
         if !upstreams.contains(self.dns.default_upstream.as_str())
             || self
@@ -327,5 +316,55 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+impl DnsUpstream {
+    /// Validate all configured endpoints before publishing a DNS snapshot.
+    pub fn validate_servers(&self) -> Result<()> {
+        if self.servers.is_empty() {
+            bail!("DNS upstream {} has no servers", self.name);
+        }
+        let mut bootstrap_names = BTreeSet::new();
+        for (host, addresses) in &self.bootstrap {
+            let normalized = normalize_dns_host(host)
+                .with_context(|| format!("invalid DNS bootstrap hostname in {}", self.name))?;
+            if addresses.is_empty() || !bootstrap_names.insert(normalized) {
+                bail!("DNS bootstrap entries need distinct hostnames and nonempty IP lists");
+            }
+        }
+        for server in &self.servers {
+            let endpoint = DnsEndpoint::parse(server)
+                .with_context(|| format!("invalid DNS upstream server in {}", self.name))?;
+            if endpoint.protocol == DnsProtocol::Udp
+                && endpoint.socket_addr().is_none()
+                && self.bootstrap_ips(&endpoint.host).is_none()
+            {
+                bail!(
+                    "UDP DNS upstream {} needs bootstrap addresses for {}; UDP reply matching requires a fixed numeric destination",
+                    self.name,
+                    endpoint.host
+                );
+            }
+            if self.via == "DIRECT"
+                && endpoint.socket_addr().is_none()
+                && self.bootstrap_ips(&endpoint.host).is_none()
+            {
+                bail!(
+                    "DIRECT DNS upstream {} needs bootstrap addresses for {}",
+                    self.name,
+                    endpoint.host
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn bootstrap_ips(&self, host: &str) -> Option<&[std::net::IpAddr]> {
+        let normalized = normalize_dns_host(host).ok()?;
+        self.bootstrap.iter().find_map(|(name, addresses)| {
+            (normalize_dns_host(name).ok().as_deref() == Some(normalized.as_str()))
+                .then_some(addresses.as_slice())
+        })
     }
 }

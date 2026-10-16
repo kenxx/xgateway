@@ -7,8 +7,8 @@ async fn group_dns_preview_uses_real_ss_without_advancing_live_round_robin_or_he
     let nodes = [first.config.clone(), second.config.clone()];
     let manager =
         Arc::new(GroupManager::new(&groups(&nodes, LbStrategy::RoundRobin), &nodes).unwrap());
-    let (tcp_destination, _tcp) = tcp_echo().await;
-    let (udp_destination, _udp) = udp_echo().await;
+    let (tcp_destination, _tcp) = dns_tcp_echo().await;
+    let (udp_destination, _udp) = dns_udp_echo().await;
     // Advance the live scheduler once. A diagnostic copy should start at the
     // captured second candidate and leave this next live choice untouched.
     assert_eq!(
@@ -28,7 +28,7 @@ async fn group_dns_preview_uses_real_ss_without_advancing_live_round_robin_or_he
             dns.exchange_preview(server, "proxy", query.clone(), tcp)
                 .await
                 .unwrap(),
-            query
+            dns_response(&query)
         );
     }
     let (attempts, truncated) = dns.preview_trace();
@@ -45,12 +45,12 @@ async fn group_dns_preview_uses_real_ss_without_advancing_live_round_robin_or_he
         );
     }
     assert_eq!(
-        (attempts[0].server, attempts[0].protocol),
-        (tcp_destination, "tcp")
+        (attempts[0].server.as_str(), attempts[0].protocol),
+        (tcp_destination.to_string().as_str(), "tcp")
     );
     assert_eq!(
-        (attempts[1].server, attempts[1].protocol),
-        (udp_destination, "udp")
+        (attempts[1].server.as_str(), attempts[1].protocol),
+        (udp_destination.to_string().as_str(), "udp")
     );
     let serialized = serde_json::to_string(&attempts).unwrap();
     assert!(!serialized.contains(&second.config.password));
@@ -123,20 +123,20 @@ async fn recording_dns_transport_records_direct_diagnostics_and_excludes_busines
     let manager =
         Arc::new(GroupManager::new(&groups(&nodes, LbStrategy::RoundRobin), &nodes).unwrap());
     let dns = ProxyDnsTransport::new_recording(Arc::new(StaticSelector(manager)));
-    let (server, _echo) = tcp_echo().await;
+    let (server, _echo) = dns_tcp_echo().await;
     let query = vec![1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     assert_eq!(
         dns.exchange(server, "DIRECT", query.clone(), true)
             .await
             .unwrap(),
-        query
+        dns_response(&query)
     );
     assert!(dns.preview_trace().0.is_empty());
     assert_eq!(
         dns.exchange_preview(server, "DIRECT", query.clone(), true)
             .await
             .unwrap(),
-        query
+        dns_response(&query)
     );
     let (attempts, truncated) = dns.preview_trace();
     assert!(!truncated);

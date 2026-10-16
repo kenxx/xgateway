@@ -144,6 +144,39 @@ export default function DnsPage() {
           </button>
         ))}
       </div>
+      {tab === 'upstreams' && (
+        <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+          <summary className="cursor-pointer font-medium text-slate-800">
+            上游协议与配置
+          </summary>
+          <div className="mt-3 space-y-3 leading-6">
+            <p>
+              servers 支持 udp://、tcp://、tls://（DoT）和 https://（DoH）。显式指定协议后，
+              UDP 客户端也可使用 TCP、DoT 或 DoH 上游。裸 IP 保持兼容行为，上游 UDP/TCP
+              跟随客户端。
+            </p>
+            <pre className="overflow-x-auto rounded-lg bg-slate-50 p-3 font-mono text-xs leading-6 text-slate-700">
+              {`- name: global
+  servers:
+    - tcp://1.1.1.1:53
+    - https://cloudflare-dns.com/dns-query
+  via: proxy`}
+            </pre>
+            <p>
+              via 填 DIRECT 或已配置的代理组名。UDP 使用 SS UDP，TCP、DoT 和 DoH 使用 SS TCP。
+              名称区分大小写，失败后按配置顺序尝试下一服务器。
+            </p>
+            <p>
+              DIRECT 域名上游及所有 UDP 域名上游需配置 bootstrap，例如 cloudflare-dns.com:
+              [1.1.1.1]。经代理的 TCP、DoH、DoT 上游没有 bootstrap 时由 SS 服务端解析域名。
+              TLS 使用内置 Mozilla 根证书校验原始域名的证书。
+            </p>
+            <p className="text-xs text-slate-500">
+              在服务器配置文件的 dns.upstreams 中修改，再到“配置管理”校验并提交生效。
+            </p>
+          </div>
+        </details>
+      )}
       <Card
         title={tabs.find((item) => item.key === tab)?.label}
         description={`本次快照共 ${counter(list.data?.total)} 条记录`}

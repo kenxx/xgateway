@@ -37,6 +37,7 @@ jobs:
               - 'xgateway/**'
               - 'xgateway-common/**'
               - 'xgateway-ebpf/**'
+              - 'vendor/**'
               - 'scripts/**'
               - 'deploy/**'
               - 'config.example.yaml'
@@ -76,6 +77,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: SS2022 header-only padding regression
+        run: cargo test -p shadowsocks --lib --locked relay::tests::header_only_padding_has_nonzero_minimum
       - run: cargo test --workspace --all-targets --locked
       - run: cargo build -p xgateway --bins --locked
       - run: rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
