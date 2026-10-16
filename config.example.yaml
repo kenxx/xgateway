@@ -1,100 +1,435 @@
-# Replace interfaces, subnet and SS2022 endpoints/keys before deployment.
+# =============================================================================
+# xgateway 完整配置示例 / 字段参考
+# =============================================================================
+# 本文件对应当前源码；安装 Release 时，请以同版本安装包内的示例为准。
+# 复制到 /etc/xgateway/config.yaml 后，至少修改网卡、LAN 地址、DHCP 地址池、
+# SS2022 服务端地址和密钥。本例的回环代理地址、全零密钥均为占位内容。
+#
+# 阅读约定：
+#   - 标注“必填”的字段没有隐式默认值；示例值不等于程序默认值。
+#   - 可选配置通过 # 注释展示，取消注释前需准备对应文件、节点或凭据。
+#   - YAML 缩进使用空格，同一层级不能重复定义键；未知字段会被拒绝。
+#   - 布尔值用 true / false，不用 yes / no，也不要写成字符串 "true"。
+#   - 时长是字符串，如 50ms、60s、30m、2h、12h、24h；不能写成裸数字。
+#   - 节点、代理组、DNS upstream、provider 是不同对象，引用名称区分大小写。
+#     本例使用小写 proxy；via: Proxy 不会自动匹配名为 proxy 的组。
+#   - 节点密钥属于敏感配置，建议本文件 root:root、0600；API token 单独存文件。
+#
+# 校验：sudo xgatewayd --check -c /etc/xgateway/config.yaml
+#   校验会解析配置、读取本地规则集，并可能按 via 下载远程规则集。
+#   配置了 API token 时还会检查 token 文件，因此通常需要 sudo。
+#   --check 不修改宿主网络；它不能代替网卡、内核能力和真实代理连通性检查。
+#
+# 热更新：配置及本地依赖变更会触发重新加载，也可以向 daemon 发送 SIGHUP，
+# 或使用管理 API 的配置校验/候选提交流程。加载失败保留上一有效配置。
+# 可热更新：节点、组、规则、provider、DHCP 池/租期/绑定、DNS 上游/策略/grace、
+# flow、proxy.block-quic、API tokens。已有连接通常继续使用原来的选择。
+# 需要重启：LAN/WAN 接口、LAN 地址、storage.path、routing、dns.listen-port、
+# proxy.port-base，以及 API 启停/listen/unix-socket/ui-directory/allow-lan/metrics-auth。
+# 涉及接口、地址或路由的变化应先按部署步骤停机重配，再启动服务。
+#
+# 顶层必填：lan、wan、storage、dhcp、dns、rules。
+# 可省略：routing、nodes、groups、flow、proxy、rule-providers、api；各自默认见下文。
+# 当前网关数据面为 IPv4，DHCP 为 DHCPv4；没有 IPv6 网关/RA/DHCPv6 配置。
+# 安装和内核/权限前提见 docs/deployment.md；API 说明见 docs/api-v0.2.md。
+
+# =============================================================================
+# 1. LAN / WAN：网卡与网关地址
+# =============================================================================
 lan:
+  # 必填：接入客户端网络的 Linux 接口，启动时会配置 LAN 地址并拉起该接口。
+  # 接口名需存在且与 WAN 不同；长度 1..15，允许字母、数字及 _ . : -。
+  # PVE 已把 VLAN 交给虚拟交换机处理时，虚拟机内直接填对应网卡即可。
+  # 若使用宿主创建好的 VLAN 子接口，可填 ens19.100；xgateway 不创建 VLAN。
+  # 同一实例服务一个 LAN 接口/网段，没有 vlan-id、trunk 或多 LAN 配置项。
   interface: ens19
+
+  # 必填：网关本机的 IPv4 地址/前缀，不是网段地址。
+  # 例如填 10.88.0.1/24，不填 10.88.0.0/24 或广播地址 10.88.0.255/24。
+  # DHCP 默认网关和客户端 DNS 地址都会指向这里的 10.88.0.1。
   address: 10.88.0.1/24
+
 wan:
+  # 必填：通向上级网络的出口接口，不能与 lan.interface 相同。
+  # WAN 的 IP、默认路由、上级网关及出网连通性由宿主系统/PVE 等先行配置。
+  # 本节没有 address、gateway、DHCP client、PPPoE 或 VLAN 创建选项。
   interface: ens18
+
+# =============================================================================
+# 2. 持久化与策略路由
+# =============================================================================
 storage:
+  # 必填：SQLite 数据库文件，保存 DHCP 租约、手动组选择、管理操作等状态。
+  # 推荐绝对路径；相对路径按 daemon 的工作目录解释，不相对于本 YAML。
+  # 父目录也用于 provider 缓存、配置候选等运行状态，需允许服务写入。
+  # 升级时保留数据库；不要把运行中的数据库当临时缓存随意删除。
   path: /var/lib/xgateway/xgateway.db
+
 routing:
+  # 整个 routing 可省略，默认 fwmark: 1、table: 100。
+  # 透明代理内部使用的策略路由 mark，必须非 0，且不能与内部组 socket mark 冲突。
+  # 应与本机其他 VPN、代理、防火墙的 mark 规划协调；修改需要重启。
   fwmark: 1
+
+  # 专用路由表编号，必须非 0；不能使用 253/254/255 等系统保留表。
+  # 选用没有被其他服务占用的表；不是上级网关地址，也不是 VLAN 编号。
   table: 100
+
+# =============================================================================
+# 3. DHCPv4：动态池、租期、MAC 固定分配
+# =============================================================================
+# DHCP 是必需服务，没有 enabled 开关；监听 LAN 的 UDP 67。
+# 同一广播域应避免其他 DHCP 服务同时发放相互冲突的地址/网关。
 dhcp:
+  # 必填：[起始 IP, 结束 IP]，包含两个端点，起始不能大于结束。
+  # 地址池必须位于 lan.address 网段内，不能包含网络地址、广播地址或网关。
+  # 设备上手动设置的固定 IP 建议放在池外；服务不会靠 ARP 探测发现这些设备。
   range: [10.88.0.100, 10.88.0.250]
+
+  # 必填：分配给客户端的租期，至少 1 秒，最多 4294967295 秒。
+  # 服务使用整秒；建议写整秒时长。续租 T1 约为租期一半，T2 约为 7/8。
+  # 修改租期不会强迫所有客户端立即重新获取地址，以后续 DHCP 交互为准。
   lease: 12h
+
+  # 可省略，默认 []。这里是“客户端继续使用 DHCP，由服务器固定分配 IP”。
+  # 不是扫描/登记设备自己手动设置的 IP，也不是向设备远程写静态网络配置。
+  # MAC/IP 必须唯一，MAC 不区分大小写，使用带引号的六段十六进制格式。
+  # IP 必须是本 LAN 可用主机地址，可在动态池内或池外；已保留 IP 不发给其他 MAC。
+  # 新绑定不会让已有客户端的旧租约马上失效，应等待续租或在客户端重新获取。
   static:
     - mac: "aa:bb:cc:dd:ee:ff"
       ip: 10.88.0.10
+
+  # 不使用固定分配时可将上面的 static 整段替换为：
+  # static: []
+  # 不要再添加第二个同名 static 键。
+  #
+  # 服务下发 LAN 网关、掩码、广播地址及 DNS=LAN 网关；没有独立的 DHCP DNS/
+  # router/custom-option 配置。手动 IP 设备不发 DHCP，就不会成为 DHCP 租约。
+  # 分配会避开有效租约、Offer 保留、其他 MAC 的绑定、Decline 和撤销保护地址。
+  # 没有发放前 ARP 冲突探测，仍需自行规划手动地址，避免池外规划错误导致冲突。
+
+# =============================================================================
+# 4. DNS：监听、上游协议、bootstrap、独立解析策略
+# =============================================================================
 dns:
+  # 必填：LAN 上接收 DNS 的端口，同时提供 UDP 和 TCP，下游仅监听 IPv4。
+  # 常用 53；不能为 0，不能与 DHCP UDP 67、代理监听区间或 API 监听端口冲突。
+  # 非 53 是内部监听选择；DHCP 只能通告 DNS IP，不能通告自定义 DNS 端口。
+  # 客户端发往 53 的 DNS 可由透明路径交给本服务，不表示 DHCP 能下发其他端口。
   listen-port: 53
+
+  # 必填：A 记录用于数据面分流的保留时间 = DNS TTL + grace；允许 0s。
+  # 仅给 DNS_IP 路由映射加宽限，不增加客户端收到的 TTL，不延长响应缓存，
+  # 也不是查询超时、负缓存时间或“上游失败时继续返回过期答案”的开关。
   grace: 60s
+
+  # 必填且非空：每个条目是一组有名称的 DNS 上游，与代理组名称空间独立。
+  # 每组 name 应唯一，servers 非空，via 必填。policy/default-upstream 引用 name。
+  # 最多 1024 组 upstream，所有 servers 列表合计最多 4096 项。
+  #
+  # servers 支持以下字符串，可在同一列表混合协议：
+  #   udp://223.5.5.5:53                  明确使用 UDP DNS，默认端口 53。
+  #   tcp://1.1.1.1:53                    明确使用 TCP DNS，默认端口 53。
+  #   tls://dns.google:853                DoT，默认端口 853；dot:// 为别名。
+  #   https://cloudflare-dns.com/dns-query DoH，默认端口 443。
+  #   https://dns.google                  未给路径或路径为 / 时，使用 /dns-query。
+  #   223.5.5.5 / 223.5.5.5:53            旧格式，上游跟随客户端使用 UDP/TCP。
+  #   tcp://[2606:4700:4700::1111]:53      IPv6 上游，需宿主/SS 出口能到达。
+  # IPv6 带端口必须加 []。所有端口为 1..65535；URL 不接受 user:pass@、fragment。
+  # UDP/TCP/DoT 不接受路径或 query；DoH 允许路径和 query，仅支持 https://。
+  #
+  # 显式协议与客户端无关：UDP 客户端也可用 TCP/DoH/DoT 上游；TCP 客户端也可用
+  # 显式 UDP 上游。若只是 SS TCP 正常、SS UDP 不稳，可直接选择 tcp:// 上游。
+  # DoH 使用 application/dns-message POST，支持 HTTP/2、HTTP/1.1，不使用 HTTP/3。
+  # DoH 要求 HTTP 200 和正确 Content-Type，不跟随重定向；按 HTTP Age 扣减 TTL。
+  # DoH/DoT 使用内置 Mozilla 根证书，验证原域名/证书；没有跳过校验或自定义 CA 项。
+  # 使用 TLS IP 地址时证书必须覆盖该 IP，通常更适合使用域名 + bootstrap。
+  #
+  # 请求顺序：按 servers 顺序逐个尝试，bootstrap IP 也按列表顺序尝试，
+  # 每个地址尝试通常有 3 秒上限。传输/解析失败再尝试后项，并非并发竞速。
+  # 有效 DNS 响应即结束本轮，包括 SERVFAIL 等 RCODE，不根据 RCODE 自动换服务器。
+  # UDP 收到 TC=1 的截断响应时，才用同一主机/端口重试 TCP；UDP 超时不会隐式
+  # 改用 TCP，可自行在列表后面放 tcp:// 作为下一候选。失败不会绕过 via 直连。
+  # TCP、DoT、DoH 会复用连接；连接按上游/实际节点隔离，空闲约 60 秒回收，
+  # 单个连接池最多保留 128 条空闲连接。这些是实现常量，没有 YAML 调优字段。
   upstreams:
     - name: cn
+      # 国内直连 UDP；这只是本组的名称与示例选择，不会自动识别“国内域名”。
       servers: [udp://223.5.5.5:53, udp://119.29.29.29:53]
       via: DIRECT
+
     - name: global
-      # Explicit TCP also applies to queries received from UDP clients.
+      # 即使客户端用 UDP 查询 xgateway，此处也通过 SS TCP 向上游查询。
       servers: [tcp://1.1.1.1:53, tcp://8.8.8.8:53]
+
+      # 只接受 DIRECT 或现有代理组名称；不能填节点 hk1、REJECT 或组类型 ss2022。
+      # DIRECT 使用宿主出网；proxy 先选该组的实际节点，再经 SS 发出。
+      # UDP DNS 使用 SS UDP；TCP、DoT、DoH 使用 SS TCP，先经 SS 封装发送到节点。
+      # SS 保护 xgateway -> 节点这一段；UDP/TCP DNS 在 SS 出口 -> DNS 上游一段
+      # 仍是明文，DoH/DoT 则另外保留 xgateway 到 DNS 上游的 TLS 加密。
       via: proxy
-    # DoH and DoT are also supported; every connection follows this upstream's via.
-    # DIRECT hostname endpoints and all UDP hostname endpoints require bootstrap.
-    # Proxied TCP/DoH/DoT endpoints can omit it for remote SS hostname resolution.
-    # - name: encrypted
+
+    # 可选：DoH/DoT 直连组。启用后再修改 policy 或 default-upstream 引用它。
+    # 仅启用本条目不会让现有 global 自动切换到它。
+    # - name: encrypted-direct
     #   servers:
     #     - https://cloudflare-dns.com/dns-query
     #     - tls://dns.google:853
+    #   via: DIRECT
     #   bootstrap:
     #     cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
     #     dns.google: [8.8.8.8, 8.8.4.4]
-    #   via: DIRECT
-  # Bare IP servers remain compatible: upstream UDP/TCP follows the client.
-  # First match in selector lexicographic order wins, not YAML order or longest suffix.
+    #
+    # 可选：DoH 经 SS TCP；不配 bootstrap 时，SS 服务端解析 DNS 上游的域名。
+    # - name: encrypted-proxy
+    #   servers:
+    #     - https://cloudflare-dns.com/dns-query
+    #     - tls://dns.google:853
+    #   via: proxy
+    #
+    # 可选：UDP 域名上游也必须提供 bootstrap，即使 via 是 proxy。
+    # - name: udp-hostname
+    #   servers: [udp://dns.google:53]
+    #   via: proxy
+    #   bootstrap:
+    #     dns.google: [8.8.8.8, 8.8.4.4]
+    #
+    # bootstrap 是每个 upstream 内的“域名 -> 实际连接 IP 列表”，不是 DNS 服务器表。
+    # - DIRECT 的所有域名上游必须配置 bootstrap，避免依赖本机 DNS 形成解析循环。
+    # - udp://域名 无论 via 是什么都必须配置 bootstrap，以固定 UDP 回包来源。
+    # - 代理 TCP/DoT/DoH 域名可省略，由 SS 远端解析；配置后仍经同一 via 连接 IP。
+    # - 拨号使用映射 IP，TLS SNI/证书和 DoH Host 仍使用 URL 中的原域名。
+    # - key 不区分大小写，按域名规范化；不能重复定义规范化后相同的 key。
+    # - value 必须是非空 IP 列表，可为 IPv4/IPv6，不能填 udp://、域名或 IP:端口。
+    #   端口来自对应 servers URL；IP 本身的上游无需 bootstrap。
+
+  # 可省略，默认 {}。选择“向哪组 DNS 解析”，不决定解析结果流量走哪个代理组。
+  # 值必须是 upstream.name；这里 example.cn 及其子域名使用 cn，其他使用 global。
+  # 这与下面 rules 的 DIRECT/REJECT/代理组分流是两套独立选择。
+  #
+  # 当前实现按 selector 字符串的字典序检查，首次命中生效，不按 YAML 书写顺序，
+  # 也不自动采用最长后缀。尽量避免相互重叠；需要精确控制时先核对实际匹配结果。
+  # 支持的 selector 示例（替换/补充到同一个 policy 映射中）：
+  #   "example.cn": cn                     本域及全部子域名。
+  #   "+.example.cn": cn                   同上；这里 .example.cn 也包含本域。
+  #   "DOMAIN:login.example.com": global   仅精确域名。
+  #   "DOMAIN-SUFFIX:example.com": global  本域及子域名。
+  #   "DOMAIN-KEYWORD:stream": global      域名包含关键词。
+  #   'DOMAIN-REGEX:^video[0-9]+\.example$': global
+  #   "geosite:cn": cn                     需启用含该分类的 geosite provider。
+  #   "geosite:cn@ads": cn                 需分类内存在对应属性条目。
+  #   "rule-set:local-direct": cn         引用下方 rule-providers 的名称。
+  #   "RULE-SET:local-direct": cn         同上；两种前缀均可，provider 名称区分大小写。
+  # DOMAIN 等前缀也支持对应的全小写拼写；geosite: 使用小写。
+  # rule-set 引用整份 provider 的域名规则，使用已编译索引；混合集合忽略 IP 规则，
+  # 纯 IP 或空集合不命中。只在本 policy 引用时参与 DNS 上游选择；
+  # 仅在路由 rules 中引用 RULE-SET 不改变 DNS 上游。空名称/未知名称校验失败。
+  # 引用 geosite 整份 provider 会包含所有分类；选择单一分类仍使用 geosite:cn。
+  # policy 不支持 *.example.cn 形式；rule-set 内的通配符遵循 provider 文件格式。
+  # 热更新保留响应缓存，需立即按新上游解析已缓存域名时，可在后台清除 DNS 缓存。
   policy:
     "example.cn": cn
-    # Optional: uncomment together with rule-providers.local-direct below and
-    # create rules/direct.txt to use that provider for DNS upstream selection.
-    # "rule-set:local-direct": cn
-    # "RULE-SET:local-direct" is also accepted; provider names are case-sensitive.
-    # Only domain rules match here; IP rules in mixed providers are ignored.
-    # An IP-only provider is valid but never matches a DNS policy.
-    # Unknown or empty provider names are configuration errors.
-    # Reload preserves cached DNS answers; clear the DNS cache to apply a new
-    # upstream choice immediately to already-cached domains.
+
+  # 必填：policy 未命中时使用的 upstream.name，不是代理组名，也不是 servers 地址。
   default-upstream: global
+
+  # DNS 运行行为：
+  # - 当前 IPv4 网关对客户端 AAAA 查询直接返回 NOERROR 空答案，不向上游转发。
+  # - 响应缓存仅在内存中，默认最多 65536 项，按 TTL 老化；重启丢失，
+  #   热更新不会自动清空所有缓存，没有 cache-size/serve-stale 等 YAML 字段。
+  #   改上游后已有缓存可能继续命中至过期，需要立即重查可通过管理 API 清理缓存。
+  # - 即使命中缓存，也会按当前规则重新计算每个 A 地址的分流并写入数据面后回包。
+  # - 多个域名共享一个 IP 时，最新解析到的域名决策可能覆盖之前的 IP 映射；
+  #   后台可观察该冲突，不是每个客户端独立的 Fake-IP，也没有 Fake-IP 配置项。
+  # - rules 的 REJECT 用于流量分流；不等于让 DNS 自动返回 NXDOMAIN 或沉洞 IP。
+
+# =============================================================================
+# 5. SS2022 节点：实际远端服务器，不直接作为 rules/via 的目标
+# =============================================================================
+# nodes 可省略，默认 []。纯直连可用 nodes: []、groups: []、rules: ['MATCH,DIRECT']，
+# 同时把各 DNS upstream 的 via 改成 DIRECT；provider 的 via 也不能再引用已删除组。
+# 节点名与组名共享名称空间：必须非空且全局唯一，不得使用 DIRECT 或 REJECT。
 nodes:
   - name: hk1
+    # 必填：目前只支持 ss2022，不支持旧 SS cipher、VMess、VLESS、Trojan 等节点类型。
     type: ss2022
+
+    # 必填：SS 服务端主机:端口，可为 IPv4、域名或 [IPv6]:端口。
+    # 域名节点自身的连通性/解析也应提前准备；dns.upstreams.bootstrap 只作用于
+    # DNS 上游域名，不是 SS 节点地址的 bootstrap 配置。
+    # 127.0.0.1:8388 仅为可解析的占位地址，部署时替换为真实服务端。
     address: 127.0.0.1:8388
+
+    # 必填，三选一：
+    #   2022-blake3-aes-128-gcm         基础密钥 16 字节，Base64 编码。
+    #   2022-blake3-aes-256-gcm         基础密钥 32 字节，Base64 编码。
+    #   2022-blake3-chacha20-poly1305   基础密钥 32 字节，Base64 编码。
+    # method、密钥与服务端必须一致；TCP 可用不等于同节点 UDP 也可用。
     method: 2022-blake3-aes-256-gcm
+
+    # 必填：SS2022 Base64 密钥，不是普通口令，不是 ss:// 分享链接或 API token。
+    # AES128 可用 openssl rand -base64 16；AES256/ChaCha20 可用 openssl rand -base64 32。
+    # 支持的 identity-key 链由 Shadowsocks 库校验，需按服务端约定填写完整内容。
+    # 本例全零密钥仅展示长度，不能作为生产密钥。
     password: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
   - name: jp1
     type: ss2022
     address: 127.0.0.1:8389
     method: 2022-blake3-aes-256-gcm
     password: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+# =============================================================================
+# 6. 代理组：select / auto / fallback / lb
+# =============================================================================
+# groups 可省略，默认 []。每组 name/type/members 必填；name 与节点名不能重名。
+# members 必须非空且无重复，只能引用已定义节点或组；允许嵌套，不允许循环。
+# DIRECT、REJECT 不是可加入 members 的节点；要直连/拒绝应在 rules 中选择。
+# 最多 64 个活动组。规则与 DNS/provider 的 via 引用组名，组再选择实际节点。
+# 仍在 draining 的旧组也占用有限组 ID，新建组时可能需等待旧组安全退出后释放容量。
+# 新 TCP 连接/新 UDP 会话才重新选择；不是每个包都切节点，已有会话通常保持原节点。
 groups:
   - name: auto
+    # 自动选择健康节点中探测延迟最低的候选，可包含子组。
     type: auto
     members: [hk1, jp1]
+
+    # auto/fallback/lb 可省略 url，默认 http://www.gstatic.com/generate_204。
+    # 支持 HTTP(S)，通过实际 SS 节点的 TCP 出口探测，不是 DIRECT 下载或 ICMP ping。
+    # 记录 HTTP 首字节延迟并检查 200..399 状态；这是 TCP 健康，不验证 SS UDP。
+    # 若此 URL 在某出口被阻断，会影响健康判断，可换为出口均能访问的地址。
     url: http://www.gstatic.com/generate_204
+
+    # auto/fallback/lb 可省略，默认 300s；必须大于 0。
+    # 共享叶子节点按最短 interval 对应组的 URL 合并探测，不会因为属于多个组就
+    # 独立重复探测；给同一节点所属的多个组配置不同 URL，并不等于分别测速。
     interval: 300s
+
+    # 仅 auto 支持，可省略，默认 50ms，允许 0s。
+    # 当前健康节点至少停留约 30 秒，且新候选比它快“超过 tolerance”才切换，
+    # 避免微小抖动反复切换；当前节点不可用时可立即切换。
     tolerance: 50ms
+
   - name: proxy
+    # 手动选择组；每次使用当前选择，不会因为某成员健康变化自行改选其他成员。
     type: select
     members: [auto, hk1, jp1]
+
+    # select 必填，必须是本组 members 的一项；不能给 select 配 url/interval/tolerance。
+    # API 手动选择会持久化，并优先于此 default；保留原成员时修改 YAML default
+    # 不会自动覆盖已保存的手动选择。通过管理接口重置选择后恢复此默认值。
     default: auto
+
   - name: lb
     type: lb
+
+    # lb 必填，只接受 consistent-hashing 或 round-robin，没有隐式默认值。
+    # consistent-hashing：按客户端 IPv4 + 域名（若已知，否则目标 IPv4）稳定选节点；
+    # 不包含源/目标端口，不能理解为每个请求都轮换，也不保证固定比例的出口流量。
+    # round-robin：新选择按健康候选轮询；已有 TCP/UDP 会话仍保持原节点。
     strategy: consistent-hashing
     members: [hk1, jp1]
+    # 未写 url 时使用与 auto 相同的默认探测 URL。
     interval: 300s
+
+  # 可选：按成员顺序选择第一个健康候选，首选恢复后，新选择可回到首选。
+  # fallback 不比较延迟，也不支持 tolerance/strategy/default。
+  # - name: failover
+  #   type: fallback
+  #   members: [hk1, jp1]
+  #   url: https://www.gstatic.com/generate_204
+  #   interval: 300s
+  #
+  # 可选：独立的轮询组。取消注释后可让规则或 via 引用 rr。
+  # - name: rr
+  #   type: lb
+  #   strategy: round-robin
+  #   members: [hk1, jp1]
+  #   url: https://www.gstatic.com/generate_204
+  #   interval: 300s
+  #
+  # 健康状态按实际节点共享：初始尚未探测时视为可用，连续失败约 3 次标为不可用；
+  # 不可用节点使用恢复探测/退避。单独一个 select 组本身不建立周期探测调度。
+  # 没有可用节点或选择失败时返回失败，不会自动降级为 DIRECT。
+
+# =============================================================================
+# 7. 连接状态、组退场与透明代理监听
+# =============================================================================
 flow:
+  # 整个 flow 可省略；三个字段都必须是正时长，单个字段也可省略使用默认。
+  # 默认 2h：内核 TCP FLOW 状态的空闲过期时间，不承诺在此时强制关闭应用 TCP。
+  # 长连接的选择固定、内核 FLOW 缓存与实际代理 socket 不是同一层状态。
   tcp-idle: 2h
+
+  # 默认 180s：UDP 客户端无活动时的会话空闲时间。
+  # 上游不断推送回复不会无限延长一个不再发送数据的客户端会话。
   udp-idle: 180s
+
+  # 默认 24h：删除/替换旧组后的退场管理时长；让旧会话先使用旧组继续运行。
+  # 到期后尝试安全清理，具体关闭仍受保护能力/在途操作影响，不是硬性截止承诺。
   group-drain-max: 24h
+
 proxy:
+  # 整个 proxy 可省略；默认 port-base: 7890、block-quic: true。
+  # 内部透明代理 TCP/UDP 监听的端口基数，保留 [port-base, port-base + 63] 区间。
+  # 必须为 1..65472，避开 DHCP 67、DNS/API 和宿主已有服务；修改需要重启。
+  # 实际监听端口依据内部组 ID 分配，不按 YAML 数组下标；不要依赖某组永远是 7890。
+  # 这些不是给终端手动填写的 HTTP/SOCKS 代理端口，也没有 SOCKS 认证配置。
   port-base: 7890
+
+  # 默认 true：丢弃“最终选择代理”的目标 UDP/443，常用于促使应用尝试 TCP。
+  # 判断基于 UDP 目的端口，不做 QUIC 内容识别；同端口的其他 UDP 也可能受影响。
+  # DIRECT 流量不受本开关影响；false 仅解除这项阻断，不保证 SS UDP 本身可用。
   block-quic: true
-# Management API is optional; omitting this section disables it.
-# api: {} enables only the default root-only Unix socket, with TCP off.
-# To enable TCP, create root-owned 0600 token files containing random ASCII
-# tokens generated from at least 32 random bytes; do not put tokens in YAML.
+
+# =============================================================================
+# 8. 可选管理 API / Web 后台 / Token / Prometheus
+# =============================================================================
+# 不写 api：管理 API 禁用；api: {}：只启用默认 Unix socket，TCP 关闭。
+# Web UI 由 xgatewayd 托管，但需要 api.listen；只配置 ui-directory 不会打开 TCP。
+# 后台没有默认用户名/密码，使用下方 token 文件内容作为 Bearer token 登录。
+# 取消注释前创建文件，例如（在目标机器上操作）：
+#   sudo install -d -o root -g root -m 0700 /etc/xgateway/tokens
+#   sudo install -o root -g root -m 0600 /dev/null /etc/xgateway/tokens/admin
+#   openssl rand -hex 32 | sudo tee /etc/xgateway/tokens/admin >/dev/null
+# read token 另生成一份，不能与 admin token 相同；没有使用的条目不要启用。
+#
 # api:
+#   # 默认 /run/xgateway/api.sock；必须绝对路径，socket 权限 0600。
+#   # Unix socket 按 SO_PEERCRED 检查本机 UID 0，并授予 admin，无需 Bearer token。
 #   unix-socket: /run/xgateway/api.sock
+#
+#   # 默认 null，即 TCP 关闭。这里是 IPv4 IP:端口，不接受域名或 IPv6。
+#   # 设置 TCP 时 tokens 至少一项，端口不能为 0，也不能与 DNS/代理区间冲突。
+#   # 本例只在网关本机监听，可用 SSH 隧道：
+#   #   ssh -N -L 9091:127.0.0.1:9091 root@网关管理地址
+#   # 随后在电脑访问 http://127.0.0.1:9091/。
+#   # API 自身提供 HTTP，没有 TLS 证书字段；远程 HTTPS 可由反向代理终止 TLS。
 #   listen: 127.0.0.1:9091
-#   allow-lan: false          # LAN/wildcard listen requires true, plus Bearer auth.
-#   metrics-auth: true       # Applies to the separate --metrics-listen endpoint.
-#   ui-directory: /usr/share/xgateway/ui  # TCP-only Web UI; null disables it.
+#
+#   # 默认 false。监听 LAN 网段地址或 0.0.0.0 必须显式 true，仍需 Bearer 认证。
+#   # true 是允许 LAN 访问管理接口，不是认证开关，也不自动选择 listen 地址。
+#   allow-lan: false
+#
+#   # 默认 /usr/share/xgateway/ui；必须是不含 .. 路径段的绝对路径。
+#   # .deb 自带构建后的静态文件，服务器不需要 pnpm/Node.js；设 null 可关闭托管。
+#   # 页面外壳/静态资源可公开读取，数据和管理操作仍受 API 认证及角色控制。
+#   ui-directory: /usr/share/xgateway/ui
+#
+#   # 默认 true：控制独立 --metrics-listen 监听器是否需要 API token。
+#   # 它不创建 Prometheus 端口；需另给 daemon 参数，如 --metrics-listen 127.0.0.1:9092。
+#   # 独立监听器提供 /metrics，不是 /api/v1/metrics；此开关不改变管理 API 的认证。
+#   # 未启用 api 却设置独立 --metrics-listen 时，该独立出口没有 API token 认证。
+#   metrics-auth: true
+#
+#   # 默认 []。name 唯一，1..128 字符，只允许 ASCII 字母/数字/下划线/点/横线。
+#   # role 只接受 read / admin：read 查看状态；admin 执行配置/选择/清理/探测等写操作。
+#   # token-file 必须绝对路径、root 拥有的普通文件，不允许符号链接或组/其他用户权限。
+#   # 文件最大 4096 字节，内容为 32..4096 个可见 ASCII 字符，允许末尾 LF/CRLF，
+#   # 不允许中间空白；明显低复杂度占位值会被拒绝。推荐至少 32 随机字节生成的 token。
+#   # API token 值不写入 YAML；SS2022 密钥仍写在上面 nodes.password 中，两者不同。
+#   # token 文件、role、条目可热更新；改 listen 等传输字段则需要重启。
 #   tokens:
 #     - name: administrator
 #       role: admin
@@ -102,23 +437,114 @@ proxy:
 #     - name: dashboard
 #       role: read
 #       token-file: /etc/xgateway/tokens/read
-# Provider paths are relative to this file, not the working directory.
-# A provider is used for DNS selection only when dns.policy explicitly references it.
-# A routing RULE-SET reference below does not select a DNS upstream.
+
+# =============================================================================
+# 9. 可选规则集 provider：格式、来源、更新与缓存
+# =============================================================================
+# rule-providers 可省略，默认 {}。启用以下示例前，准备真实文件/URL。
+# 这里只定义数据源，需在 rules 或 dns.policy 中引用才会影响对应匹配。
+# provider 的 via 只决定规则集“下载”如何出网，不决定规则命中后的流量目标。
+#
+# 每个 provider 的字段：
+#   type      必填：clash / geoip-dat / geosite-dat / mmdb。
+#   behavior  clash 必填：domain / ipcidr / classical；其他类型省略。
+#   path/url  恰好提供一个：本地文件 path，或 HTTP(S) 下载 url，不能同时提供。
+#   interval  可省略，默认 24h，必须为正时长；远程刷新调度，不是本地文件轮询。
+#   via       可省略，默认 DIRECT；也可为现有代理组名，不能是单节点或 REJECT。
+# 名称不能空，不能是 . / .. 或包含 /、反斜线；建议使用简短英文名称。
+# 相对 path 基于本 YAML 的目录，不是 daemon 工作目录；绝对 path 也可以。
+# 单份本地或远程 provider 最大 64 MiB，先解析验证再使用，不接受损坏内容的部分结果。
+#
+# 远程启动/重载下载失败时尝试上一有效缓存；无有效缓存时相关加载失败。
+# 缓存位于 storage.path 父目录的 providers/<provider 名>.rules，后缀不代表文本格式。
+# 周期/手动远程刷新需要完整下载、解析、编译后再应用，失败保留现行规则。
+# 当前调度在任一远程源到期时可能刷新全部远程源，不保证每份源完全独立的节奏。
+# 本地文件依赖变更由文件监控/SIGHUP/配置重载处理，不用远程 provider-update 替代。
+#
 # rule-providers:
 #   local-direct:
 #     type: clash
 #     behavior: domain
 #     path: rules/direct.txt
-#     # Create rules/direct.txt with this Clash YAML payload:
-#     # payload:
-#     #   - '+.example.cn'       # Root domain and every subdomain.
-#     #   - 'exact.example.com' # Only this exact domain.
+#     # domain 内容：纯域名=精确；+.example.cn=本域+子域；.example.cn=仅子域。
+#     # *.example.cn 中 * 仅匹配一层子域，与 dns.policy 的写法不要混用。
+#
+#   local-cidrs:
+#     type: clash
+#     behavior: ipcidr
+#     path: rules/direct-cidrs.txt
+#
+#   local-classical:
+#     type: clash
+#     behavior: classical
+#     path: rules/classical.yaml
+#     # 支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / DOMAIN-REGEX / IP-CIDR / IP-CIDR6。
+#     # 仅 IP-CIDR/IP-CIDR6 可选第三项 no-resolve；合法 IPv6 会校验后跳过。
+#     # 此处每行是 matcher，不写 DIRECT/proxy 等 target；目标由外层 RULE-SET 指定。
+#
 #   geosite:
 #     type: geosite-dat
 #     url: https://example.com/geosite.dat
 #     interval: 24h
 #     via: proxy
+#
+#   geoip:
+#     type: geoip-dat
+#     url: https://example.com/geoip.dat
+#     interval: 24h
+#     via: DIRECT
+#
+#   country:
+#     type: mmdb
+#     path: rules/Country.mmdb
+#     # 使用 country.iso_code 的国家数据库；不是 ASN 数据库。
+#
+# Clash 支持 UTF-8 逐行文本（忽略空行及整行 # 注释）或 payload 字符串列表 YAML，例如：
+#   payload:
+#     - '+.example.cn'
+#     - 'exact.example.org'
+# 这是 provider 文件内容示例，不要把 payload 直接加为 xgateway 顶层字段。
+# 纯文本条目不会自动剥离行尾注释；说明另起一行，避免把注释解析为 matcher 内容。
+# 不支持直接导入整份 Clash 配置，也不支持 sing-box .srs 或 mihomo .mrs。
+# provider 中的 IPv6 CIDR 可按格式校验后跳过，不代表支持 IPv6 数据面；
+# 顶层 rules 没有 IP-CIDR6。GeoIP/GeoSite .dat 使用 v2ray/V2Fly protobuf 格式。
+
+# =============================================================================
+# 10. 有序分流规则：从上到下首次命中，最后必须 MATCH
+# =============================================================================
+# rules 必填且非空，最多 65536 条；MATCH 必须且只能出现在最后一条。
+# 展开 provider 并编译后，IPv4 CIDR 最多 131072 项，大规模规则集也需符合此限制。
+# target 只接受 DIRECT、REJECT 或代理组名；不能直接填 hk1/jp1 等节点名。
+# 同时匹配域名与 IP 时仍以原始规则顺序为准，不按“域名优先”或 CIDR 最长前缀改序。
+# RULE-SET 展开后仍保留外层规则的位置；前面的宽泛规则可能遮住后面的精细规则。
+# 域名规则依赖可用的 DNS 域名归因；直接使用 IP 的连接不能保证命中域名规则。
+#
+# 全部支持的顶层类型/语法示例（按需插入最终 MATCH 之前）：
+#   - DOMAIN,login.example.com,proxy           精确域名，不包括子域名。
+#   - DOMAIN-SUFFIX,example.cn,DIRECT          本域和所有子域，按域名标签边界匹配。
+#   - DOMAIN-KEYWORD,video,proxy               域名任意位置包含关键词。
+#   - 'DOMAIN-REGEX,^ads[0-9]{1,3}\.example$,REJECT'
+#   - IP-CIDR,203.0.113.0/24,proxy             IPv4 网段。
+#   - GEOSITE,cn,DIRECT                       需启用相应 geosite 分类数据。
+#   - GEOSITE,cn@ads@mobile,REJECT             属性要求同时存在，不是任选一个。
+#   - GEOIP,cn,DIRECT                         需启用相应 geoip/mmdb 国家数据。
+#   - RULE-SET,local-direct,DIRECT             引用 provider 名称，不是文件路径。
+#   - MATCH,proxy                            所有未命中流量的最终目标。
+#
+# DOMAIN/后缀/关键词匹配忽略大小写，末尾域名点会规范化；顶层 DOMAIN-SUFFIX 不写 *。
+# DOMAIN-REGEX 使用 Rust regex 语法，默认大小写不敏感；需要整域匹配时自行加 ^ 和 $。
+# YAML 正则建议用单引号，保留反斜线；正则内允许逗号，最后一个逗号之后才是 target。
+# 没有 PROCESS-NAME、DST-PORT、SRC-IP-CIDR、NETWORK、IP-CIDR6 等顶层规则类型，
+# 也没有尾随 no-resolve 参数。不要直接粘贴其他代理软件的完整规则语法。
+#
+# GEOSITE/GEOIP 分类通常为小写；优先从名为 geosite/geoip 的 provider 查找。
+# 未用标准名称时只能有唯一匹配数据源，否则分类来源歧义会报错。
+# geolocation-!cn 等是数据集内的分类名，不是配置语言的取反运算；
+# @ads@mobile 表示两个属性键同时存在，不按属性值判断，也不把 !attr 当作排除。
+# RULE-SET,geosite,... 会引用整份 provider，不是自动选择 cn 分类，通常应用 GEOSITE。
+#
+# 本例先让 example.cn 直连，拒绝 ads.example，再放行常见私网/回环，其余使用 proxy。
+# 若要所有流量直连，可把本节替换成仅一条 MATCH,DIRECT，并同步调整 DNS via/default。
 rules:
   - DOMAIN-SUFFIX,example.cn,DIRECT
   - DOMAIN-SUFFIX,ads.example,REJECT

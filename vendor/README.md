@@ -16,12 +16,13 @@ Upstream source commit: `ab388c7466d21f979430e33cc9ef10e22fb05955`, path
 Published crate archive SHA-256:
 `e2065b026dbe4f47048eca384adf07f693bf901050d80abd3adb7b2422709b2d`.
 
-The only production patch is in `src/relay/mod.rs`: header-only SS2022 TCP
+## Local patches
+
+In `src/relay/mod.rs`, header-only SS2022 TCP
 requests draw padding from **1..=900**, replacing upstream's **0..=900**.
 SIP022 requires padding when no application payload accompanies the header;
 upstream's server correctly rejects the zero-padding outcome, causing intermittent
-connection failures. Nonempty payload handling, encryption, authentication,
-replay protection, and the remainder of the upstream source are unchanged.
+connection failures.
 The shared helper also supplies padding for empty UDP payloads; the nonzero
 range remains valid for those packets.
 
@@ -30,8 +31,21 @@ with a deterministic RNG, rather than relying on random test repetitions. The
 test `relay::tests::header_only_padding_has_nonzero_minimum` fails with the
 original zero-inclusive range.
 
+In `src/relay/tcprelay/aead_2022.rs`, the encrypted writer retains each pending
+frame's original plaintext length. Tokio's copy routines can append more
+plaintext to the same buffer after a write returns `Pending`. Upstream finishes
+sending the previously encrypted frame but reports the current input length,
+silently consuming the appended bytes without sending them. The patched writer
+reports only the saved plaintext length, so the caller submits the remaining
+bytes in the next write. This applies to all three SS2022 ciphers and to both
+header and subsequent data frames. It prevents byte loss that can corrupt an
+inner TLS stream during uploads under backpressure.
+
+Ciphertext construction, authentication, nonce handling, replay protection,
+and the SS2022 wire format are unchanged.
+
 The workspace uses `[patch.crates-io]` to apply this copy. Remove the patch and
-vendored crate after an upstream release provides the same fix.
+vendored crate after an upstream release provides both fixes.
 
 Run the padding regression with the workspace dependency graph:
 
