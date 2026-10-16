@@ -38,8 +38,18 @@ dns:
     #     dns.google: [8.8.8.8, 8.8.4.4]
     #   via: DIRECT
   # Bare IP servers remain compatible: upstream UDP/TCP follows the client.
+  # First match in selector lexicographic order wins, not YAML order or longest suffix.
   policy:
     "example.cn": cn
+    # Optional: uncomment together with rule-providers.local-direct below and
+    # create rules/direct.txt to use that provider for DNS upstream selection.
+    # "rule-set:local-direct": cn
+    # "RULE-SET:local-direct" is also accepted; provider names are case-sensitive.
+    # Only domain rules match here; IP rules in mixed providers are ignored.
+    # An IP-only provider is valid but never matches a DNS policy.
+    # Unknown or empty provider names are configuration errors.
+    # Reload preserves cached DNS answers; clear the DNS cache to apply a new
+    # upstream choice immediately to already-cached domains.
   default-upstream: global
 nodes:
   - name: hk1
@@ -93,11 +103,17 @@ proxy:
 #       role: read
 #       token-file: /etc/xgateway/tokens/read
 # Provider paths are relative to this file, not the working directory.
+# A provider is used for DNS selection only when dns.policy explicitly references it.
+# A routing RULE-SET reference below does not select a DNS upstream.
 # rule-providers:
 #   local-direct:
 #     type: clash
 #     behavior: domain
 #     path: rules/direct.txt
+#     # Create rules/direct.txt with this Clash YAML payload:
+#     # payload:
+#     #   - '+.example.cn'       # Root domain and every subdomain.
+#     #   - 'exact.example.com' # Only this exact domain.
 #   geosite:
 #     type: geosite-dat
 #     url: https://example.com/geosite.dat

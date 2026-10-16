@@ -159,7 +159,8 @@ pub fn domain_matches(
     Ok(DomainSelector::compile(pattern, providers)?.matches(domain))
 }
 
-/// A nameserver-policy selector compiled once, including large geosite sets.
+/// A nameserver-policy selector compiled once, including provider and geosite sets.
+/// Only domain matchers participate; IP rules cannot select a DNS upstream.
 #[derive(Debug)]
 pub struct DomainSelector(DomainMatcher);
 
@@ -167,6 +168,18 @@ impl DomainSelector {
     pub fn compile(pattern: &str, providers: &BTreeMap<String, RuleSet>) -> Result<Self> {
         let rules = if let Some(category) = pattern.strip_prefix("geosite:") {
             category_from_providers(providers, category, false)?
+        } else if let Some(name) = pattern
+            .strip_prefix("rule-set:")
+            .or_else(|| pattern.strip_prefix("RULE-SET:"))
+        {
+            if name.is_empty() {
+                bail!("DNS policy rule-set provider name cannot be empty");
+            }
+            providers
+                .get(name)
+                .with_context(|| format!("DNS policy references unknown rule provider {name:?}"))?
+                .rules
+                .clone()
         } else if let Some((kind, value)) = pattern.split_once(':') {
             vec![match kind {
                 "DOMAIN" | "domain" => Matcher::Domain(value.into()),
