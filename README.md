@@ -152,6 +152,35 @@ DoH、DoT 使用随程序内置的 Mozilla 根证书集合校验证书；当前�
 
 `via: DIRECT` 的所有域名上游，以及任何 `via` 下的 UDP 域名上游，都必须提供 `bootstrap`，避免循环解析并确保 UDP 响应来源可验证。经代理的 TCP、DoH、DoT 上游未提供 bootstrap 时，域名交给 SS 服务端解析；提供后通过同一个代理组连接映射的 IP，不会另外向本地 DNS 发起引导查询。bootstrap 值是地址清单，不是另一组 DNS 服务器 URL。
 
+### DNS policy 引用规则集
+
+`dns.policy` 可以通过 `rule-set:provider-name` 或 `RULE-SET:provider-name` 引用 `rule-providers` 中已配置的集合。以下片段加入现有配置后，将该集合命中的域名交给名为 `cn` 的 DNS 上游；未命中时继续匹配其他 policy，最终使用 `default-upstream`：
+
+```yaml
+rule-providers:
+  local-direct:
+    type: clash
+    behavior: domain
+    path: rules/direct.txt
+dns:
+  policy:
+    "rule-set:local-direct": cn
+```
+
+在配置文件旁创建 `rules/direct.txt`，内容为：
+
+```yaml
+payload:
+  - '+.example.cn'
+  - 'exact.example.com'
+```
+
+`+.example.cn` 匹配根域和全部子域；`exact.example.com` 只匹配该域名。provider 名称保留大小写，必须精确匹配；空名称或不存在的名称会导致配置校验失败。混合集合只使用域名、后缀、关键词和正则规则，忽略 IP 规则；只有 IP 的集合可引用，但不会命中 DNS policy。
+
+规则集在加载配置时编译并复用，不会为每次查询读取或下载文件。是否用于 DNS 完全由 `dns.policy` 配置决定；仅在路由 `rules` 中引用 `RULE-SET` 不会改变 DNS 上游。所有 policy 仍按 selector 的字典顺序首匹配，不按 YAML 书写顺序或最长后缀选择。
+
+配置热更新会保留现有 DNS 响应缓存；需要让已缓存的域名立即使用新上游时，应清除 DNS 缓存。
+
 ## 管理 API 与 CLI
 
 没有 `api` 配置时管理 API 关闭。加入 `api: {}` 即启用默认 `/run/xgateway/api.sock`，权限 0600；检查 `SO_PEERCRED`，只有 root 获得 admin 身份。TCP 默认关闭，可显式配置 IPv4 `listen`。

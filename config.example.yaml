@@ -219,8 +219,15 @@ dns:
   #   'DOMAIN-REGEX:^video[0-9]+\.example$': global
   #   "geosite:cn": cn                     需启用含该分类的 geosite provider。
   #   "geosite:cn@ads": cn                 需分类内存在对应属性条目。
+  #   "rule-set:local-direct": cn         引用下方 rule-providers 的名称。
+  #   "RULE-SET:local-direct": cn         同上；两种前缀均可，provider 名称区分大小写。
   # DOMAIN 等前缀也支持对应的全小写拼写；geosite: 使用小写。
-  # 没有 RULE-SET policy selector，也不支持 *.example.cn 形式。
+  # rule-set 引用整份 provider 的域名规则，使用已编译索引；混合集合忽略 IP 规则，
+  # 纯 IP 或空集合不命中。只在本 policy 引用时参与 DNS 上游选择；
+  # 仅在路由 rules 中引用 RULE-SET 不改变 DNS 上游。空名称/未知名称校验失败。
+  # 引用 geosite 整份 provider 会包含所有分类；选择单一分类仍使用 geosite:cn。
+  # policy 不支持 *.example.cn 形式；rule-set 内的通配符遵循 provider 文件格式。
+  # 热更新保留响应缓存，需立即按新上游解析已缓存域名时，可在后台清除 DNS 缓存。
   policy:
     "example.cn": cn
 
