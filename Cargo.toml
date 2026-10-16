@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["xgateway-common", "xgateway", "xgateway-ebpf"]
+exclude = ["vendor/shadowsocks"]
 default-members = ["xgateway-common", "xgateway"]
 
 [workspace.package]
@@ -19,3 +20,6 @@ xgateway-common = { path = "xgateway-common" }
 [profile.release]
 lto = true
 codegen-units = 1
+
+[patch.crates-io]
+shadowsocks = { path = "vendor/shadowsocks" }

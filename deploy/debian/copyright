@@ -14,3 +14,9 @@ Copyright: 2015-2025 V2Fly Community
 License: MIT
  The full vendored license and provenance are installed under
  /usr/share/doc/xgateway/licenses/v2fly-MIT.txt and v2fly-SOURCE.txt.
+
+Files: vendor/shadowsocks/*
+Copyright: shadowsocks-rust contributors
+License: MIT
+ The full license and local patch provenance are installed under
+ /usr/share/doc/xgateway/licenses/shadowsocks-MIT.txt and shadowsocks-SOURCE.txt.

@@ -43,6 +43,8 @@ find "$package/deploy" -type f -exec chmod 0644 {} +
 install -d -m 0755 "$package/licenses"
 install -m 0644 xgateway/proto/v2fly/LICENSE "$package/licenses/v2fly-MIT.txt"
 install -m 0644 xgateway/proto/v2fly/SOURCE "$package/licenses/v2fly-SOURCE.txt"
+install -m 0644 vendor/shadowsocks/LICENSE "$package/licenses/shadowsocks-MIT.txt"
+install -m 0644 vendor/README.md "$package/licenses/shadowsocks-SOURCE.txt"
 for document in docs/*; do
   if [ -f "$document" ]; then
     install -m 0644 "$document" "$package/docs/"

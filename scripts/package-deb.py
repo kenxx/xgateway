@@ -46,6 +46,8 @@ def install_payload(stage, inputs):
     install_file(ROOT / "deploy/debian/copyright", doc / "copyright")
     install_file(ROOT / "xgateway/proto/v2fly/LICENSE", doc / "licenses/v2fly-MIT.txt")
     install_file(ROOT / "xgateway/proto/v2fly/SOURCE", doc / "licenses/v2fly-SOURCE.txt")
+    install_file(ROOT / "vendor/shadowsocks/LICENSE", doc / "licenses/shadowsocks-MIT.txt")
+    install_file(ROOT / "vendor/README.md", doc / "licenses/shadowsocks-SOURCE.txt")
     install_file(ROOT / "config.example.yaml", doc / "config.example.yaml")
     install_file(ROOT / "config.example.yaml", doc / "examples/config.example.yaml")
     if (ROOT / "CHANGELOG.md").is_file():
