@@ -1,12 +1,16 @@
 //! Repair owned TCX links while preserving maps and the pinned guardian.
-use super::{Bpf, schema::map_data};
-use anyhow::{Context, Result, ensure};
+use super::{
+    Bpf,
+    query::{BPF_TCX_INGRESS, ingress_program_ids, program_map_ids},
+    schema::map_data,
+};
+use anyhow::{Context, Result, bail, ensure};
 use aya::programs::{
     MultiProgLink, SchedClassifier, TcAttachType,
     links::{FdLink, LinkOrder, PinnedLink},
     tc::{SchedClassifierLink, TcAttachOptions},
 };
-use std::os::fd::AsRawFd;
+use std::{os::fd::AsRawFd, os::unix::fs::PermissionsExt, path::PathBuf};
 
 impl Bpf {
     pub fn classifier_attached(&self) -> bool {
@@ -17,10 +21,7 @@ impl Bpf {
     }
 
     pub fn udp_termination_supported(&self) -> bool {
-        self.link
-            .as_ref()
-            .and_then(|link| link_info(link).ok())
-            .is_some_and(|info| info.ifindex != 0)
+        self.classifier_attached()
     }
 
     pub fn attach(&mut self, interface: &str) -> Result<()> {
@@ -28,8 +29,8 @@ impl Bpf {
         self.reconcile_attachment(interface)
     }
 
-    /// Repair only owned links, preserving every map. Publish and pin the new
-    /// guardian before replacing the previous pin/reference.
+    /// Validate the previous program through its pin, then atomically update its
+    /// live link. The shared protection maps and TCX slot survive replacement.
     pub fn reconcile_attachment(&mut self, interface: &str) -> Result<()> {
         let name = std::ffi::CString::new(interface)?;
         let ifindex = unsafe { libc::if_nametoindex(name.as_ptr()) };
@@ -49,47 +50,33 @@ impl Bpf {
             let fd: FdLink = PinnedLink::from_pin(&pending)?.into();
             let link: SchedClassifierLink = fd.try_into()?;
             let metadata = link_info(&link)?;
+            validate_guard_link(&metadata, ifindex)?;
             if metadata.ifindex == 0 {
                 std::fs::remove_file(&pending)?;
-                drop(link);
             } else {
                 ensure!(
-                    metadata.ifindex == ifindex,
-                    "pending guardian belongs to another interface"
+                    ingress_program_ids(interface)?.contains(&metadata.prog_id),
+                    "pending guardian is not attached"
                 );
-                let attached = SchedClassifier::query_tcx(interface, TcAttachType::Ingress)?.1;
-                let program = attached
-                    .iter()
-                    .find(|program| program.id() == metadata.prog_id)
-                    .context("pending guardian is not attached")?;
-                ensure!(
-                    program
-                        .map_ids()?
-                        .is_some_and(|ids| ids.contains(&guard_map)),
-                    "pending guardian uses a different protection map"
-                );
+                let program_pin =
+                    self.validate_guard_pin(interface, metadata.prog_id, guard_map)?;
+                self.publish_guard_program_pin(interface, &program_pin)?;
                 std::fs::rename(&pending, &pin).context("publish recovered guardian pin")?;
                 self.guard_link = Some(link);
             }
         }
-        let attached = SchedClassifier::query_tcx(interface, TcAttachType::Ingress)?.1;
+        let attached = ingress_program_ids(interface)?;
         let guardian_live = if let Some(link) = &self.guard_link {
             let metadata = link_info(link)?;
-            ensure!(
-                metadata.ifindex == 0 || metadata.ifindex == ifindex,
-                "guardian belongs to another interface"
-            );
+            validate_guard_link(&metadata, ifindex)?;
             if metadata.ifindex == ifindex {
-                let program = attached
-                    .iter()
-                    .find(|program| program.id() == metadata.prog_id)
-                    .context("guardian attachment is inconsistent")?;
                 ensure!(
-                    program
-                        .map_ids()?
-                        .is_some_and(|ids| ids.contains(&guard_map)),
-                    "guardian refers to a different protection map"
+                    attached.contains(&metadata.prog_id),
+                    "guardian attachment is inconsistent"
                 );
+                let program_pin =
+                    self.validate_guard_pin(interface, metadata.prog_id, guard_map)?;
+                self.publish_guard_program_pin(interface, &program_pin)?;
                 true
             } else {
                 false
@@ -97,15 +84,37 @@ impl Bpf {
         } else {
             false
         };
-        if !guardian_live {
-            let program: &mut SchedClassifier = self
-                .ebpf
-                .program_mut("xgateway_guard")
-                .context("guard program missing")?
-                .try_into()?;
-            if program.info().is_err() {
+        let guard_id = {
+            let program = self.guard_program()?;
+            if program.fd().is_err() {
                 program.load().context("verify TCP protection program")?;
             }
+            program.info()?.id()
+        };
+        if guardian_live {
+            let current_id =
+                link_info(self.guard_link.as_ref().context("guardian missing")?)?.prog_id;
+            if current_id != guard_id {
+                self.stage_guard_program_pin(interface)?;
+                let link = self.guard_link.take().context("guardian missing")?;
+                // Failure closes only this FD; the old link pin keeps protection
+                // alive. Success changes the existing slot without detaching it.
+                let program = self.guard_program()?;
+                let id = program
+                    .attach_to_link(link)
+                    .context("update pinned TCP protection")?;
+                let link = program.take_link(id)?;
+                self.guard_link = Some(link);
+                self.publish_guard_program_pin(
+                    interface,
+                    &self
+                        .guard_pin_root
+                        .join(format!("program-{interface}-pending")),
+                )?;
+            }
+        } else {
+            self.stage_guard_program_pin(interface)?;
+            let program = self.guard_program()?;
             let id = program.attach_with_options(
                 interface,
                 TcAttachType::Ingress,
@@ -115,12 +124,16 @@ impl Bpf {
             let pinned = fd.pin(&pending).context("pin repaired TCP protection")?;
             let fd: FdLink = pinned.into();
             let link: SchedClassifierLink = fd.try_into()?;
-            // Atomic bpffs rename publishes the new pin. If interrupted, the
-            // pending pin survives and the next reconciliation adopts it.
-            std::fs::rename(&pending, &pin).context("publish repaired TCP protection pin")?;
+            self.publish_guard_program_pin(
+                interface,
+                &self
+                    .guard_pin_root
+                    .join(format!("program-{interface}-pending")),
+            )?;
+            std::fs::rename(&pending, &pin).context("publish repaired guardian pin")?;
             self.guard_link = Some(link);
         }
-        let attached = SchedClassifier::query_tcx(interface, TcAttachType::Ingress)?.1;
+        let attached = ingress_program_ids(interface)?;
         let guard_id = link_info(self.guard_link.as_ref().context("guardian missing")?)?.prog_id;
         let classifier_live = if let Some(link) = &self.link {
             let info = link_info(link)?;
@@ -128,10 +141,8 @@ impl Bpf {
                 info.ifindex == 0 || info.ifindex == ifindex,
                 "classifier belongs to another interface"
             );
-            let ordinary = attached
-                .iter()
-                .position(|program| program.id() == info.prog_id);
-            let protection = attached.iter().position(|program| program.id() == guard_id);
+            let ordinary = attached.iter().position(|id| *id == info.prog_id);
+            let protection = attached.iter().position(|id| *id == guard_id);
             info.ifindex == ifindex
                 && ordinary
                     .zip(protection)
@@ -146,7 +157,7 @@ impl Bpf {
                 .program_mut("xgateway_ingress")
                 .context("ingress program missing")?
                 .try_into()?;
-            if program.info().is_err() {
+            if program.fd().is_err() {
                 program.load().context("verify TCP/UDP classifier")?;
             }
             let id = program.attach_with_options(
@@ -165,20 +176,91 @@ impl Bpf {
         Ok(())
     }
 
+    fn guard_program(&mut self) -> Result<&mut SchedClassifier> {
+        Ok(self
+            .ebpf
+            .program_mut("xgateway_guard")
+            .context("guard program missing")?
+            .try_into()?)
+    }
+
+    fn validate_guard_pin(&self, interface: &str, id: u32, guard_map: u32) -> Result<PathBuf> {
+        for name in [
+            format!("program-{interface}"),
+            format!("program-{interface}-pending"),
+        ] {
+            let pin = self.guard_pin_root.join(name);
+            if !pin.exists() {
+                continue;
+            }
+            let program =
+                SchedClassifier::from_pin(&pin).context("open pinned guardian program")?;
+            if program.info()?.id() != id {
+                continue;
+            }
+            ensure!(
+                program_map_ids(&program)?.contains(&guard_map),
+                "pinned guardian refers to a different TCP_GUARD map; preserve existing pins"
+            );
+            return Ok(pin);
+        }
+        bail!(
+            "guardian program pin for {interface} is missing or mismatched; stop xgateway and run xgatewayd --migrate-guardian-pins as root before starting; existing protection was preserved"
+        )
+    }
+
+    fn stage_guard_program_pin(&mut self, interface: &str) -> Result<()> {
+        let staging = self
+            .guard_pin_root
+            .join(format!("staging-guardian-{interface}"));
+        let pending = self
+            .guard_pin_root
+            .join(format!("program-{interface}-pending"));
+        if staging.exists() {
+            std::fs::remove_file(&staging)?;
+        }
+        self.guard_program()?
+            .pin(&staging)
+            .context("pin current guardian program")?;
+        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(staging, pending).context("stage guardian program pin")?;
+        Ok(())
+    }
+
+    fn publish_guard_program_pin(&self, interface: &str, source: &std::path::Path) -> Result<()> {
+        let target = self.guard_pin_root.join(format!("program-{interface}"));
+        if source != target {
+            std::fs::rename(source, target).context("publish guardian program pin")?;
+        }
+        Ok(())
+    }
+
     pub fn detach(&mut self) {
         self.link.take();
     }
 }
 
+pub(super) fn validate_guard_link(info: &LinkMetadata, ifindex: u32) -> Result<()> {
+    ensure!(
+        info.ifindex == 0 || info.ifindex == ifindex,
+        "guardian belongs to another interface"
+    );
+    ensure!(
+        info.attach_type == BPF_TCX_INGRESS,
+        "guardian is not a TCX ingress link"
+    );
+    Ok(())
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub(super) struct LinkMetadata {
-    link_type: u32,
+    pub(super) link_type: u32,
     pub(super) id: u32,
     pub(super) prog_id: u32,
     _pad: u32,
     pub(super) ifindex: u32,
-    attach_type: u32,
+    pub(super) attach_type: u32,
 }
 pub(super) fn link_info(link: &SchedClassifierLink) -> Result<LinkMetadata> {
     #[repr(C)]
@@ -193,6 +275,7 @@ pub(super) fn link_info(link: &SchedClassifierLink) -> Result<LinkMetadata> {
         info_len: std::mem::size_of::<LinkMetadata>() as u32,
         info: (&mut info as *mut LinkMetadata) as u64,
     };
+    // SAFETY: both stack structs remain valid and writable for this syscall.
     ensure!(
         unsafe {
             libc::syscall(

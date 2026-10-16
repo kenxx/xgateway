@@ -49,6 +49,53 @@ setup 非交互执行，并完成：
 
 服务启动前只检查运行时前提，不重新读取并否决当前 YAML，保证 daemon 自身的已验证冻结配置恢复仍能运行。LAN 地址、sysctl、策略路由和独占 `inet xgateway` nftables 表由 daemon 管理，正常停止会按所有权清理；安装脚本不会另写永久 sysctl，也不会修改管理员的防火墙。
 
+### systemd 的 BPF 权限
+
+服务以 root 运行，`CapabilityBoundingSet` 包含网络操作所需的 `CAP_NET_ADMIN`、`CAP_NET_RAW`、`CAP_NET_BIND_SERVICE`，以及：
+
+- `CAP_BPF`：加载 eBPF 程序和管理 map。
+- `CAP_PERFMON`：允许验证器的特权指针检查；缺少时即使 UID 为 0，也可能出现带有 `!root` 的指针运算拒绝。
+
+常驻 daemon 不需要 `CAP_SYS_ADMIN`：TCX 检查只查询程序 ID 和顺序，不按 ID 打开 FD；保护程序和 link 都从 bpffs pin 获取已有 FD，并通过已有程序 FD 验证 `TCP_GUARD` map 身份。恢复时原子更新原保护 link，保留共享 map 及挂载位置。服务保留 `NoNewPrivileges=yes` 和文件系统限制，root 服务无需另设 `AmbientCapabilities`。bpffs 挂载所需的 `CAP_SYS_ADMIN` 仅由独立的 `xgateway-bpffs.service` 短时使用。
+
+对于尚未包含该修复的 `0.0.1`，可在目标机器创建单独的临时 drop-in：
+
+```sh
+sudo install -d -m 0755 /etc/systemd/system/xgateway.service.d
+sudo tee /etc/systemd/system/xgateway.service.d/90-xgateway-bpf-permissions.conf >/dev/null <<'EOF'
+[Service]
+CapabilityBoundingSet=CAP_PERFMON CAP_SYS_ADMIN
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart xgateway
+sudo xgatewayctl GET /system/health
+```
+
+systemd 的多条非取反 `CapabilityBoundingSet` 按并集合并，这会保留包中原有能力，见 [systemd 文档](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#CapabilityBoundingSet=)。配置段和每个配置项必须分别换行。
+
+### 从 0.0.1 迁移已有保护 pins
+
+旧版只有保护 link pin，没有 program pin；首次升级后需要在停止 daemon 时显式执行一次迁移。使用新包中的二进制，以管理员身份在服务之外执行：
+
+```sh
+sudo systemctl stop xgateway
+sudo /usr/bin/xgatewayd --migrate-guardian-pins
+```
+
+该命令需要管理员的 `CAP_SYS_ADMIN`，仅用于这一次旧版程序 FD 获取，详见 [内核权限检查](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/syscall.c#L4357-L4416)。命令先取得同一网络 namespace 的独占锁，验证既有 map 和 link，再补齐真实 program FD 的 pin；不重建 map、不清空 guard、不卸载保护 link。已有正确 program pin 时重复执行会跳过。原 map pin 缺失、身份不匹配或 daemon 仍在运行时会拒绝迁移。
+
+迁移必须使用 daemon 所在的网络 namespace；若服务自定义了 `XGATEWAY_GUARD_PIN_ROOT`，执行迁移时也需显式传入相同值。
+
+迁移成功后，只删除上述本次创建的临时 drop-in 文件，再执行：
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl start xgateway
+sudo xgatewayctl GET /system/health
+```
+
+若此前通过 `systemctl edit` 将临时 capability 写在 `override.conf` 中，则审阅后仅移除临时设置，保留其他配置；不要删除整个 drop-in 目录。临时 drop-in 中遗留的 `CAP_SYS_ADMIN` 会继续与新包的能力集合并，需明确移除才能收窄权限。新安装没有旧 pins 时无需迁移。
+
 ## 检查、更新与卸载
 
 ```sh

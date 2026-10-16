@@ -10,6 +10,9 @@ struct Args {
     /// Parse and compile configuration/providers without changing host networking.
     #[arg(long)]
     check: bool,
+    /// One-time legacy guardian program pin migration; stop the service first.
+    #[arg(long, conflicts_with_all = ["check", "metrics_listen"])]
+    migrate_guardian_pins: bool,
     #[arg(long, default_value = "/usr/lib/xgateway/xgateway-ebpf")]
     bpf_object: PathBuf,
     /// Optional Prometheus listener. The only endpoint is GET /metrics.
@@ -25,7 +28,11 @@ async fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
-    if args.check {
+    if args.migrate_guardian_pins {
+        let migrated = xgateway::bpf::migrate_guardian_pins()?;
+        println!("guardian program pins migrated: {migrated}");
+        Ok(())
+    } else if args.check {
         xgateway::runtime::check(&args.config).await?;
         println!("configuration and ordered rules are valid");
         Ok(())

@@ -1,7 +1,7 @@
 //! Load the object under a namespace lock without attaching packet hooks.
 use super::{Bpf, schema::validate_maps};
 use anyhow::{Context, Result, ensure};
-use aya::{EbpfLoader, programs::SocketFilter};
+use aya::{EbpfLoader, maps::MapData, programs::SocketFilter};
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -36,11 +36,35 @@ impl Bpf {
             unsafe { libc::flock(owner_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
             "another gateway owns TCP protection in this network namespace"
         );
+        // Never let the loader create replacement protection maps while an old
+        // pinned link may still enforce them. Keep the original IDs through load.
+        let has_guard = std::fs::read_dir(&guard_pin_root)?.try_fold(false, |found, entry| {
+            Ok::<_, std::io::Error>(
+                found || entry?.file_name().to_string_lossy().starts_with("guard-"),
+            )
+        })?;
+        let mut retained_maps = Vec::new();
+        if has_guard {
+            for name in ["TCP_GUARD", "GUARD_META"] {
+                let map = MapData::from_pin(guard_pin_root.join(name))
+                    .with_context(|| format!("existing guardian requires original {name} pin; preserve protection and restore the original map pin"))?;
+                retained_maps.push((name, map.info()?.id(), map));
+            }
+        }
         let ebpf = EbpfLoader::new()
             .default_map_pin_directory(&guard_pin_root)
             .load_file(path.as_ref())
             .with_context(|| format!("load eBPF object {}", path.as_ref().display()))?;
         validate_maps(&ebpf)?;
+        for (name, id, _retained) in retained_maps {
+            ensure!(
+                super::schema::map_data(ebpf.map(name).context("retained map missing")?)?
+                    .info()?
+                    .id()
+                    == id,
+                "persistent map {name} changed during load; protection was preserved"
+            );
+        }
         let mut result = Self {
             link: None,
             ebpf,
