@@ -23,8 +23,13 @@ use tokio_rustls::{
 
 use super::{NodeSelector, SsClient, node_definition_id, transport_client};
 use crate::{
-    config::NodeConfig,
-    dns::{DirectDnsTransport, DnsPreviewAttempt, DnsTransport, ExchangeFuture},
+    config::{DnsUpstream, NodeConfig},
+    dns::{
+        DirectDnsTransport, DnsEndpoint, DnsPreviewAttempt, DnsProtocol, DnsTransport,
+        ExchangeFuture,
+        stream::{BoxDnsIo, DnsStreamPool},
+        transport::{DnsDestination, destinations, effective_endpoint, legacy_upstream},
+    },
     group::HealthProbe,
     providers::{DirectDownloader, DownloadFuture, ProviderDownloader},
 };
@@ -34,6 +39,8 @@ pub struct ProxyDnsTransport {
     ss: SsClient,
     pub timeout: Duration,
     preview_trace: Option<Mutex<PreviewTrace>>,
+    direct: DirectDnsTransport,
+    pub(super) streams: DnsStreamPool,
 }
 const PREVIEW_TRACE_LIMIT: usize = 64;
 #[derive(Default)]
@@ -48,6 +55,8 @@ impl ProxyDnsTransport {
             ss: SsClient::default(),
             timeout: Duration::from_secs(3),
             preview_trace: None,
+            direct: DirectDnsTransport::default(),
+            streams: DnsStreamPool::default(),
         }
     }
     /// One diagnostic owns one recorder and an independent selector snapshot.
@@ -68,39 +77,12 @@ impl ProxyDnsTransport {
                 (trace.attempts.clone(), trace.truncated)
             })
     }
-    fn record_preview(
-        &self,
-        server: SocketAddr,
-        via: &str,
-        tcp: bool,
-        node: Option<&NodeConfig>,
-        succeeded: bool,
-        selection_failed: bool,
-    ) {
-        let _ = self.push_preview(
-            server,
-            via,
-            tcp,
-            node,
-            if succeeded { "succeeded" } else { "failed" },
-            if succeeded {
-                None
-            } else {
-                Some(if selection_failed {
-                    "node_selection_failed"
-                } else {
-                    "transport_failed"
-                })
-            },
-        );
-    }
     fn push_preview(
         &self,
-        server: SocketAddr,
+        server: &str,
         via: &str,
-        tcp: bool,
+        protocol: &'static str,
         node: Option<&NodeConfig>,
-        status: &'static str,
         error_code: Option<&'static str>,
     ) -> Option<usize> {
         let trace = self.preview_trace.as_ref()?;
@@ -111,33 +93,15 @@ impl ProxyDnsTransport {
         }
         let index = trace.attempts.len();
         trace.attempts.push(DnsPreviewAttempt {
-            server,
-            protocol: if tcp { "tcp" } else { "udp" },
+            server: server.into(),
+            protocol,
             via: via.into(),
             node: node.map(|node| node.name.clone()),
             node_definition_id: node.map(node_definition_id),
-            status,
+            status: "failed",
             error_code,
         });
         Some(index)
-    }
-    fn begin_preview(
-        &self,
-        server: SocketAddr,
-        via: &str,
-        tcp: bool,
-        node: Option<&NodeConfig>,
-    ) -> Option<usize> {
-        // A completed exchange replaces this conservative terminal outcome.
-        // Dropping a suspended future leaves its attempted node intact.
-        self.push_preview(
-            server,
-            via,
-            tcp,
-            node,
-            "failed",
-            Some("diagnostic_cancelled"),
-        )
     }
     fn finish_preview(&self, index: Option<usize>, succeeded: bool) {
         if let (Some(trace), Some(index)) = (&self.preview_trace, index) {
@@ -152,99 +116,159 @@ impl ProxyDnsTransport {
             }
         }
     }
-}
-impl ProxyDnsTransport {
     fn exchange_with<'a>(
         &'a self,
-        server: SocketAddr,
-        via: &'a str,
+        endpoint: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
         request: Vec<u8>,
         tcp: bool,
         preview: bool,
     ) -> ExchangeFuture<'a> {
         Box::pin(async move {
+            let endpoint = effective_endpoint(endpoint, tcp);
+            let protocol = endpoint.protocol_name();
+            let via = upstream.via.as_str();
+            let label = endpoint.url.as_ref().map_or_else(
+                || {
+                    if let Some(address) = endpoint.socket_addr() {
+                        address.to_string()
+                    } else {
+                        format!("{}:{}", endpoint.host, endpoint.port)
+                    }
+                },
+                |url| url.to_string(),
+            );
             if via == "DIRECT" {
                 let attempt = if preview {
-                    self.begin_preview(server, via, tcp, None)
+                    self.push_preview(&label, via, protocol, None, Some("diagnostic_cancelled"))
                 } else {
                     None
                 };
-                let result = DirectDnsTransport {
-                    timeout: self.timeout,
-                }
-                .exchange(server, via, request, tcp)
-                .await;
+                let result = self
+                    .direct
+                    .exchange_endpoint(&endpoint, upstream, request, false, self.timeout)
+                    .await;
                 if preview {
                     self.finish_preview(attempt, result.is_ok());
                 }
                 return result;
             }
-            let selection = if preview {
-                self.selector
-                    .select_preview(via, transport_client(), server)
-            } else {
-                self.selector.select(via, transport_client(), server)
-            };
-            let selected = match selection {
-                Ok(selected) => selected,
-                Err(error) => {
-                    if preview {
-                        self.record_preview(server, via, tcp, None, false, true);
-                    }
-                    return Err(error);
-                }
-            };
-            let attempt = if preview {
-                self.begin_preview(server, via, tcp, Some(&selected.node))
-            } else {
-                None
-            };
-            let result = timeout(self.timeout, async {
-                if tcp {
-                    let mut stream = self.ss.connect(&selected.node, server.into()).await?;
-                    let length = u16::try_from(request.len()).context("DNS TCP query too long")?;
-                    stream.write_all(&length.to_be_bytes()).await?;
-                    stream.write_all(&request).await?;
-                    let length = stream.read_u16().await?;
-                    if length < 12 {
-                        bail!("short proxied TCP DNS response")
-                    }
-                    let mut answer = vec![0; usize::from(length)];
-                    stream.read_exact(&mut answer).await?;
-                    if request.len() < 2 || answer[..2] != request[..2] {
-                        bail!("proxied TCP DNS transaction ID mismatch")
-                    }
-                    Ok(answer)
-                } else {
-                    let mut session = self.ss.udp(&selected.node, server.into()).await?;
-                    session.send(&request).await?;
-                    let receiver = session.receiver();
-                    let mut answer = vec![0; 65_536];
-                    loop {
-                        let (length, control) = receiver.recv(&mut answer).await?;
-                        if session.accept_response(&control)
-                            && length >= 12
-                            && request.len() >= 2
-                            && answer[..2] == request[..2]
-                        {
-                            answer.truncate(length);
-                            return Ok(answer);
+            let mut last = anyhow::anyhow!("DNS upstream has no addresses");
+            for target in destinations(&endpoint, upstream)? {
+                let selection = match &target {
+                    DnsDestination::Socket(address) if address.is_ipv4() => {
+                        if preview {
+                            self.selector
+                                .select_preview(via, transport_client(), *address)
+                        } else {
+                            self.selector.select(via, transport_client(), *address)
                         }
                     }
+                    _ => {
+                        let hostname = match &target {
+                            DnsDestination::Hostname(host, _) => host.clone(),
+                            DnsDestination::Socket(address) => address.ip().to_string(),
+                        };
+                        if preview {
+                            self.selector.select_hostname_preview(
+                                via,
+                                transport_client(),
+                                &hostname,
+                                endpoint.port,
+                            )
+                        } else {
+                            self.selector.select_hostname(
+                                via,
+                                transport_client(),
+                                &hostname,
+                                endpoint.port,
+                            )
+                        }
+                    }
+                };
+                let selected = match selection {
+                    Ok(selected) => selected,
+                    Err(error) => {
+                        if preview {
+                            self.push_preview(
+                                &label,
+                                via,
+                                protocol,
+                                None,
+                                Some("node_selection_failed"),
+                            );
+                        }
+                        return Err(error);
+                    }
+                };
+                let attempt = if preview {
+                    self.push_preview(
+                        &label,
+                        via,
+                        protocol,
+                        Some(&selected.node),
+                        Some("diagnostic_cancelled"),
+                    )
+                } else {
+                    None
+                };
+                let destination = match &target {
+                    DnsDestination::Socket(address) => Address::SocketAddress(*address),
+                    DnsDestination::Hostname(host, port) => {
+                        Address::DomainNameAddress(host.clone(), *port)
+                    }
+                };
+                let result = timeout(self.timeout, async {
+                    if endpoint.protocol == DnsProtocol::Udp {
+                        let mut session = self.ss.udp(&selected.node, destination).await?;
+                        session.send(&request).await?;
+                        let receiver = session.receiver();
+                        let mut answer = vec![0; 65_536];
+                        loop {
+                            let (length, control) = receiver.recv(&mut answer).await?;
+                            if session.accept_response(&control)
+                                && length >= 12
+                                && request.len() >= 2
+                                && answer[..2] == request[..2]
+                            {
+                                answer.truncate(length);
+                                break Ok(answer);
+                            }
+                        }
+                    } else {
+                        // Pin a pooled connection to its actual node definition and target.
+                        // Group switches/key rotation can never reuse another node's stream.
+                        let key = format!(
+                            "{via}|{}|{endpoint:?}|{target:?}",
+                            node_definition_id(&selected.node)
+                        );
+                        self.streams
+                            .exchange(key, &endpoint, request.clone(), async {
+                                Ok(
+                                    Box::new(self.ss.connect(&selected.node, destination).await?)
+                                        as BoxDnsIo,
+                                )
+                            })
+                            .await
+                    }
+                })
+                .await
+                .context("proxied DNS request timed out")
+                .and_then(|r: Result<Vec<u8>>| r);
+                if preview {
+                    self.finish_preview(attempt, result.is_ok());
+                } else {
+                    match &result {
+                        Ok(_) => selected.groups.passive_success(&selected.node.name),
+                        Err(_) => selected.groups.passive_failure(&selected.node.name),
+                    }
                 }
-            })
-            .await
-            .context("proxied DNS request timed out")
-            .and_then(|r: Result<Vec<u8>>| r);
-            if preview {
-                self.finish_preview(attempt, result.is_ok());
-            } else {
-                match &result {
-                    Ok(_) => selected.groups.passive_success(&selected.node.name),
-                    Err(_) => selected.groups.passive_failure(&selected.node.name),
+                match result {
+                    Ok(answer) => return Ok(answer),
+                    Err(error) => last = error,
                 }
             }
-            result
+            Err(last)
         })
     }
 }
@@ -256,7 +280,16 @@ impl DnsTransport for ProxyDnsTransport {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a> {
-        self.exchange_with(server, via, request, tcp, false)
+        Box::pin(async move {
+            self.exchange_with(
+                &DnsEndpoint::parse(&server.to_string())?,
+                &legacy_upstream(via),
+                request,
+                tcp,
+                false,
+            )
+            .await
+        })
     }
     fn exchange_preview<'a>(
         &'a self,
@@ -265,7 +298,34 @@ impl DnsTransport for ProxyDnsTransport {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a> {
-        self.exchange_with(server, via, request, tcp, true)
+        Box::pin(async move {
+            self.exchange_with(
+                &DnsEndpoint::parse(&server.to_string())?,
+                &legacy_upstream(via),
+                request,
+                tcp,
+                true,
+            )
+            .await
+        })
+    }
+    fn exchange_server<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        self.exchange_with(server, upstream, request, tcp, false)
+    }
+    fn exchange_server_preview<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+    ) -> ExchangeFuture<'a> {
+        self.exchange_with(server, upstream, request, tcp, true)
     }
 }
 
@@ -513,10 +573,11 @@ mod diagnostic_trace_tests {
     }
     #[test]
     fn preview_trace_is_bounded_and_does_not_record_into_regular_transport() {
-        let server = "127.0.0.1:53".parse().unwrap();
+        let server = "127.0.0.1:53";
         let recording = ProxyDnsTransport::new_recording(Arc::new(UnusedSelector));
         for _ in 0..PREVIEW_TRACE_LIMIT + 2 {
-            recording.record_preview(server, "DIRECT", false, None, true, false);
+            let index = recording.push_preview(server, "DIRECT", "udp", None, None);
+            recording.finish_preview(index, true);
         }
         let (attempts, truncated) = recording.preview_trace();
         assert_eq!(attempts.len(), PREVIEW_TRACE_LIMIT);
@@ -525,7 +586,7 @@ mod diagnostic_trace_tests {
             && attempt.node_definition_id.is_none()
             && attempt.error_code.is_none()));
         let normal = ProxyDnsTransport::new(Arc::new(UnusedSelector));
-        normal.record_preview(server, "proxy", true, None, false, true);
+        normal.push_preview(server, "proxy", "tcp", None, Some("node_selection_failed"));
         let (attempts, truncated) = normal.preview_trace();
         assert!(attempts.is_empty());
         assert!(!truncated);

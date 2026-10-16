@@ -82,6 +82,7 @@ fn config() -> DnsConfig {
             name: "default".into(),
             servers: vec!["127.0.0.1:5353".into()],
             via: "DIRECT".into(),
+            bootstrap: BTreeMap::new(),
         }],
         policy: BTreeMap::new(),
         default_upstream: "default".into(),
@@ -325,6 +326,7 @@ async fn upstream_policy_is_independent_of_flow_target() {
         name: "global".into(),
         servers: vec!["1.1.1.1".into()],
         via: "proxy".into(),
+        bootstrap: BTreeMap::new(),
     });
     snapshot
         .config
@@ -527,9 +529,7 @@ async fn upstream_deadline_and_failover_are_real() {
     let state = DnsState::new(
         snapshot,
         Arc::new(Sink::default()),
-        Arc::new(DirectDnsTransport {
-            timeout: Duration::from_millis(100),
-        }),
+        Arc::new(DirectDnsTransport::with_timeout(Duration::from_millis(100))),
     )
     .unwrap();
     assert_eq!(ask(&state, "test").await.answers.len(), 1);
@@ -1043,4 +1043,73 @@ async fn upstream_observations_count_network_attempts_separately_from_cached_cli
     assert_eq!(server.failures_total, "0");
     assert_eq!(server.up, Some(true));
     assert_eq!(state.query_totals().unwrap()[&("default".into(), 0)], 2);
+}
+
+/// Exercise the production state and UDP listener against a TCP-only upstream.
+/// A successful direct transport call alone would miss downstream/upstream coupling.
+#[tokio::test]
+async fn udp_client_uses_explicit_tcp_upstream_and_preview_uses_same_protocol() {
+    let (upstream, udp_task, tcp_task) = stub_upstream().await;
+    udp_task.abort();
+    let mut snapshot = snapshot(&["MATCH,DIRECT"]);
+    snapshot.config.upstreams[0].servers = vec![format!("tcp://{upstream}")];
+    let state = Arc::new(
+        DnsState::new(
+            snapshot,
+            Arc::new(Sink::default()),
+            Arc::new(DirectDnsTransport::default()),
+        )
+        .unwrap(),
+    );
+    let server = DnsServer::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let address = server.local_addr().unwrap();
+    let (shutdown, receiver) = watch::channel(false);
+    let task = tokio::spawn(server.run(state.clone(), receiver));
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let request = query("tcp-only.test", RecordType::A, 710).to_vec().unwrap();
+    client.send_to(&request, address).await.unwrap();
+    let mut packet = [0; 2048];
+    let (length, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut packet))
+        .await
+        .unwrap()
+        .unwrap();
+    let response = Message::from_vec(&packet[..length]).unwrap();
+    assert_eq!(response.metadata.id, 710);
+    assert_eq!(response.answers.len(), 1);
+    assert_eq!(
+        state
+            .resolve_preview("preview.test")
+            .await
+            .unwrap()
+            .addresses,
+        vec![Ipv4Addr::new(203, 0, 113, 5)]
+    );
+    assert_eq!(
+        state.upstream_views().unwrap()[0].servers[0].queries_total,
+        "1"
+    );
+    shutdown.send(true).unwrap();
+    task.await.unwrap().unwrap();
+    tcp_task.abort();
+}
+
+#[tokio::test]
+async fn explicit_udp_truncation_retries_tcp_even_for_tcp_downstream() {
+    let mut transport = MockTransport::new(vec![Ipv4Addr::LOCALHOST], 30);
+    transport.truncated_udp = true;
+    let transport = Arc::new(transport);
+    let mut snapshot = snapshot(&["MATCH,DIRECT"]);
+    snapshot.config.upstreams[0].servers = vec!["udp://127.0.0.1:5353".into()];
+    let state = DnsState::new(snapshot, Arc::new(Sink::default()), transport.clone()).unwrap();
+    let request = query("udp-fallback.test", RecordType::A, 711)
+        .to_vec()
+        .unwrap();
+    let response = Message::from_vec(&state.query(&request, true).await.unwrap()).unwrap();
+    assert_eq!(response.answers.len(), 1);
+    assert_eq!(
+        *transport.paths.lock().unwrap(),
+        vec![("DIRECT".into(), false), ("DIRECT".into(), true)]
+    );
 }

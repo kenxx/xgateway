@@ -3,10 +3,13 @@
 mod management;
 pub use management::*;
 mod server;
-mod transport;
+pub(crate) mod stream;
+pub(crate) mod transport;
+mod upstream;
 
 pub use server::DnsServer;
 pub use transport::{DirectDnsTransport, DnsTransport, ExchangeFuture};
+pub use upstream::{DnsEndpoint, DnsProtocol, normalize_dns_host};
 
 use crate::config::DnsConfig;
 use anyhow::{Context, Result, anyhow, bail};
@@ -469,7 +472,7 @@ impl DnsState {
             let mut last_error = anyhow!("DNS upstream has no servers");
             let mut received = None;
             for address in &upstream.servers {
-                let server = match parse_server(address) {
+                let server = match DnsEndpoint::parse(address) {
                     Ok(server) => server,
                     Err(error) => {
                         last_error = error;
@@ -479,8 +482,8 @@ impl DnsState {
                 let decoded = match self
                     .exchange_observed(
                         (upstream_name, address),
-                        server,
-                        &upstream.via,
+                        &server,
+                        upstream,
                         bytes.clone(),
                         tcp,
                         &upstream_request,
@@ -493,12 +496,12 @@ impl DnsState {
                         continue;
                     }
                 };
-                let decoded = if !tcp && decoded.metadata.truncation {
+                let decoded = if !server.effective_tcp(tcp) && decoded.metadata.truncation {
                     match self
                         .exchange_observed(
                             (upstream_name, address),
-                            server,
-                            &upstream.via,
+                            &server.with_tcp(),
+                            upstream,
                             bytes.clone(),
                             true,
                             &upstream_request,
@@ -665,9 +668,7 @@ fn validate_snapshot(snapshot: &DnsSnapshot) -> Result<()> {
         if upstream.servers.is_empty() {
             bail!("DNS upstream {} has no servers", upstream.name);
         }
-        for server in &upstream.servers {
-            parse_server(server)?;
-        }
+        upstream.validate_servers()?;
     }
     for (pattern, upstream) in &snapshot.config.policy {
         // Validate and compile policy selectors before accepting the snapshot.

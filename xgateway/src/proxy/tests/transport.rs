@@ -196,21 +196,21 @@ async fn proxied_dns_udp_tcp_and_provider_chunked_redirect_and_first_byte_health
         .unwrap(),
     );
     let selector: Arc<dyn NodeSelector> = Arc::new(StaticSelector(manager));
-    let (tcp_destination, _tcp) = tcp_echo().await;
-    let (udp_destination, _udp) = udp_echo().await;
+    let (tcp_destination, _tcp) = dns_tcp_echo().await;
+    let (udp_destination, _udp) = dns_udp_echo().await;
     let dns = ProxyDnsTransport::new(selector.clone());
     let query = vec![1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     assert_eq!(
         dns.exchange(tcp_destination, "proxy", query.clone(), true)
             .await
             .unwrap(),
-        query
+        dns_response(&query)
     );
     assert_eq!(
         dns.exchange(udp_destination, "proxy", query.clone(), false)
             .await
             .unwrap(),
-        query
+        dns_response(&query)
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

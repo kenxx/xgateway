@@ -178,6 +178,16 @@ impl NodeSelector for Selector {
             groups,
         })
     }
+    fn select_hostname_preview(
+        &self,
+        group: &str,
+        client: SocketAddr,
+        hostname: &str,
+        port: u16,
+    ) -> Result<SelectedNode> {
+        crate::proxy::StaticSelector(Arc::new(self.groups_for(group)?.diagnostic_clone()))
+            .select_hostname(group, client, hostname, port)
+    }
     fn select_hostname(
         &self,
         group: &str,

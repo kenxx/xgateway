@@ -109,3 +109,123 @@ fn cycle_and_no_password_logging() {
     let c = Config::parse(&sample()).unwrap();
     assert!(!format!("{c:?}").contains(&c.nodes[0].password));
 }
+
+#[test]
+fn dns_upstream_protocols_and_bootstrap_are_validated_before_use() {
+    let mut config = Config::parse(&sample()).unwrap();
+    let upstream = &mut config.dns.upstreams[0];
+    upstream.via = "DIRECT".into();
+    upstream.servers = vec![
+        "udp://223.5.5.5".into(),
+        "tcp://[::1]:5353".into(),
+        "tls://dns.google".into(),
+        "https://dns.google/dns-query".into(),
+    ];
+    assert!(
+        config.validate().is_err(),
+        "DIRECT hostname needs bootstrap"
+    );
+    config.dns.upstreams[0].bootstrap.insert(
+        "DNS.Google.".into(),
+        vec![
+            "8.8.8.8".parse().unwrap(),
+            "2001:4860:4860::8888".parse().unwrap(),
+        ],
+    );
+    config.validate().unwrap();
+    assert_eq!(
+        config.dns.upstreams[0]
+            .bootstrap_ips("dns.google")
+            .unwrap()
+            .len(),
+        2
+    );
+    let serialized = serde_saphyr::to_string(&config.dns.upstreams[0]).unwrap();
+    let decoded: DnsUpstream = serde_saphyr::from_str(&serialized).unwrap();
+    decoded.validate_servers().unwrap();
+
+    config.dns.upstreams[0].bootstrap.clear();
+    config.dns.upstreams[0].via = config.groups[0].name.clone();
+    config.validate().unwrap();
+    config.dns.upstreams[0]
+        .bootstrap
+        .insert("dns.google".into(), vec![]);
+    assert!(
+        config.validate().is_err(),
+        "unused bootstrap entries must still be valid"
+    );
+    config.dns.upstreams[0].bootstrap.clear();
+    config.dns.upstreams[0]
+        .bootstrap
+        .insert("bad_host".into(), vec!["8.8.8.8".parse().unwrap()]);
+    assert!(config.validate().is_err());
+    config.dns.upstreams[0].bootstrap.clear();
+    config.dns.upstreams[0]
+        .bootstrap
+        .insert("dns.google".into(), vec!["8.8.8.8".parse().unwrap()]);
+    config.dns.upstreams[0]
+        .bootstrap
+        .insert("DNS.GOOGLE.".into(), vec!["8.8.4.4".parse().unwrap()]);
+    assert!(
+        config.validate().is_err(),
+        "normalized bootstrap names must be unique"
+    );
+}
+
+#[test]
+fn dns_upstream_invalid_urls_and_bootstrap_ips_are_rejected() {
+    let original = Config::parse(&sample()).unwrap();
+    for server in [
+        "http://dns.google/dns-query",
+        "https://user:pass@dns.google/dns-query",
+        "tls://dns.google/path",
+        "udp://1.1.1.1:0",
+        "tcp://dns.google:65536",
+    ] {
+        let mut config = original.clone();
+        config.dns.upstreams[0].servers = vec![server.into()];
+        assert!(config.validate().is_err(), "accepted {server}");
+    }
+    assert!(
+        serde_saphyr::from_str::<DnsUpstream>(
+            "name: invalid\nservers: [tls://dns.google]\nvia: DIRECT\nbootstrap:\n  dns.google: [not-an-ip]\n"
+        )
+        .is_err()
+    );
+    let upstream: DnsUpstream =
+        serde_saphyr::from_str("name: legacy\nservers: [1.1.1.1]\nvia: DIRECT\n").unwrap();
+    assert!(upstream.bootstrap.is_empty());
+    assert!(
+        !serde_json::to_value(upstream)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("bootstrap")
+    );
+}
+
+#[test]
+fn udp_hostname_requires_bootstrap_even_when_using_a_proxy() {
+    let mut upstream = DnsUpstream {
+        name: "proxy-dns".into(),
+        servers: vec!["udp://resolver.test".into()],
+        via: "proxy".into(),
+        bootstrap: Default::default(),
+    };
+    let error = upstream.validate_servers().unwrap_err().to_string();
+    assert!(error.contains("UDP DNS upstream"));
+    assert!(error.contains("bootstrap"));
+    upstream
+        .bootstrap
+        .insert("resolver.test".into(), vec!["127.0.0.1".parse().unwrap()]);
+    upstream.validate_servers().unwrap();
+    upstream.bootstrap.clear();
+    for server in [
+        "tcp://resolver.test",
+        "tls://resolver.test",
+        "https://resolver.test/dns-query",
+    ] {
+        upstream.servers = vec![server.into()];
+        upstream.validate_servers().unwrap();
+    }
+}
