@@ -1,5 +1,18 @@
 # xgateway
 
+## 0.0.2
+
+### Patch Changes
+
+- 4e3aed4: 支持在 DNS policy 中通过 `rule-set:provider-name` 或 `RULE-SET:provider-name` 引用已配置的规则集，复用预编译的域名匹配索引选择 DNS 上游。仅显式配置的 DNS policy 参与匹配，混合集合忽略 IP 规则，并校验引用的 provider 名称。补充配置示例与使用说明。
+- 2f9a35f: 支持通过 URL 显式配置 UDP、TCP、DoH 和 DoT DNS 上游，上游协议独立于客户端连接方式。所有协议遵循 DIRECT/代理组策略，支持域名 bootstrap 和 TCP/TLS/HTTPS 连接复用，并在后台展示协议与配置说明。
+  
+  修复 SS2022 仅发送目标地址的首包随机使用零 padding 导致的偶发连接失败，保留服务器先发数据的协议支持。
+- e1b0a7d: 补齐 systemd 服务的 CAP_PERFMON，并移除常驻 daemon 对 CAP_SYS_ADMIN 的依赖：TCX 查询直接读取程序 ID，保护程序恢复通过程序/link pin 获取 FD；基于已有 FD 验证原 TCP_GUARD map 身份，并原子更新保护 link。提供停止服务后显式执行的一次性旧版程序 pin 迁移命令。
+  
+  修复宿主策略路由检查，将 ip -N -j 返回的数值类型 2（包括数字和字符串）识别为 local 路由，避免 host_state 误报降级及重复规划路由修复。
+- b32b2f9: 修复 SS2022 TCP 在发送背压下丢失字节的问题：保存待发送加密帧的原始明文长度，避免把 Tokio 后续追加、尚未发送的字节误报为已发送，导致上传等流量的 TLS bad-record-MAC 错误。
+
 ## 0.0.1
 
 ### Patch Changes
