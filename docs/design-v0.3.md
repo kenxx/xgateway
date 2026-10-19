@@ -425,10 +425,11 @@ pub struct Config {
 | `DNS_IP` | `LRU_HASH` | `u32` | `DnsEntry` | 65536 |
 | `CIDR` | `LPM_TRIE` | `Key<u32>` | `CidrEntry` | 131072 |
 | `GROUP_PORT` | `ARRAY` | `u32`（组号） | `u16`（监听端口） | 64 |
-| `CONFIG` | `ARRAY` | `u32` | `Config` | 1 |
+| `CONFIG` | `HASH` | `u32`（LAN ifindex） | `Config` | 65（32 LAN 加发布/回滚余量） |
+| `LAN_PREFIXES` | `LPM_TRIE` | `Key<u32>` | `u32` | 64（LAN 直连网段及回滚余量） |
 | `STATS` | `PERCPU_HASH` | `(rule_id, target)` | `{packets, bytes}` | 8192 |
 
-所有代理组监听 socket 都绑定在 `lan_addr` 上，eBPF 用 `lan_addr` + `GROUP_PORT[g]` 构造 tuple 查找。
+每个 LAN 各有一组代理监听 socket，eBPF 按 ingress ifindex 取该 LAN 的 `lan_addr`，再与共享 `GROUP_PORT[g]` 构造 tuple 查找。目的为已配置 LAN 网段的普通包直接交内核路由；持续 TCP 保护和现有碎片限制仍然生效。用户配置使用带稳定名称的 `lans` 列表，旧 `lan` + `dhcp` 输入归一化为 `default`，详见完整配置示例。
 
 ## 9. 用户态组件
 

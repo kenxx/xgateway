@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ListFilter, RefreshCw, ShieldBan } from 'lucide-react';
-import type { Query } from '../api/types';
+import type { Query, System } from '../api/types';
 import {
   Badge,
   Button,
@@ -14,7 +14,7 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
-import { useCollection } from '../hooks/useQuery';
+import { useCollection, useQuery } from '../hooks/useQuery';
 import {
   CollectionView,
   MutationStatus,
@@ -32,13 +32,26 @@ export default function DhcpPage() {
   const { connection, client } = useGateway();
   const admin = connection.role === 'admin';
   const [filters, setFilters] = useState<Query>({ limit: 100 });
-  const [draft, setDraft] = useState({ mac: '', ip: '', kind: '', limit: '100' });
+  const [draft, setDraft] = useState({ lan: '', mac: '', ip: '', kind: '', limit: '100' });
   const list = useCollection<DhcpLease>('/dhcp/leases', filters, {
     eventFamilies: ['dhcp', 'config'],
   });
+  const system = useQuery<System>('/system', undefined, { eventFamilies: ['config'] });
   const [revoking, setRevoking] = useState<DhcpLease | null>(null);
   const mutation = useServiceMutation();
-  const pool = list.data?.pool;
+  const pools = list.data?.pools ?? (list.data?.pool ? [list.data.pool] : []);
+  const networks = system.data?.interfaces.lans ?? [];
+  const lanNames = networks.length
+    ? networks.map((lan) => lan.lan_id)
+    : pools.flatMap((pool) => typeof pool.lan_id === 'string' ? [pool.lan_id] : []);
+  const pool = pools.length === 1 ? pools[0] : null;
+  function poolTotal(field: string) {
+    if (!pools.length) return undefined;
+    return pools.reduce((sum, item) => {
+      const value = item[field];
+      return sum + (typeof value === 'number' ? value : 0);
+    }, 0);
+  }
   const canRevoke = (row: DhcpLease) =>
     admin && row.kind === 'lease' && row.can_revoke && !row.static_binding && Boolean(row.lease_id);
   useEffect(() => {
@@ -49,6 +62,7 @@ export default function DhcpPage() {
     event.preventDefault();
     setFilters({
       limit: Number(draft.limit),
+      lan: draft.lan || undefined,
       mac: draft.mac.trim() || undefined,
       ip: draft.ip.trim() || undefined,
       kind: draft.kind || undefined,
@@ -60,7 +74,7 @@ export default function DhcpPage() {
       {
         method: 'DELETE',
         path: `/dhcp/leases/${encodeURIComponent(revoking.mac)}`,
-        query: { expected_lease_id: revoking.lease_id },
+        query: { lan: revoking.lan_id, expected_lease_id: revoking.lease_id },
       },
       list.refresh,
     );
@@ -86,31 +100,52 @@ export default function DhcpPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile
           label="地址池容量"
-          value={pool?.size}
+          value={poolTotal('size')}
           hint={
             typeof pool?.start === 'string' && typeof pool?.end === 'string'
               ? `${pool.start} – ${pool.end}`
-              : '从网关读取地址池'
+              : pools.length > 1 ? `${pools.length} 个 LAN 地址池` : '从网关读取地址池'
           }
         />
-        <StatTile label="动态租约" value={pool?.active_dynamic} hint="当前地址池中的动态分配" />
+        <StatTile label="动态租约" value={poolTotal('active_dynamic')} hint="当前地址池中的动态分配" />
         <StatTile
           label="不可用地址"
-          value={pool?.unavailable_unique_ips}
+          value={poolTotal('unavailable_unique_ips')}
           hint="按 IP 去重，包含保留与撤销保护"
         />
         <StatTile
           label="撤销保护"
-          value={pool?.held_by_guards}
+          value={poolTotal('held_by_guards')}
           hint="保护期间地址不会分配给其他客户端"
         />
       </div>
+      {pools.length > 1 && (
+        <Card title="LAN 地址池">
+          <DataTable
+            rows={pools}
+            rowKey={(row) => String(row.lan_id)}
+            columns={[
+              { key: 'lan', label: 'LAN', render: (row) => String(row.lan_id ?? '—') },
+              { key: 'range', label: '地址范围', render: (row) => `${row.start} – ${row.end}` },
+              { key: 'size', label: '容量', render: (row) => counter(row.size) },
+              { key: 'active', label: '动态租约', render: (row) => counter(row.active_dynamic) },
+              { key: 'guards', label: '撤销保护', render: (row) => counter(row.held_by_guards) },
+            ]}
+          />
+        </Card>
+      )}
       <MutationStatus mutation={mutation} />
       <Card title="租约与保留地址" description={`本次快照共 ${counter(list.data?.total)} 条记录`}>
         <form
           onSubmit={applyFilters}
-          className="mb-5 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5"
+          className="mb-5 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-6"
         >
+          <Field label="LAN 网络">
+            <Select value={draft.lan} onChange={(e) => setDraft({ ...draft, lan: e.target.value })}>
+              <option value="">全部 LAN</option>
+              {lanNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            </Select>
+          </Field>
           <Field label="MAC 地址">
             <Input
               value={draft.mac}
@@ -154,7 +189,7 @@ export default function DhcpPage() {
         <CollectionView state={list}>
           <DataTable<DhcpLease>
             rows={list.data?.items ?? []}
-            rowKey={(row) => `${row.kind}:${row.ip}:${row.mac}:${row.lease_id ?? ''}`}
+            rowKey={(row) => `${row.lan_id ?? ''}:${row.kind}:${row.ip}:${row.mac}:${row.lease_id ?? ''}`}
             empty={
               <EmptyState
                 title="没有匹配的 DHCP 记录"
@@ -162,6 +197,7 @@ export default function DhcpPage() {
               />
             }
             columns={[
+              { key: 'lan', label: 'LAN', render: (row) => <Badge>{row.lan_id ?? '默认 LAN'}</Badge> },
               {
                 key: 'client',
                 label: '客户端',
@@ -266,6 +302,8 @@ export default function DhcpPage() {
         {revoking && (
           <div className="space-y-4">
             <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-4 text-sm">
+              <dt className="text-slate-500">LAN 网络</dt>
+              <dd className="font-medium">{revoking.lan_id ?? '默认 LAN'}</dd>
               <dt className="text-slate-500">客户端</dt>
               <dd className="font-medium">{revoking.hostname || revoking.mac}</dd>
               <dt className="text-slate-500">IP 地址</dt>

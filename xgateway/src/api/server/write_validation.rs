@@ -82,9 +82,12 @@ pub(super) fn validate_write(
                 &[],
             ),
             ("/dns/cache", _) => (&[], &[], &["domain", "type", "all"], &[]),
-            (p, "DELETE") if p.starts_with("/dhcp/leases/") => {
-                (&[], &[], &["expected_lease_id"], &["expected_lease_id"])
-            }
+            (p, "DELETE") if p.starts_with("/dhcp/leases/") => (
+                &[],
+                &[],
+                &["lan", "expected_lease_id"],
+                &["expected_lease_id"],
+            ),
             (p, "DELETE") if p.starts_with("/groups/") => (
                 &[],
                 &[],
@@ -164,6 +167,9 @@ pub(super) fn validate_write(
             .is_some_and(|v| !decimal(v))
     {
         return Err(invalid("selection revision must be a decimal string"));
+    }
+    if query.get("lan").is_some_and(String::is_empty) {
+        return Err(invalid("LAN name must not be empty"));
     }
     if path == "/dns/cache" {
         if let Some(domain) = query.get("domain") {

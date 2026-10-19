@@ -24,56 +24,97 @@ impl Config {
     }
 
     fn validate_network(&self) -> Result<()> {
-        if !valid_interface(&self.lan.interface)
-            || !valid_interface(&self.wan.interface)
-            || self.lan.interface == self.wan.interface
-        {
-            bail!("LAN/WAN interfaces must be valid distinct interface names")
+        if self.lans.is_empty() || self.lans.len() > xgateway_common::MAX_LANS as usize {
+            bail!("lans must contain 1..=32 LAN networks");
         }
-        let subnet = self.lan.address;
-        let gateway = subnet.addr();
-        if gateway == subnet.network()
-            || gateway == subnet.broadcast()
-            || gateway.is_unspecified()
-            || gateway.is_multicast()
-        {
-            bail!("LAN address must be a usable IPv4 host")
+        if !valid_interface(&self.wan.interface) {
+            bail!("WAN interface must be a valid interface name");
         }
         if self.routing.fwmark == 0
             || self.routing.table == 0
             || matches!(self.routing.table, 253..=255)
         {
-            bail!("routing mark/table must be nonzero and table must be dedicated (not 253..255)")
+            bail!("routing mark/table must be nonzero and table must be dedicated (not 253..255)");
         }
-        let usable = |ip: Ipv4Addr| {
-            subnet.contains(&ip)
-                && ip != subnet.network()
-                && ip != subnet.broadcast()
-                && ip != gateway
-        };
-        if self.dhcp.range[0] > self.dhcp.range[1]
-            || !usable(self.dhcp.range[0])
-            || !usable(self.dhcp.range[1])
-            || (self.dhcp.range[0] <= gateway && gateway <= self.dhcp.range[1])
-        {
-            bail!("DHCP range must be usable LAN addresses excluding the gateway")
-        }
-        if self.dhcp.lease.as_secs() == 0 || self.dhcp.lease.as_secs() > u32::MAX as u64 {
-            bail!("DHCP lease must be 1..u32::MAX seconds")
-        }
-        let mut macs = BTreeSet::new();
-        let mut ips = BTreeSet::new();
-        for r in &self.dhcp.static_leases {
-            let mac = r.mac.to_ascii_lowercase();
-            if mac.split(':').count() != 6
-                || !mac
-                    .split(':')
-                    .all(|v| v.len() == 2 && u8::from_str_radix(v, 16).is_ok())
-                || !macs.insert(mac)
-                || !ips.insert(r.ip)
-                || !usable(r.ip)
+        let mut names = BTreeSet::new();
+        let mut interfaces = BTreeSet::new();
+        for lan in &self.lans {
+            if lan.name.is_empty()
+                || lan.name.len() > 64
+                || !lan
+                    .name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+                || matches!(lan.name.as_str(), "." | "..")
+                || !names.insert(&lan.name)
             {
-                bail!("invalid or duplicate DHCP static reservation")
+                bail!("each LAN requires a unique safe name of 1..=64 characters");
+            }
+            if !valid_interface(&lan.interface)
+                || lan.interface == self.wan.interface
+                || !interfaces.insert(&lan.interface)
+            {
+                bail!("LAN/WAN interfaces must be valid distinct interface names");
+            }
+            let subnet = lan.address;
+            let gateway = subnet.addr();
+            if gateway == subnet.network()
+                || gateway == subnet.broadcast()
+                || gateway.is_unspecified()
+                || gateway.is_multicast()
+            {
+                bail!("LAN {} address must be a usable IPv4 host", lan.name);
+            }
+            let usable = |ip: Ipv4Addr| {
+                subnet.contains(&ip)
+                    && ip != subnet.network()
+                    && ip != subnet.broadcast()
+                    && ip != gateway
+            };
+            if lan.dhcp.range[0] > lan.dhcp.range[1]
+                || !usable(lan.dhcp.range[0])
+                || !usable(lan.dhcp.range[1])
+                || (lan.dhcp.range[0] <= gateway && gateway <= lan.dhcp.range[1])
+            {
+                bail!(
+                    "LAN {} DHCP range must be usable LAN addresses excluding the gateway",
+                    lan.name
+                );
+            }
+            if lan.dhcp.lease.as_secs() == 0 || lan.dhcp.lease.as_secs() > u32::MAX as u64 {
+                bail!("LAN {} DHCP lease must be 1..u32::MAX seconds", lan.name);
+            }
+            let mut macs = BTreeSet::new();
+            let mut ips = BTreeSet::new();
+            for reservation in &lan.dhcp.static_leases {
+                let mac = reservation.mac.to_ascii_lowercase();
+                if mac.split(':').count() != 6
+                    || !mac
+                        .split(':')
+                        .all(|value| value.len() == 2 && u8::from_str_radix(value, 16).is_ok())
+                    || !macs.insert(mac)
+                    || !ips.insert(reservation.ip)
+                    || !usable(reservation.ip)
+                {
+                    bail!(
+                        "LAN {} has invalid or duplicate DHCP static reservations",
+                        lan.name
+                    );
+                }
+            }
+        }
+        for (index, lan) in self.lans.iter().enumerate() {
+            for other in &self.lans[index + 1..] {
+                if lan.address.contains(&other.address.network())
+                    || other.address.contains(&lan.address.network())
+                {
+                    bail!("LAN networks {:?} and {:?} overlap", lan.name, other.name);
+                }
+                if lan.interface == format!("{}-pending", other.interface)
+                    || other.interface == format!("{}-pending", lan.interface)
+                {
+                    bail!("LAN interfaces collide with TCP protection staging paths");
+                }
             }
         }
         if self.dns.listen_port == 0 || self.dns.upstreams.is_empty() {
@@ -269,7 +310,6 @@ impl Config {
     }
 
     fn validate_api(&self) -> Result<()> {
-        let subnet = self.lan.address;
         if let Some(api) = &self.api {
             if !api.unix_socket.is_absolute() || api.unix_socket.as_os_str().is_empty() {
                 bail!("API Unix socket path must be absolute")
@@ -286,7 +326,12 @@ impl Config {
                 if listen.port() == 0 || listen.ip().is_multicast() || listen.ip().is_broadcast() {
                     bail!("API requires a unicast IPv4 address and a nonzero port")
                 }
-                if !api.allow_lan && (listen.ip().is_unspecified() || subnet.contains(listen.ip()))
+                if !api.allow_lan
+                    && (listen.ip().is_unspecified()
+                        || self
+                            .lans
+                            .iter()
+                            .any(|lan| lan.address.contains(listen.ip())))
                 {
                     bail!("API LAN or wildcard listen requires allow-lan=true")
                 }

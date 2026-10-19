@@ -5,9 +5,9 @@ mod validation;
 
 pub use codec::redact_url;
 pub use types::{
-    ApiConfig, ApiRole, ApiTokenConfig, Config, DhcpConfig, DnsConfig, DnsUpstream, FlowConfig,
-    GroupConfig, GroupKind, LanConfig, LbStrategy, NodeConfig, ProviderConfig, ProxyConfig,
-    RoutingConfig, StaticLease, StorageConfig, WanConfig,
+    ApiConfig, ApiRole, ApiTokenConfig, Config, DEFAULT_LAN_NAME, DhcpConfig, DnsConfig,
+    DnsUpstream, FlowConfig, GroupConfig, GroupKind, LanConfig, LanNetwork, LbStrategy, NodeConfig,
+    ProviderConfig, ProxyConfig, RoutingConfig, StaticLease, StorageConfig, WanConfig,
 };
 pub use validation::valid_interface;
 

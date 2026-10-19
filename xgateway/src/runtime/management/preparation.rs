@@ -4,11 +4,18 @@ use super::*;
 
 pub(in crate::runtime) fn restart_fields(old: &Config, next: &Config) -> Vec<String> {
     let mut changed = Vec::new();
-    if old.lan.interface != next.lan.interface {
-        changed.push("lan.interface".into());
-    }
-    if old.lan.address != next.lan.address {
-        changed.push("lan.address".into());
+    let before = old
+        .lans
+        .iter()
+        .map(|lan| (&lan.name, (&lan.interface, lan.address)))
+        .collect::<BTreeMap<_, _>>();
+    let after = next
+        .lans
+        .iter()
+        .map(|lan| (&lan.name, (&lan.interface, lan.address)))
+        .collect::<BTreeMap<_, _>>();
+    if before != after {
+        changed.push("lans".into());
     }
     if old.wan.interface != next.wan.interface {
         changed.push("wan.interface".into());
@@ -300,6 +307,20 @@ pub(super) fn config_diff(old: &Config, next: &Config) -> Value {
     let mut difference = json!({"nodes":diff(old.nodes.iter().map(|n|n.name.clone()).collect(),next.nodes.iter().map(|n|n.name.clone()).collect()),
         "groups":diff(group_names(old),group_names(next)),"rules":{"before_count":old.rules.len(),"after_count":next.rules.len()},
         "dns_ip_reclassification":true,"host":{"changed":!restart_fields(old,next).is_empty()}});
+    difference["lans"] = diff(
+        old.lans.iter().map(|lan| lan.name.clone()).collect(),
+        next.lans.iter().map(|lan| lan.name.clone()).collect(),
+    );
+    difference["lans"]["changed"] = json!(
+        next.lans
+            .iter()
+            .filter(|lan| old.lans.iter().any(|before| before.name == lan.name
+                && (before.interface != lan.interface
+                    || before.address != lan.address
+                    || before.dhcp != lan.dhcp)))
+            .map(|lan| &lan.name)
+            .collect::<Vec<_>>()
+    );
     difference["nodes"]["changed"] = json!(
         next.nodes
             .iter()

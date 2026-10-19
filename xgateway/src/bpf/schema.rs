@@ -5,6 +5,7 @@ use aya::{Ebpf, maps::MapData};
 pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
     for name in [
         "CONFIG",
+        "LAN_PREFIXES",
         "FLOW_LOCK",
         "GROUP_PORT",
         "CIDR",
@@ -20,6 +21,36 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
         "LOCAL_TCP",
     ] {
         ensure!(ebpf.map(name).is_some(), "missing eBPF map {name}");
+    }
+    for (name, map_type, key_size, value_size, max_entries, map_flags) in [
+        (
+            "CONFIG",
+            aya::maps::MapType::Hash,
+            4,
+            24,
+            xgateway_common::MAX_LANS * 2 + 1,
+            0,
+        ),
+        (
+            "LAN_PREFIXES",
+            aya::maps::MapType::LpmTrie,
+            8,
+            4,
+            xgateway_common::MAX_LANS * 2,
+            1,
+        ),
+    ] {
+        let info = map_data(ebpf.map(name).context("LAN map missing")?)?.info()?;
+        ensure!(
+            info.map_type()? == map_type
+                && (
+                    info.key_size(),
+                    info.value_size(),
+                    info.max_entries(),
+                    info.map_flags()
+                ) == (key_size, value_size, max_entries, map_flags),
+            "map {name} schema incompatible; rebuild the eBPF object for multi-LAN support"
+        );
     }
     for (name, key_size, value_size, max_entries, map_flags) in [
         ("TCP_GUARD", 16, 32, xgateway_common::GUARD_CAPACITY, 1),

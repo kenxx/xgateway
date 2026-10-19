@@ -24,7 +24,7 @@ use xgateway_common::{
     CONTROL_RECLAIM, CONTROL_RECLAIM_SESSION, CONTROL_RECOVER, CONTROL_REGISTER, CONTROL_RESERVE,
     CONTROL_UNREGISTER, COOKIE_MAX, CidrEntry, Config, DnsEntry, FLOW_LOCK_BUCKETS, FlowCommand,
     FlowEntry, FlowKey, GUARD_CAPACITY, GUARD_CLOSED, GUARD_RELEASED, GUARD_TERMINATING, GuardMeta,
-    MAX_GROUPS, Stats, StatsKey, TcpGuard, flow_action, flow_lock_index, new_flow,
+    MAX_GROUPS, MAX_LANS, Stats, StatsKey, TcpGuard, flow_action, flow_lock_index, new_flow,
     packet::{self, PacketReader, ParseError},
     recover_flow, socket_mark_target,
 };
@@ -40,7 +40,9 @@ static GROUP_PORT: Array<u16> = Array::with_max_entries(MAX_GROUPS, 0);
 #[map]
 static LOCAL_TCP: HashMap<LocalTcpKey, u32> = HashMap::with_max_entries(4096, 1);
 #[map]
-static CONFIG: Array<Config> = Array::with_max_entries(1, 0);
+static CONFIG: HashMap<u32, Config> = HashMap::with_max_entries(MAX_LANS * 2 + 1, 0);
+#[map]
+static LAN_PREFIXES: LpmTrie<u32, u32> = LpmTrie::with_max_entries(MAX_LANS * 2, 1);
 #[map]
 static FLOW_LOCK: Array<u64> = Array::with_max_entries(FLOW_LOCK_BUCKETS, 0);
 #[map]
@@ -485,8 +487,22 @@ fn ingress(ctx: &TcContext) -> Result<i32, ()> {
 
 #[inline(never)]
 fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()> {
-    let config = *CONFIG.get(0).ok_or(())?;
-    if p.key.daddr == config.lan_addr {
+    let ifindex =
+        unsafe { (*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>()).ingress_ifindex };
+    // Key zero is used only by the legacy single-LAN API and packet fixtures.
+    // Production multi-LAN publication removes it, so an unknown ingress fails
+    // closed rather than assigning a listener on another LAN.
+    let config = unsafe { CONFIG.get(&ifindex).or_else(|| CONFIG.get(&0)) }
+        .copied()
+        .ok_or(())?;
+    // The ingress guard checks above still apply to connections protected by a
+    // previous configuration. Ordinary LAN traffic follows Linux routing before
+    // DNS interception, destination policy, or proxy socket assignment.
+    let gateway_dns = p.key.daddr == config.lan_addr && p.key.dport == 53;
+    if !gateway_dns
+        && (p.key.daddr == config.lan_addr
+            || LAN_PREFIXES.get(&Key::new(32, p.key.daddr)).is_some())
+    {
         return Ok(TC_ACT_OK);
     }
     if p.key.proto == packet::TCP && !p.fragmented {

@@ -88,6 +88,21 @@ pub fn document() -> Value {
     ] {
         schemas.insert(name.into(), list_schema(item));
     }
+    schemas.insert(
+        "LanInterface".into(),
+        object(
+            &["lan_id", "name", "interface", "address"],
+            json!({"lan_id":string(),"name":string(),"interface":string(),"address":string()}),
+        ),
+    );
+    schemas.insert("DhcpPool".into(), object(&["lan_id", "start", "end", "size", "active_dynamic", "active_static_in_pool", "offers", "held_by_guards", "reserved_in_pool", "unavailable_unique_ips"], json!({"lan_id":string(),"start":ipv4(),"end":ipv4(),"size":{"type":"integer","minimum":0},"active_dynamic":{"type":"integer","minimum":0},"active_static_in_pool":{"type":"integer","minimum":0},"offers":{"type":"integer","minimum":0},"held_by_guards":{"type":"integer","minimum":0},"reserved_in_pool":{"type":"integer","minimum":0},"unavailable_unique_ips":{"type":"integer","minimum":0}})));
+    schemas["DhcpLease"]["properties"]["lan_id"] = string();
+    schemas["DhcpLease"]["required"] = json!(["lan_id"]);
+    schemas["DhcpLeases"]["properties"]["pools"] = array(reference("DhcpPool"));
+    schemas["DhcpLeases"]["properties"]["pool"] = nullable(reference("DhcpPool"));
+    schemas["DhcpLeases"]["description"] = json!(
+        "Rows and pools are scoped by stable LAN names. Without lan, rows span all LANs and pool is null when multiple pools are returned; pools always contains each selected LAN pool."
+    );
     schemas.insert("System".into(),read_object(json!({"version":string(),"git_commit":string(),"started_at":timestamp(),"uptime_ms":{"type":"integer","minimum":0},"kernel":nullable(string()),"api_version":{"const":"v1"},"config":json!({"type":"object"}),"interfaces":json!({"type":"object"}),"capabilities":json!({"type":"object","properties":{"terminate_tcp":{"type":"boolean"},"terminate_udp":{"type":"boolean"},"generation_scoped_stats":{"type":"boolean"},"candidate_commit":{"type":"boolean"},"sse_replay":{"type":"boolean"}}}),"termination_guards":json!({"type":"object"}),"events":json!({"type":"object","properties":{"epoch":string(),"pruned_through":reference("Decimal"),"published_frontier":reference("Decimal")}})})));
     schemas.insert("SystemHealth".into(),read_object(json!({"status":{"enum":["ok","degraded","failed"]},"components":json!({"type":"object","additionalProperties":{"type":"object","properties":{"status":{"enum":["ok","degraded","failed"]},"message":nullable(string()),"checked_at":nullable(timestamp())}}})})));
     schemas.insert("Host".into(),read_object(json!({"checked_at":timestamp(),"config_generation":reference("Generation"),"in_sync":nullable(json!({"type":"boolean"})),"sysctl":array(json!({"type":"object"})),"policy_routing":json!({"type":"object"}),"nftables":json!({"type":"object"}),"tc":array(json!({"type":"object"})),"termination_enforcement":json!({"type":"object"}),"bpf_maps":array(json!({"type":"object"}))})));
@@ -96,6 +111,18 @@ pub fn document() -> Value {
     schemas.insert("DnsTransportAttempt".into(), object(&["server","protocol","via","node","node_definition_id","status","error_code"], json!({"server":string(),"protocol":{"enum":["tcp","udp","dot","doh"]},"via":string(),"node":nullable(string()),"node_definition_id":nullable(string()),"status":{"enum":["succeeded","failed"]},"error_code":nullable(json!({"enum":["node_selection_failed","transport_failed","diagnostic_cancelled"]}))})));
     schemas.insert("DnsDiagnostic".into(), loose_object(json!({"upstream":string(),"used_nodes":array(string()),"transport_attempts":array(reference("DnsTransportAttempt")),"transport_attempts_truncated":{"type":"boolean"}})));
     schemas.insert("Match".into(),read_object(json!({"input":json!({"type":"object"}),"config_generation":reference("Generation"),"control_revision":reference("Decimal"),"scope":{"enum":["ordered_rule_decision","domain_only","rule_lookup","packet_preview","diagnostic_dns_resolution"]},"match_status":{"enum":["determined","incomplete"]},"matched":nullable(json!({"type":"object"})),"missing_inputs":array(string()),"blocking_rules":array(json!({"type":"integer","minimum":0,"maximum":65535})),"target":nullable(reference("Target")),"effective_source":string(),"post_decision_action":string(),"dns_mapping":nullable(reference("DnsMapping")),"trace":array(json!({"type":"object"})),"node_preview":reference("NodePreview"),"answers":array(json!({"type":"object"})),"truncated":{"type":"boolean"},"diagnostic":reference("DnsDiagnostic")})));
+    schemas["System"]["properties"]["interfaces"] = object(
+        &["lans", "lan", "wan"],
+        json!({
+            "lans":array(reference("LanInterface")),
+            "lan":nullable(object(&["name", "address"], json!({"name":string(),"address":string()}))),
+            "wan":object(&["name"], json!({"name":string()}))
+        }),
+    );
+    schemas["Host"]["properties"]["lan_interfaces"] = array(loose_object(
+        json!({"name":string(),"interface":string(),"expected_address":string(),"address_present":nullable(json!({"type":"boolean"})),"link_up":nullable(json!({"type":"boolean"})),"address_owned":nullable(json!({"type":"boolean"})),"link_owned":nullable(json!({"type":"boolean"})),"wan_overlap":nullable(json!({"type":"boolean"})),"in_sync":nullable(json!({"type":"boolean"})),"error":nullable(string())}),
+    ));
+    schemas["Config"]["properties"]["config"]["properties"] = json!({"lans":array(loose_object(json!({"name":string(),"interface":string(),"address":string(),"dhcp":{"type":"object"}}))),"lan":nullable(json!({"type":"object"})),"dhcp":nullable(json!({"type":"object"}))});
     schemas.insert("EmptyRequest".into(), object(&[], json!({})));
     schemas.insert(
         "ExpectedGeneration".into(),
@@ -229,7 +256,7 @@ pub fn document() -> Value {
         ],
     );
     matching["description"] = json!(
-        "At least domain or ip is required. resolve=true requires admin, domain, no ip; independent 5-second resolver, no cache/DNS_IP/FLOW/health/counter/RR writes. Domain-only preview with earlier IP rules is incomplete. Packet preview handles local LAN, DNS/53, proxy UDP/443 QUIC."
+        "At least domain or ip is required. resolve=true requires admin, domain, no ip; independent 5-second resolver, no cache/DNS_IP/FLOW/health/counter/RR writes. Domain-only preview with earlier IP rules is incomplete. Packet preview passes configured LAN prefixes through Linux routing; only the ingress LAN gateway at port 53 uses the DNS listener. In multiple LANs, gateway:53 requires client_ip within a configured LAN to identify ingress; otherwise match_status is incomplete, target is null, and missing_inputs contains client_ip. Non-LAN DNS/53 and proxy UDP/443 QUIC are also previewed."
     );
     matching["x-role-if-resolve"] = json!("admin");
     add(&mut paths, "/rules/match", "get", matching);
@@ -293,6 +320,7 @@ pub fn document() -> Value {
             combine(
                 pagination(),
                 vec![
+                    query("lan", string(), false),
                     query("mac", mac(), false),
                     query("ip", ipv4(), false),
                     enumeration("kind", &["lease", "reservation", "guard"]),
@@ -413,6 +441,11 @@ pub fn document() -> Value {
             None,
             vec![
                 json!({"name":"mac","in":"path","required":true,"schema":mac()}),
+                query(
+                    "lan",
+                    json!({"type":"string","description":"Stable LAN name. Required when multiple LANs are configured; omitted only for a single LAN."}),
+                    false,
+                ),
                 query("expected_lease_id", string(), true),
             ],
         ),

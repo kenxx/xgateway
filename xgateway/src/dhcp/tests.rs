@@ -55,11 +55,11 @@ async fn acknowledge(manager: &mut LeaseManager, client: u8, now: i64) -> Ipv4Ad
         .unwrap()
         .unwrap();
     assert_eq!(message_type(&offer), MessageType::Offer);
-    let ack = manager
-        .handle(&selecting(client, offer.yiaddr()), now + 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut selection = selecting(client, offer.yiaddr());
+    selection
+        .opts_mut()
+        .insert(DhcpOption::ServerIdentifier(manager.server));
+    let ack = manager.handle(&selection, now + 1).await.unwrap().unwrap();
     assert_eq!(message_type(&ack), MessageType::Ack);
     ack.yiaddr()
 }
@@ -397,6 +397,7 @@ async fn sqlite_conflict_produces_no_ack_or_in_memory_assignment() {
     // Simulate a durable write that the manager has not observed, forcing the ACK commit to fail.
     store
         .upsert_lease(&Lease {
+            lan_id: DEFAULT_LAN_ID.into(),
             mac: "02:00:00:00:00:02".into(),
             ip: offer.yiaddr(),
             hostname: None,
@@ -1104,7 +1105,7 @@ async fn revoke_static_fails_and_effect_failure_rolls_back_every_persistent_chan
         .unwrap_err();
     assert!(error.to_string().contains("audit write"));
     assert_eq!(store.load_leases(100).await.unwrap().len(), 2);
-    assert!(store.dhcp_guards().await.unwrap().is_empty());
+    assert!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().is_empty());
     assert_eq!(manager.active_leases(100), 2);
     let result = manager
         .revoke_with_effect(
@@ -1119,7 +1120,7 @@ async fn revoke_static_fails_and_effect_failure_rolls_back_every_persistent_chan
         .await
         .unwrap();
     assert_eq!(result.revoked.lease_id, id);
-    assert_eq!(store.dhcp_guards().await.unwrap().len(), 1);
+    assert_eq!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1238,4 +1239,456 @@ async fn socket_owner_serializes_renew_ack_and_revoke_and_keeps_old_address_guar
     stop.send(true).unwrap();
     task.await.unwrap().unwrap();
     assert!(handle.snapshot(100).await.is_err());
+}
+
+fn multi_lan_configuration(index: u8) -> (DhcpConfig, LanConfig) {
+    let (mut config, mut lan) = configuration();
+    config.range = [
+        Ipv4Addr::new(10, index, 0, 100),
+        Ipv4Addr::new(10, index, 0, 101),
+    ];
+    lan.interface = format!("test{index}");
+    lan.address = Ipv4Net::new(Ipv4Addr::new(10, index, 0, 1), 24).unwrap();
+    (config, lan)
+}
+
+async fn controlled_lan(
+    name: &str,
+    config: &DhcpConfig,
+    lan: &LanConfig,
+    store: Store,
+    clock: &FakeClock,
+) -> LeaseManager {
+    LeaseManager::new_for_lan_with_clock(name, config, lan, store, Arc::new(clock.clone()))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn multi_lan_same_mac_ack_and_reopen_restore_each_network_independently() {
+    let (home_config, home_lan) = multi_lan_configuration(0);
+    let (guest_config, guest_lan) = multi_lan_configuration(1);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("two-lans.db");
+    let store = Store::open(&path).await.unwrap();
+    let home_clock = FakeClock::new(100);
+    let guest_clock = FakeClock::new(100);
+    let mut home = controlled_lan(
+        DEFAULT_LAN_ID,
+        &home_config,
+        &home_lan,
+        store.clone(),
+        &home_clock,
+    )
+    .await;
+    let mut guest = controlled_lan(
+        "guest",
+        &guest_config,
+        &guest_lan,
+        store.clone(),
+        &guest_clock,
+    )
+    .await;
+    let (home_ip, guest_ip) = tokio::join!(
+        acknowledge(&mut home, 1, 100),
+        acknowledge(&mut guest, 1, 100),
+    );
+    assert_eq!(home_ip, home_config.range[0]);
+    assert_eq!(guest_ip, guest_config.range[0]);
+    assert_ne!(home_ip, guest_ip);
+    let home_id = current_id(&home, 1);
+    let guest_id = current_id(&guest, 1);
+    assert_ne!(home_id, guest_id);
+    let durable = store.load_leases(101).await.unwrap();
+    assert_eq!(durable.len(), 2);
+    assert_eq!(durable[0].mac, durable[1].mac);
+    assert_eq!(
+        store.load_lan_leases(DEFAULT_LAN_ID, 101).await.unwrap()[0].ip,
+        home_ip
+    );
+    assert_eq!(
+        store.load_lan_leases("guest", 101).await.unwrap()[0].ip,
+        guest_ip
+    );
+    drop(home);
+    drop(guest);
+    drop(store);
+
+    home_clock.update(200, 200_000);
+    guest_clock.update(200, 200_000);
+    let store = Store::open(&path).await.unwrap();
+    // Restore the new LAN first: it must not consume or discard legacy/default rows.
+    let mut guest = controlled_lan(
+        "guest",
+        &guest_config,
+        &guest_lan,
+        store.clone(),
+        &guest_clock,
+    )
+    .await;
+    assert_eq!(
+        store.load_lan_leases(DEFAULT_LAN_ID, 200).await.unwrap()[0].ip,
+        home_ip
+    );
+    let mut home = controlled_lan(
+        DEFAULT_LAN_ID,
+        &home_config,
+        &home_lan,
+        store.clone(),
+        &home_clock,
+    )
+    .await;
+    assert_eq!(current_id(&home, 1), home_id);
+    assert_eq!(current_id(&guest, 1), guest_id);
+    assert_eq!(home.active_leases(200), 1);
+    assert_eq!(guest.active_leases(200), 1);
+    for (manager, ip, gateway) in [
+        (&mut home, home_ip, home_lan.address.addr()),
+        (&mut guest, guest_ip, guest_lan.address.addr()),
+    ] {
+        let mut renew = request(1, MessageType::Request);
+        renew.set_ciaddr(ip);
+        let ack = manager.handle(&renew, 201).await.unwrap().unwrap();
+        assert_eq!(message_type(&ack), MessageType::Ack);
+        assert_eq!(ack.yiaddr(), ip);
+        assert!(
+            matches!(ack.opts().get(OptionCode::Router), Some(DhcpOption::Router(addresses)) if addresses == &vec![gateway])
+        );
+        assert!(
+            matches!(ack.opts().get(OptionCode::DomainNameServer), Some(DhcpOption::DomainNameServer(addresses)) if addresses == &vec![gateway])
+        );
+    }
+    assert_eq!(store.load_leases(201).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn multi_lan_release_and_decline_preserve_other_network_lease_and_identity() {
+    let (home_config, home_lan) = multi_lan_configuration(0);
+    let (guest_config, guest_lan) = multi_lan_configuration(1);
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut home = controlled_lan(
+        DEFAULT_LAN_ID,
+        &home_config,
+        &home_lan,
+        store.clone(),
+        &clock,
+    )
+    .await;
+    let mut guest = controlled_lan("guest", &guest_config, &guest_lan, store.clone(), &clock).await;
+    let home_ip = acknowledge(&mut home, 1, 100).await;
+    let guest_ip = acknowledge(&mut guest, 1, 100).await;
+    let guest_id = current_id(&guest, 1);
+    let guest_rows = store.load_lan_leases("guest", 100).await.unwrap();
+    let mut release = request(1, MessageType::Release);
+    release.set_ciaddr(home_ip);
+    release
+        .opts_mut()
+        .insert(DhcpOption::ServerIdentifier(home_lan.address.addr()));
+    home.handle(&release, 110).await.unwrap();
+    assert!(
+        store
+            .load_lan_leases(DEFAULT_LAN_ID, 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .dhcp_identities(DEFAULT_LAN_ID)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.load_lan_leases("guest", 100).await.unwrap(),
+        guest_rows
+    );
+    assert_eq!(current_id(&guest, 1), guest_id);
+
+    clock.update(111, 111_000);
+    let reacquired = acknowledge(&mut home, 1, 111).await;
+    let mut decline = request(1, MessageType::Decline);
+    decline
+        .opts_mut()
+        .insert(DhcpOption::RequestedIpAddress(reacquired));
+    decline
+        .opts_mut()
+        .insert(DhcpOption::ServerIdentifier(home_lan.address.addr()));
+    home.handle(&decline, 113).await.unwrap();
+    assert!(
+        store
+            .load_lan_leases(DEFAULT_LAN_ID, 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .dhcp_identities(DEFAULT_LAN_ID)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.load_lan_leases("guest", 100).await.unwrap(),
+        guest_rows
+    );
+    assert_eq!(
+        store.dhcp_identities("guest").await.unwrap()[0].1.lease_id,
+        guest_id
+    );
+    let restored = controlled_lan("guest", &guest_config, &guest_lan, store, &clock).await;
+    assert_eq!(restored.leases["02:00:00:00:00:01"].ip, guest_ip);
+    assert_eq!(current_id(&restored, 1), guest_id);
+}
+
+#[tokio::test]
+async fn multi_lan_revoke_static_binding_guard_and_expiration_remain_scoped() {
+    let (mut home_config, home_lan) = multi_lan_configuration(0);
+    let (mut guest_config, guest_lan) = multi_lan_configuration(1);
+    home_config.lease = Duration::from_secs(60);
+    guest_config.static_leases.push(StaticLease {
+        mac: "02:00:00:00:00:01".into(),
+        ip: guest_config.range[0],
+    });
+    let store = Store::open(":memory:").await.unwrap();
+    let home_clock = FakeClock::new(100);
+    let guest_clock = FakeClock::new(100);
+    let mut home = controlled_lan(
+        DEFAULT_LAN_ID,
+        &home_config,
+        &home_lan,
+        store.clone(),
+        &home_clock,
+    )
+    .await;
+    let mut guest = controlled_lan(
+        "guest",
+        &guest_config,
+        &guest_lan,
+        store.clone(),
+        &guest_clock,
+    )
+    .await;
+    let home_ip = acknowledge(&mut home, 1, 100).await;
+    acknowledge(&mut guest, 1, 100).await;
+    acknowledge(&mut guest, 2, 100).await;
+    let home_id = current_id(&home, 1);
+    let guest_id = current_id(&guest, 1);
+    let guest_guard_id = current_id(&guest, 2);
+    let guest_rows = store.load_lan_leases("guest", 100).await.unwrap();
+    assert!(
+        home.revoke("02:00:00:00:00:01", &guest_id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("lease_conflict")
+    );
+    assert!(
+        guest
+            .revoke("02:00:00:00:00:01", &guest_id)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("lease_static")
+    );
+    assert!(
+        home.revoke_with_effect(
+            "02:00:00:00:00:01",
+            &home_id,
+            Some(Box::new(|_| anyhow::bail!("audit rejected")))
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        store
+            .load_lan_leases(DEFAULT_LAN_ID, 100)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().is_empty());
+    assert_eq!(
+        store.load_lan_leases("guest", 100).await.unwrap(),
+        guest_rows
+    );
+
+    let revoked = home.revoke("02:00:00:00:00:01", &home_id).await.unwrap();
+    assert_eq!(revoked.revoked.lan_id, DEFAULT_LAN_ID);
+    assert!(
+        store
+            .load_lan_leases(DEFAULT_LAN_ID, 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.load_lan_leases("guest", 100).await.unwrap(),
+        guest_rows
+    );
+    guest
+        .revoke("02:00:00:00:00:02", &guest_guard_id)
+        .await
+        .unwrap();
+    assert_eq!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().len(), 1);
+    assert_eq!(store.dhcp_guards("guest").await.unwrap().len(), 1);
+    assert_eq!(current_id(&guest, 1), guest_id);
+
+    // A newly bound static address must still honor this LAN's prior ACK guard.
+    home_config.static_leases.push(StaticLease {
+        mac: "02:00:00:00:00:01".into(),
+        ip: home_ip,
+    });
+    home = home.refresh(&home_config, &home_lan, 102).await.unwrap();
+    assert!(
+        home.handle(&request(1, MessageType::Discover), 103)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(home.view(100).unwrap().pool.held_by_guards, 1);
+    let guest_static = store.load_lan_leases("guest", 100).await.unwrap();
+    // Advancing one actor must not delete another actor's lease/guard records.
+    home_clock.update(4000, 4_000_000);
+    let offer = home
+        .handle(&request(1, MessageType::Discover), 4000)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(offer.yiaddr(), home_ip);
+    assert!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().is_empty());
+    let guest_guards = store.dhcp_guards("guest").await.unwrap();
+    assert_eq!(guest_guards.len(), 1);
+    assert_eq!(guest_guards[0].lease_id, guest_guard_id);
+    assert_eq!(
+        store.load_lan_leases("guest", 100).await.unwrap(),
+        guest_static
+    );
+    let restored = controlled_lan("guest", &guest_config, &guest_lan, store, &guest_clock).await;
+    assert_eq!(current_id(&restored, 1), guest_id);
+    assert_eq!(restored.guards.len(), 1);
+    assert_eq!(restored.view(100).unwrap().pool.active_static_in_pool, 1);
+}
+
+#[tokio::test]
+async fn multi_lan_snapshot_budget_keeps_all_pools_and_handle_revoke_is_scoped() {
+    let (home_config, home_lan) = multi_lan_configuration(0);
+    let (guest_config, guest_lan) = multi_lan_configuration(1);
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut home = controlled_lan(
+        DEFAULT_LAN_ID,
+        &home_config,
+        &home_lan,
+        store.clone(),
+        &clock,
+    )
+    .await;
+    let mut guest = controlled_lan("guest", &guest_config, &guest_lan, store.clone(), &clock).await;
+    acknowledge(&mut home, 1, 100).await;
+    acknowledge(&mut home, 2, 100).await;
+    acknowledge(&mut guest, 1, 100).await;
+    acknowledge(&mut guest, 2, 100).await;
+    let home_id = current_id(&home, 1);
+    let guest_id = current_id(&guest, 1);
+    let home_rows = store.load_lan_leases(DEFAULT_LAN_ID, 100).await.unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let mut handles = std::collections::BTreeMap::new();
+    let mut tasks = Vec::new();
+    for (name, manager) in [(DEFAULT_LAN_ID, home), ("guest", guest)] {
+        let mut service = DhcpService {
+            interface: format!("test-{name}"),
+            manager,
+            management: None,
+        };
+        handles.insert(name.to_owned(), service.management_handle());
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        tasks.push(tokio::spawn(service.serve(socket, shutdown.clone())));
+    }
+    let aggregate = DhcpHandle::aggregate(handles);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let views = aggregate.snapshot_all(3).await.unwrap();
+        assert_eq!(views.len(), 2);
+        assert_eq!(views.iter().map(|view| view.items.len()).sum::<usize>(), 3);
+        assert_eq!(views[0].lan_id, DEFAULT_LAN_ID);
+        assert_eq!(views[0].items.len(), 2);
+        assert!(!views[0].truncated);
+        assert_eq!(views[1].lan_id, "guest");
+        assert_eq!(views[1].items.len(), 1);
+        assert!(views[1].truncated);
+        assert!(
+            views
+                .iter()
+                .all(|view| view.total == 2 && view.pool.active_dynamic == 2)
+        );
+        let empty = aggregate.snapshot_all(0).await.unwrap();
+        assert_eq!(empty.len(), 2);
+        assert!(empty.iter().all(|view| view.items.is_empty()
+            && view.truncated
+            && view.total == 2
+            && view.pool.active_dynamic == 2));
+        let full = aggregate.snapshot_all(4).await.unwrap();
+        assert_eq!(full.iter().map(|view| view.items.len()).sum::<usize>(), 4);
+        assert!(full.iter().all(|view| !view.truncated));
+        assert!(
+            aggregate
+                .revoke("02:00:00:00:00:01", &home_id)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("lan_required")
+        );
+        let guest_handle = aggregate.lan("guest").unwrap();
+        assert!(
+            guest_handle
+                .revoke("02:00:00:00:00:01", &home_id)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("lease_conflict")
+        );
+        guest_handle
+            .revoke("02:00:00:00:00:01", &guest_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.load_lan_leases(DEFAULT_LAN_ID, 100).await.unwrap(),
+            home_rows
+        );
+        assert_eq!(
+            store.dhcp_identities(DEFAULT_LAN_ID).await.unwrap().len(),
+            2
+        );
+        assert_eq!(store.dhcp_guards("guest").await.unwrap()[0].lan_id, "guest");
+        assert!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().is_empty());
+        assert_eq!(
+            aggregate
+                .lan(DEFAULT_LAN_ID)
+                .unwrap()
+                .snapshot(10)
+                .await
+                .unwrap()
+                .pool
+                .active_dynamic,
+            2
+        );
+        assert_eq!(
+            guest_handle.snapshot(10).await.unwrap().pool.held_by_guards,
+            1
+        );
+    })
+    .await
+    .unwrap();
+    stop.send(true).unwrap();
+    for task in tasks {
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+    assert!(aggregate.snapshot_all(10).await.is_err());
 }

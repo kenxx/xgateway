@@ -3,16 +3,7 @@
 use super::*;
 
 pub(super) fn reload_compatible(previous: &Config, next: &Config) -> Result<()> {
-    if !management::restart_fields(previous, next).is_empty()
-        || previous.lan.interface != next.lan.interface
-        || previous.lan.address != next.lan.address
-        || previous.wan.interface != next.wan.interface
-        || previous.storage.path != next.storage.path
-        || previous.routing.fwmark != next.routing.fwmark
-        || previous.routing.table != next.routing.table
-        || previous.dns.listen_port != next.dns.listen_port
-        || previous.proxy.port_base != next.proxy.port_base
-    {
+    if !management::restart_fields(previous, next).is_empty() {
         bail!(
             "live changes to interfaces, LAN address, database path, routing or listener ports are not yet supported; previous configuration retained"
         )
@@ -127,7 +118,7 @@ pub(super) struct ReloadContext<'a> {
     pub(super) listeners: &'a mut HashMap<u16, Listener>,
     pub(super) manager: &'a mut ProviderManager,
     pub(super) store: &'a Store,
-    pub(super) dhcp: &'a tokio::sync::mpsc::Sender<DhcpUpdate>,
+    pub(super) dhcp: &'a BTreeMap<String, tokio::sync::mpsc::Sender<DhcpUpdate>>,
 }
 pub(super) async fn commit_reload(
     prepared: PreparedReload,
@@ -210,7 +201,7 @@ pub(super) async fn commit_reload(
             dns.update_snapshot_at_generation(dns_snapshot(&next), next.generation)?;
             bpf.lock()
                 .map_err(|_| anyhow!("BPF lock poisoned"))?
-                .set_config(bpf_config(&next))
+                .set_lan_configs(&bpf_configs(&next))
         },
         || restore_maps(&previous, &next, dns, bpf),
     );

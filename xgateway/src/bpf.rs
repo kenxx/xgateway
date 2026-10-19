@@ -2,8 +2,12 @@
 //! Loading, map updates and attachment remain separate operations; attachment is
 //! the final startup step after routes and transparent listeners are ready.
 use aya::{Ebpf, programs::tc::SchedClassifierLink};
-use std::{collections::BTreeMap, fs::File, path::PathBuf};
-use xgateway_common::{CidrEntry, CidrPrefix, MAX_GROUPS};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    path::PathBuf,
+};
+use xgateway_common::{CidrEntry, CidrPrefix, Config, MAX_GROUPS};
 
 mod attachment;
 mod control;
@@ -21,17 +25,20 @@ mod telemetry;
 pub use migration::migrate_guardian_pins;
 pub use policy::validate_config;
 pub use sampling::MapSample;
-pub use telemetry::{BpfHostMetadata, BpfMapMetadata, BpfProgramMetadata};
+pub use telemetry::{BpfHostMetadata, BpfInterfaceMetadata, BpfMapMetadata, BpfProgramMetadata};
 
 pub struct Bpf {
     // Rust drops fields in declaration order; remove the link before map fds.
-    link: Option<SchedClassifierLink>,
+    links: BTreeMap<String, SchedClassifierLink>,
     ebpf: Ebpf,
     cidr: BTreeMap<CidrPrefix, CidrEntry>,
     group_ports: [u16; MAX_GROUPS as usize],
+    lan_configs: BTreeMap<u32, Config>,
+    lan_interfaces: BTreeMap<String, u32>,
+    lan_prefixes: BTreeSet<CidrPrefix>,
     guard_pin_root: PathBuf,
-    guard_link: Option<SchedClassifierLink>,
-    attached_interface: Option<String>,
+    guard_links: BTreeMap<String, SchedClassifierLink>,
+    attached_interfaces: BTreeSet<String>,
     owner: u64,
     _owner_lock: File,
 }

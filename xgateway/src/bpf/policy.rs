@@ -1,23 +1,211 @@
 //! Validated classifier policy and transactional CIDR replacement.
-use super::Bpf;
+use super::{
+    Bpf,
+    attachment::{interface_index, validate_interfaces},
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use aya::maps::{
     Array, HashMap, MapData,
     lpm_trie::{Key, LpmTrie},
 };
-use std::{borrow::BorrowMut, collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    borrow::BorrowMut,
+    collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
+};
 use xgateway_common::{
-    CidrEntry, CidrPrefix, Config, DIRECT, LocalTcpKey, MAX_GROUPS, REJECT, group_socket_mark,
-    group_target, target_group,
+    CidrEntry, CidrPrefix, Config, DIRECT, LocalTcpKey, MAX_GROUPS, MAX_LANS, REJECT,
+    group_socket_mark, group_target, target_group,
 };
 
 impl Bpf {
     pub fn set_config(&mut self, mut config: Config) -> Result<()> {
+        ensure!(
+            self.attached_interfaces.len() <= 1,
+            "use per-interface configuration for multiple LANs"
+        );
         validate_config(&config)?;
         config._pad = 0;
-        Array::<_, Config>::try_from(self.ebpf.map_mut("CONFIG").context("CONFIG map missing")?)?
-            .set(0, config, 0)
-            .context("write CONFIG")
+        let mut next = self.lan_configs.clone();
+        for entry in next.values_mut() {
+            *entry = config;
+        }
+        next.insert(0, config);
+        self.write_lan_configs(next)
+    }
+
+    pub fn set_lan_configs(&mut self, configs: &[(String, Config)]) -> Result<()> {
+        let interfaces: Vec<_> = configs
+            .iter()
+            .map(|(interface, _)| interface.clone())
+            .collect();
+        validate_interfaces(&interfaces)?;
+        let targets: BTreeSet<_> = interfaces.into_iter().collect();
+        ensure!(
+            self.attached_interfaces.is_empty() || self.attached_interfaces == targets,
+            "LAN configuration topology changes require a daemon restart"
+        );
+        let mut next = BTreeMap::new();
+        let mut indices = BTreeMap::new();
+        for (interface, config) in configs {
+            validate_config(config)?;
+            let ifindex = interface_index(interface)?;
+            ensure!(ifindex != 0, "LAN interface {interface} is unavailable");
+            let mut config = *config;
+            config._pad = 0;
+            ensure!(
+                next.insert(ifindex, config).is_none(),
+                "duplicate LAN interface index"
+            );
+            indices.insert(interface.clone(), ifindex);
+        }
+        self.write_lan_configs(next)?;
+        self.lan_interfaces = indices;
+        self.attached_interfaces = targets;
+        Ok(())
+    }
+
+    fn write_lan_configs(&mut self, next: BTreeMap<u32, Config>) -> Result<()> {
+        let mut map = HashMap::<_, u32, Config>::try_from(
+            self.ebpf.map_mut("CONFIG").context("CONFIG map missing")?,
+        )?;
+        let mut added = BTreeSet::new();
+        let apply = (|| -> Result<()> {
+            for (&ifindex, &config) in &next {
+                map.insert(ifindex, config, 0)
+                    .context("write interface CONFIG")?;
+                if !self.lan_configs.contains_key(&ifindex) {
+                    added.insert(ifindex);
+                }
+            }
+            for ifindex in self
+                .lan_configs
+                .keys()
+                .filter(|ifindex| !next.contains_key(ifindex))
+            {
+                map.remove(ifindex)
+                    .context("remove stale interface CONFIG")?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = apply {
+            let mut rollback_error = None;
+            for (&ifindex, &config) in &self.lan_configs {
+                if let Err(error) = map.insert(ifindex, config, 0) {
+                    rollback_error = Some(error);
+                }
+            }
+            for ifindex in added {
+                if let Err(error) = map.remove(&ifindex) {
+                    rollback_error = Some(error);
+                }
+            }
+            return Err(match rollback_error {
+                Some(rollback) => {
+                    error.context(format!("interface CONFIG rollback also failed: {rollback}"))
+                }
+                None => error,
+            });
+        }
+        self.lan_configs = next;
+        Ok(())
+    }
+
+    pub(super) fn publish_interface_config(&mut self, interface: &str, ifindex: u32) -> Result<()> {
+        if self.lan_interfaces.get(interface).copied() == Some(ifindex) {
+            return Ok(());
+        }
+        let previous = self.lan_interfaces.get(interface).copied();
+        let config = previous
+            .and_then(|index| self.lan_configs.get(&index))
+            .or_else(|| self.lan_configs.get(&0))
+            .copied()
+            .context("LAN interface CONFIG is missing")?;
+        let mut next = self.lan_configs.clone();
+        if let Some(index) = previous {
+            next.remove(&index);
+        }
+        next.insert(ifindex, config);
+        self.write_lan_configs(next)?;
+        self.lan_interfaces.insert(interface.to_owned(), ifindex);
+        Ok(())
+    }
+
+    pub fn set_lan_prefixes(&mut self, prefixes: &[CidrPrefix]) -> Result<()> {
+        ensure!(
+            !prefixes.is_empty() && prefixes.len() <= MAX_LANS as usize,
+            "configure between 1 and {MAX_LANS} LAN prefixes"
+        );
+        let mut next = BTreeSet::new();
+        let mut networks = Vec::new();
+        for &prefix in prefixes {
+            ensure!(
+                prefix.prefix_len > 0 && prefix.prefix_len <= 32,
+                "invalid LAN prefix length"
+            );
+            let network = ipnet::Ipv4Net::new(
+                Ipv4Addr::from(prefix.address.to_ne_bytes()),
+                prefix.prefix_len as u8,
+            )?;
+            ensure!(
+                network.addr() == network.network(),
+                "LAN prefix contains host bits"
+            );
+            for prior in &networks {
+                let prior: &ipnet::Ipv4Net = prior;
+                ensure!(
+                    !prior.contains(&network.network()) && !network.contains(&prior.network()),
+                    "LAN prefixes must not overlap"
+                );
+            }
+            ensure!(next.insert(prefix), "duplicate LAN prefix");
+            networks.push(network);
+        }
+        let mut map = LpmTrie::<_, u32, u32>::try_from(
+            self.ebpf
+                .map_mut("LAN_PREFIXES")
+                .context("LAN_PREFIXES map missing")?,
+        )?;
+        let mut added = BTreeSet::new();
+        let apply = (|| -> Result<()> {
+            for prefix in &next {
+                map.insert(&Key::new(prefix.prefix_len, prefix.address), 1, 0)
+                    .context("write LAN prefix")?;
+                if !self.lan_prefixes.contains(prefix) {
+                    added.insert(*prefix);
+                }
+            }
+            for prefix in self
+                .lan_prefixes
+                .iter()
+                .filter(|prefix| !next.contains(prefix))
+            {
+                map.remove(&Key::new(prefix.prefix_len, prefix.address))
+                    .context("remove stale LAN prefix")?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = apply {
+            let mut rollback_error = None;
+            for prefix in &self.lan_prefixes {
+                if let Err(error) = map.insert(&Key::new(prefix.prefix_len, prefix.address), 1, 0) {
+                    rollback_error = Some(error);
+                }
+            }
+            for prefix in added {
+                if let Err(error) = map.remove(&Key::new(prefix.prefix_len, prefix.address)) {
+                    rollback_error = Some(error);
+                }
+            }
+            return Err(match rollback_error {
+                Some(rollback) => {
+                    error.context(format!("LAN prefix rollback also failed: {rollback}"))
+                }
+                None => error,
+            });
+        }
+        self.lan_prefixes = next;
+        Ok(())
     }
 
     pub fn set_group_port(&mut self, group: u32, port: u16) -> Result<()> {

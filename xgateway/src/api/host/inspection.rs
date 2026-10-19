@@ -8,7 +8,7 @@ use crate::config::Config;
 use serde_json::{Value, json};
 use std::time::Duration;
 pub fn sysctl_expectations(config: &Config) -> Vec<(String, String, String)> {
-    vec![
+    let mut expected = vec![
         (
             "net.ipv4.ip_forward".into(),
             "/proc/sys/net/ipv4/ip_forward".into(),
@@ -19,12 +19,15 @@ pub fn sysctl_expectations(config: &Config) -> Vec<(String, String, String)> {
             "/proc/sys/net/ipv4/conf/all/rp_filter".into(),
             "0".into(),
         ),
+    ];
+    expected.extend(config.lans.iter().map(|lan| {
         (
-            format!("net.ipv4.conf.{}.rp_filter", config.lan.interface),
-            format!("/proc/sys/net/ipv4/conf/{}/rp_filter", config.lan.interface),
+            format!("net.ipv4.conf.{}.rp_filter", lan.interface),
+            format!("/proc/sys/net/ipv4/conf/{}/rp_filter", lan.interface),
             "0".into(),
-        ),
-    ]
+        )
+    }));
+    expected
 }
 
 /// JSON canonicalization retains rule order and semantics, excluding kernel observations.
@@ -58,10 +61,11 @@ impl HostManager {
             let rule_args = ["-4", "-N", "-j", "rule", "list"];
             let route_args = ["-4", "-N", "-j", "route", "list", "table", &table];
             let nft_args = ["-j", "list", "table", "inet", "xgateway"];
-            let (rules, routes, nft) = tokio::join!(
+            let (rules, routes, nft, lan_interfaces) = tokio::join!(
                 self.command_json("ip", &rule_args),
                 self.command_json("ip", &route_args),
-                self.command_json("nft", &nft_args)
+                self.command_json("nft", &nft_args),
+                self.inspect_lan_interfaces()
             );
             let expected_rule = json!({"priority":100,"fwmark":self.config.routing.fwmark,"table":self.config.routing.table});
             let rule_present = rules.as_ref().ok().and_then(Value::as_array).map(|rules| {
@@ -100,6 +104,7 @@ impl HostManager {
                 sysctl
                     .iter()
                     .map(|s| s.in_sync)
+                    .chain(lan_interfaces.iter().map(|lan| lan["in_sync"].as_bool()))
                     .chain([routing_sync, nft_sync]),
             );
             HostSnapshot {
@@ -107,6 +112,7 @@ impl HostManager {
                 config_generation: generation,
                 in_sync,
                 sysctl,
+                lan_interfaces,
                 policy_routing,
                 nftables,
                 tc: vec![],
@@ -131,6 +137,11 @@ impl HostManager {
                         error: Some("host inspection exceeded 5 second budget".into()),
                     })
                     .collect(),
+                lan_interfaces: self.config.lans.iter().map(|lan| json!({
+                    "name":lan.name,"interface":lan.interface,"expected_address":lan.address.to_string(),
+                    "address_present":null,"link_up":null,"address_owned":null,"link_owned":null,
+                    "wan_overlap":null,"in_sync":null,"error":"inspection timeout"
+                })).collect(),
                 policy_routing: json!({"actual":null,"in_sync":null,"error":"inspection timeout"}),
                 nftables: json!({"actual_digest":null,"in_sync":null,"error":"inspection timeout"}),
                 tc: vec![],
@@ -165,7 +176,7 @@ pub(super) fn local_route_matches(route: &Value) -> bool {
         route["type"] == "local" || numeric_u32(&route["type"]) == Some(u32::from(libc::RTN_LOCAL));
     local && route["dst"] == "default" && route["dev"] == "lo"
 }
-fn combine(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+pub(super) fn combine(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
     let mut unknown = false;
     for value in values {
         match value {

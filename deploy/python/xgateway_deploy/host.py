@@ -4,10 +4,12 @@ import json
 import platform
 import re
 import shutil
+import socket
 import struct
 from pathlib import Path
 
 from .common import DeploymentError, command
+from .lans import configuration_lans
 
 BPFFS = Path("/sys/fs/bpf")
 
@@ -54,8 +56,13 @@ def runtime_prerequisites(*, require_mount=False):
 
 
 def network_prerequisites(config, *, ignore_pid=None):
-    lan, wan = config["lan"]["interface"], config["wan"]["interface"]
-    address = ipaddress.IPv4Interface(config["lan"]["address"])
+    lans = configuration_lans(config)
+    wan_config = config.get("wan")
+    wan = wan_config.get("interface") if isinstance(wan_config, dict) else None
+    if not isinstance(wan, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", wan):
+        raise DeploymentError("WAN interface must be a valid interface name")
+    if any(lan["interface"] == wan for lan in lans):
+        raise DeploymentError("LAN and WAN must be distinct interfaces")
     links = json.loads(command(["ip", "-j", "link", "show", "dev", wan]).stdout)
     if not links or "UP" not in links[0].get("flags", []):
         raise DeploymentError(f"WAN {wan} is down; configure its upstream connection first")
@@ -63,20 +70,26 @@ def network_prerequisites(config, *, ignore_pid=None):
     if not routes:
         raise DeploymentError(f"WAN {wan} has no IPv4 default route; configure its upstream connection first")
     interfaces = json.loads(command(["ip", "-j", "-4", "address", "show"]).stdout)
-    for interface in interfaces:
-        if interface["ifname"] == lan:
-            continue
-        for entry in interface.get("addr_info", []):
-            other = ipaddress.IPv4Interface(f"{entry['local']}/{entry['prefixlen']}")
-            if address.network.overlaps(other.network):
-                raise DeploymentError(f"LAN subnet overlaps an IPv4 subnet on {interface['ifname']}; choose a separate LAN subnet")
+    for lan in lans:
+        try:
+            socket.if_nametoindex(lan["interface"])
+        except OSError:
+            raise DeploymentError(f"LAN interface {lan['interface']} does not exist; create the VLAN/interface first") from None
+        address = ipaddress.IPv4Interface(lan["address"])
+        for interface in interfaces:
+            if interface["ifname"] == lan["interface"]:
+                continue
+            for entry in interface.get("addr_info", []):
+                other = ipaddress.IPv4Interface(f"{entry['local']}/{entry['prefixlen']}")
+                if address.network.overlaps(other.network):
+                    raise DeploymentError(f"LAN {lan['name']} subnet overlaps an IPv4 subnet on {interface['ifname']}; choose a separate LAN subnet")
     listener_conflicts(config, ignore_pid=ignore_pid)
 
 
 def listener_conflicts(config, *, ignore_pid=None):
     # ss includes %device for sockets bound to an interface, and processes for root.
     output = command(["ss", "--no-header", "--listening", "--numeric", "--tcp", "--udp", "--processes"]).stdout
-    lan, gateway = config["lan"]["interface"], str(ipaddress.IPv4Interface(config["lan"]["address"]).ip)
+    gateways = [(lan["interface"], str(ipaddress.IPv4Interface(lan["address"]).ip)) for lan in configuration_lans(config)]
     for line in output.splitlines():
         fields = line.split()
         if len(fields) < 5:
@@ -99,10 +112,9 @@ def listener_conflicts(config, *, ignore_pid=None):
             listen_host, listen_port = api["listen"].rsplit(":", 1)
             if port == int(listen_port) and (listen_host == "0.0.0.0" or host in ("*", "0.0.0.0", "::", listen_host)):
                 raise DeploymentError("web/API TCP listener conflicts with an existing service; choose a free --web-listen address/port")
-        if device and device != lan:
-            continue
         wildcard = host in ("*", "0.0.0.0", "::")
-        if port == 67 and protocol == "udp" and (wildcard or host == gateway):
+        on_lan = any((device is None or device == lan) and (wildcard or host == gateway) for lan, gateway in gateways)
+        if port == 67 and protocol == "udp" and on_lan:
             raise DeploymentError("DHCP UDP port 67 conflicts on LAN; disable/reconfigure that LAN's DHCP server or relay yourself")
-        if port == config["dns"]["listen-port"] and (wildcard or host == gateway):
+        if port == config["dns"]["listen-port"] and on_lan:
             raise DeploymentError("DNS TCP/UDP port 53 conflicts on LAN; reconfigure that DNS listener yourself (loopback-only systemd-resolved is supported)")

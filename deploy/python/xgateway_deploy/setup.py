@@ -191,6 +191,7 @@ def run_configuration(args, config, encoded, old_config):
     print(f"configuration installed: {CONFIG}")
     if not args.enable_web:
         print(f"DHCP pool: {','.join(config['dhcp']['range'])}; routing: DIRECT; API: root-only Unix socket")
+        print("for multiple LANs, edit lans in the configuration following config.example.yaml")
     else:
         print("existing gateway configuration retained; API: root-only Unix socket plus explicit TCP listener")
     web_setup_summary(config)
@@ -219,7 +220,10 @@ def recovery_command(arguments, *, timeout=30):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Configure and start xgateway without guessing or replacing host networking.")
+    parser = argparse.ArgumentParser(
+        description="Configure and start xgateway without guessing or replacing host networking.",
+        epilog="Initial setup creates one LAN. Configure multiple LANs with the lans format in config.example.yaml; --enable-web preserves either format.",
+    )
     parser.add_argument("--lan-interface", help="existing LAN/VLAN interface (required for initial setup)")
     parser.add_argument("--wan-interface", help="existing upstream interface with an IPv4 default route (required for initial setup)")
     parser.add_argument("--lan-address", help="gateway host CIDR, e.g. 10.88.0.1/24 (required for initial setup)")

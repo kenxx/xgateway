@@ -16,6 +16,7 @@ pub struct HostSnapshot {
     pub config_generation: u32,
     pub in_sync: Option<bool>,
     pub sysctl: Vec<SysctlObservation>,
+    pub lan_interfaces: Vec<Value>,
     pub policy_routing: Value,
     pub nftables: Value,
     pub tc: Vec<Value>,
@@ -45,6 +46,13 @@ pub enum HostAction {
         table: u32,
     },
     TcAttach {
+        interface: String,
+    },
+    LanAddress {
+        interface: String,
+        address: String,
+    },
+    LanLinkUp {
         interface: String,
     },
 }

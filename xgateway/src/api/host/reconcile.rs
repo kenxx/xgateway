@@ -2,9 +2,10 @@
 use super::{
     HostAction, HostManager, HostPlan,
     inspection::{local_route_matches, numeric_u32, policy_rule_matches, sysctl_expectations},
+    interfaces::{interface_address_present, interface_link_up},
     nftables::{expected_nft_json, nft_digest},
 };
-use crate::network::nft_rules_with_metrics;
+use crate::network::{lan_address_resource, lan_link_resource, nft_rules_with_metrics};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
@@ -12,6 +13,28 @@ impl HostManager {
     pub async fn plan(&self, generation: u32, dry_run: bool) -> HostPlan {
         let snapshot = self.snapshot(generation).await;
         let mut planned = Vec::new();
+        for lan in &snapshot.lan_interfaces {
+            if lan["wan_overlap"] != false {
+                continue;
+            }
+            let interface = lan["interface"]
+                .as_str()
+                .expect("observed configured interface");
+            if lan["address_present"] == false && lan["address_owned"] == true {
+                planned.push(HostAction::LanAddress {
+                    interface: interface.to_owned(),
+                    address: lan["expected_address"]
+                        .as_str()
+                        .expect("observed configured address")
+                        .to_owned(),
+                });
+            }
+            if lan["link_up"] == false && lan["link_owned"] == true {
+                planned.push(HostAction::LanLinkUp {
+                    interface: interface.to_owned(),
+                });
+            }
+        }
         for item in &snapshot.sysctl {
             if item.in_sync == Some(false) {
                 let path = sysctl_expectations(&self.config)
@@ -67,6 +90,67 @@ impl HostManager {
     /// TC actions require the loaded-program executor supplied by the runtime.
     pub async fn apply_action(&self, action: &HostAction) -> Result<Value> {
         match action {
+            HostAction::LanAddress { interface, address } => {
+                let lan = self
+                    .config
+                    .lans
+                    .iter()
+                    .find(|lan| lan.interface == *interface && lan.address.to_string() == *address)
+                    .context("LAN address action does not belong to current expected state")?;
+                if !self
+                    .ownership
+                    .owns(&lan_address_resource(interface, lan.address))
+                    .await?
+                {
+                    bail!("LAN address is not owned by this host")
+                }
+                self.validate_lan_wan_overlap(lan.address).await?;
+                let actual = self
+                    .command_json("ip", &["-4", "-j", "address", "show", "dev", interface])
+                    .await?;
+                match interface_address_present(&actual, lan.address) {
+                    Some(false) => {
+                        self.success_command(
+                            "ip",
+                            &["-4", "address", "add", address, "dev", interface],
+                            None,
+                        )
+                        .await?
+                    }
+                    Some(true) => {}
+                    None => bail!("invalid LAN address inspection output"),
+                }
+                let verified = self
+                    .command_json("ip", &["-4", "-j", "address", "show", "dev", interface])
+                    .await?;
+                if interface_address_present(&verified, lan.address) != Some(true) {
+                    bail!("LAN address repair verification failed")
+                }
+                Ok(
+                    json!({"kind":"lan_address","interface":interface,"address":address,"verified":true}),
+                )
+            }
+            HostAction::LanLinkUp { interface } => {
+                let lan = self
+                    .config
+                    .lans
+                    .iter()
+                    .find(|lan| lan.interface == *interface)
+                    .context("LAN link action does not belong to current expected state")?;
+                if !self.ownership.owns(&lan_link_resource(interface)).await? {
+                    bail!("LAN link action is not owned by this host")
+                }
+                self.validate_lan_wan_overlap(lan.address).await?;
+                self.success_command("ip", &["link", "set", "dev", interface, "up"], None)
+                    .await?;
+                let verified = self
+                    .command_json("ip", &["-4", "-j", "address", "show", "dev", interface])
+                    .await?;
+                if interface_link_up(&verified) != Some(true) {
+                    bail!("LAN link repair verification failed")
+                }
+                Ok(json!({"kind":"lan_link_up","interface":interface,"verified":true}))
+            }
             HostAction::Sysctl {
                 key, path, after, ..
             } => {

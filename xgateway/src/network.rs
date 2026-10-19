@@ -13,6 +13,7 @@ use rtnetlink::{
     },
 };
 use std::{
+    collections::HashSet,
     net::{IpAddr, Ipv4Addr, SocketAddrV4},
     process::Stdio,
 };
@@ -27,7 +28,13 @@ pub fn validate_management_listener(config: &Config, listen: SocketAddrV4) -> Re
     if listen.port() == 0 || listen.ip().is_multicast() || listen.ip().is_broadcast() {
         bail!("management listener requires a unicast IPv4 address and nonzero port")
     }
-    if !allow_lan && (listen.ip().is_unspecified() || config.lan.address.contains(listen.ip())) {
+    if !allow_lan
+        && (listen.ip().is_unspecified()
+            || config
+                .lans
+                .iter()
+                .any(|lan| lan.address.contains(listen.ip())))
+    {
         bail!("management LAN or wildcard listen requires allow-lan=true")
     }
     Ok(())
@@ -37,9 +44,7 @@ pub fn management_input_rules(
     config: &Config,
     metrics: Option<SocketAddrV4>,
 ) -> Result<Vec<String>> {
-    if !valid_interface(&config.lan.interface) {
-        bail!("invalid LAN interface")
-    }
+    validate_interfaces(config)?;
     let allow_lan = config.api.as_ref().is_some_and(|api| api.allow_lan);
     let mut endpoints = Vec::new();
     if let Some(listen) = config.api.as_ref().and_then(|api| api.listen) {
@@ -56,30 +61,52 @@ pub fn management_input_rules(
     if allow_lan {
         return Ok(Vec::new());
     }
-    Ok(endpoints
-        .into_iter()
-        .map(|listen| {
-            let destination = if listen.ip().is_unspecified() {
-                "meta nfproto ipv4 ".to_owned()
-            } else {
-                format!("ip daddr {} ", listen.ip())
-            };
-            format!(
-                "iifname \"{}\" {destination}fib daddr type local tcp dport {} drop;",
-                config.lan.interface,
-                listen.port()
-            )
+    Ok(config
+        .lans
+        .iter()
+        .flat_map(|lan| {
+            endpoints.iter().map(move |listen| {
+                let destination = if listen.ip().is_unspecified() {
+                    "meta nfproto ipv4 ".to_owned()
+                } else {
+                    format!("ip daddr {} ", listen.ip())
+                };
+                format!(
+                    "iifname \"{}\" {destination}fib daddr type local tcp dport {} drop;",
+                    lan.interface,
+                    listen.port()
+                )
+            })
         })
         .collect())
+}
+fn validate_interfaces(config: &Config) -> Result<()> {
+    if config.lans.is_empty() || !valid_interface(&config.wan.interface) {
+        bail!("invalid gateway interfaces")
+    }
+    let mut seen = HashSet::from([config.wan.interface.as_str()]);
+    for lan in &config.lans {
+        if !valid_interface(&lan.interface) || !seen.insert(&lan.interface) {
+            bail!("LAN interfaces must be valid, unique and different from WAN")
+        }
+    }
+    Ok(())
+}
+pub(crate) fn lan_address_resource(interface: &str, address: ipnet::Ipv4Net) -> String {
+    format!("lan-address:{interface}:{address}")
+}
+pub(crate) fn lan_link_resource(interface: &str) -> String {
+    format!("lan-link:{interface}")
+}
+pub(crate) fn networks_overlap(left: ipnet::Ipv4Net, right: ipnet::Ipv4Net) -> bool {
+    left.contains(&right.network()) || right.contains(&left.network())
 }
 pub fn nft_rules_with_metrics(
     config: &Config,
     replace: bool,
     metrics: Option<SocketAddrV4>,
 ) -> Result<String> {
-    if !valid_interface(&config.lan.interface) || !valid_interface(&config.wan.interface) {
-        bail!("invalid interface name")
-    }
+    validate_interfaces(config)?;
     let protections = management_input_rules(config, metrics)?;
     let input = if protections.is_empty() {
         String::new()
@@ -94,12 +121,16 @@ pub fn nft_rules_with_metrics(
         text.push_str("delete table inet xgateway\n")
     }
     let wan = &config.wan.interface;
-    let lan = &config.lan.interface;
+    let devices = std::iter::once(config.wan.interface.as_str())
+        .chain(config.lans.iter().map(|lan| lan.interface.as_str()))
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
     text.push_str(&format!(
         r#"table inet xgateway {{
     flowtable ft {{
         hook ingress priority 0;
-        devices = {{ "{wan}", "{lan}" }};
+        devices = {{ {devices} }};
     }}
 {input}    chain forward {{
         type filter hook forward priority 0;
@@ -172,7 +203,7 @@ pub struct NetworkState {
     connection: tokio::task::JoinHandle<()>,
     rule: Option<RuleMessage>,
     route: Option<RouteMessage>,
-    address: Option<AddressMessage>,
+    addresses: Vec<AddressMessage>,
     nft_owned: bool,
     ownership: HostOwnership,
     sysctl: Vec<(String, String, String)>,
@@ -203,7 +234,7 @@ impl NetworkState {
             connection,
             rule: None,
             route: None,
-            address: None,
+            addresses: Vec::new(),
             nft_owned: false,
             ownership,
             sysctl: Vec::new(),
@@ -228,8 +259,49 @@ impl NetworkState {
             .with_context(|| format!("interface {name} does not exist"))
     }
     async fn install(&mut self, config: &Config, metrics: Option<SocketAddrV4>) -> Result<()> {
-        let lan = self.link(&config.lan.interface).await?;
-        self.link(&config.wan.interface).await?;
+        let mut lans = Vec::with_capacity(config.lans.len());
+        for lan in &config.lans {
+            lans.push((lan, self.link(&lan.interface).await?));
+        }
+        let wan = self.link(&config.wan.interface).await?;
+        let mut wan_addresses = self
+            .handle
+            .address()
+            .get()
+            .set_link_index_filter(wan)
+            .execute();
+        while let Some(address) = wan_addresses.try_next().await? {
+            let ip = address
+                .attributes
+                .iter()
+                .find_map(|attribute| match attribute {
+                    AddressAttribute::Local(IpAddr::V4(ip)) => Some(*ip),
+                    _ => None,
+                })
+                .or_else(|| {
+                    address
+                        .attributes
+                        .iter()
+                        .find_map(|attribute| match attribute {
+                            AddressAttribute::Address(IpAddr::V4(ip)) => Some(*ip),
+                            _ => None,
+                        })
+                });
+            if let Some(ip) = ip {
+                let network = ipnet::Ipv4Net::new(ip, address.header.prefix_len)?;
+                if let Some((lan, _)) = lans
+                    .iter()
+                    .find(|(lan, _)| networks_overlap(lan.address, network))
+                {
+                    bail!(
+                        "LAN {} ({}) overlaps WAN address {}",
+                        lan.name,
+                        lan.address,
+                        network
+                    )
+                }
+            }
+        }
         let lo = self.link("lo").await?;
         // Validate executable before making any changes.
         let output = tokio::process::Command::new("nft")
@@ -269,31 +341,47 @@ impl NetworkState {
                 bail!("sysctl verification failed: {path}")
             }
         }
-        let mut addresses = self
-            .handle
-            .address()
-            .get()
-            .set_link_index_filter(lan)
-            .execute();
-        let mut exists = false;
-        while let Some(address) = addresses.try_next().await? {
-            if address.header.prefix_len==config.lan.address.prefix_len()&&address.attributes.iter().any(|a|matches!(a,AddressAttribute::Local(IpAddr::V4(ip)) if *ip==config.lan.address.addr())){exists=true;break}
+        for (lan, index) in lans {
+            let mut addresses = self
+                .handle
+                .address()
+                .get()
+                .set_link_index_filter(index)
+                .execute();
+            let mut existing = None;
+            while let Some(address) = addresses.try_next().await? {
+                if address.header.prefix_len == lan.address.prefix_len()
+                    && address.attributes.iter().any(|a| matches!(a, AddressAttribute::Local(IpAddr::V4(ip)) if *ip == lan.address.addr()))
+                {
+                    existing = Some(address);
+                    break;
+                }
+            }
+            let resource = lan_address_resource(&lan.interface, lan.address);
+            if let Some(address) = existing {
+                if self.ownership.owns(&resource).await? {
+                    self.addresses.push(address);
+                }
+            } else {
+                self.ownership.claim(&resource, false).await?;
+                let mut add = self.handle.address().add(
+                    index,
+                    IpAddr::V4(lan.address.addr()),
+                    lan.address.prefix_len(),
+                );
+                let message = add.message_mut().clone();
+                add.execute().await?;
+                self.addresses.push(message);
+            }
+            self.ownership
+                .claim(&lan_link_resource(&lan.interface), false)
+                .await?;
+            self.handle
+                .link()
+                .set(rtnetlink::LinkUnspec::new_with_index(index).up().build())
+                .execute()
+                .await?;
         }
-        if !exists {
-            let mut add = self.handle.address().add(
-                lan,
-                IpAddr::V4(config.lan.address.addr()),
-                config.lan.address.prefix_len(),
-            );
-            let message = add.message_mut().clone();
-            add.execute().await?;
-            self.address = Some(message);
-        }
-        self.handle
-            .link()
-            .set(rtnetlink::LinkUnspec::new_with_index(lan).up().build())
-            .execute()
-            .await?;
         nft_apply(&nft_rules_with_metrics(config, replace, metrics)?).await?;
         self.nft_owned = true;
         let mut rules = self.handle.rule().get(IpVersion::V4).execute();
@@ -401,10 +489,10 @@ impl NetworkState {
             }
             self.nft_owned = false;
         }
-        if let Some(address) = self.address.take()
-            && let Err(e) = self.handle.address().del(address).execute().await
-        {
-            failures.push(e.to_string())
+        for address in self.addresses.drain(..).rev() {
+            if let Err(e) = self.handle.address().del(address).execute().await {
+                failures.push(e.to_string())
+            }
         }
         for (path, original, applied) in self.sysctl.drain(..).rev() {
             match tokio::fs::read_to_string(&path).await {
@@ -460,6 +548,115 @@ mod tests {
     use super::*;
     fn sample() -> Config {
         Config::parse(include_str!("../../config.example.yaml")).unwrap()
+    }
+    fn multi_lan_sample() -> Config {
+        let mut config = sample();
+        config.lans.push(crate::config::LanNetwork {
+            name: "office".into(),
+            interface: "ens20".into(),
+            address: "10.89.0.1/24".parse().unwrap(),
+            dhcp: crate::config::DhcpConfig {
+                range: [
+                    "10.89.0.100".parse().unwrap(),
+                    "10.89.0.200".parse().unwrap(),
+                ],
+                lease: std::time::Duration::from_secs(3600),
+                static_leases: vec![],
+            },
+        });
+        config.validate().unwrap();
+        config
+    }
+    #[test]
+    fn multi_lan_rules_share_wan_nat_and_allow_routing_between_lans() {
+        let mut config = multi_lan_sample();
+        config.api = Some(crate::config::ApiConfig {
+            listen: Some("192.168.50.5:9090".parse().unwrap()),
+            ..Default::default()
+        });
+        let metrics = Some("127.0.0.1:9091".parse().unwrap());
+        let rules = nft_rules_with_metrics(&config, false, metrics).unwrap();
+        assert_eq!(
+            rules
+                .lines()
+                .find(|line| line.trim_start().starts_with("devices ="))
+                .unwrap()
+                .trim(),
+            "devices = { \"ens18\", \"ens19\", \"ens20\" };"
+        );
+        assert_eq!(rules.matches("flowtable ft {").count(), 1);
+        assert_eq!(rules.matches("masquerade;").count(), 1);
+        let forward = rules
+            .split("chain forward {\n")
+            .nth(1)
+            .unwrap()
+            .split("    }\n")
+            .next()
+            .unwrap();
+        assert_eq!(
+            forward,
+            "        type filter hook forward priority 0;\n        policy accept;\n        ct state established,related flow add @ft;\n"
+        );
+        assert_eq!(
+            management_input_rules(&config, metrics).unwrap(),
+            vec![
+                "iifname \"ens19\" ip daddr 127.0.0.1 fib daddr type local tcp dport 9091 drop;",
+                "iifname \"ens19\" ip daddr 192.168.50.5 fib daddr type local tcp dport 9090 drop;",
+                "iifname \"ens20\" ip daddr 127.0.0.1 fib daddr type local tcp dport 9091 drop;",
+                "iifname \"ens20\" ip daddr 192.168.50.5 fib daddr type local tcp dport 9090 drop;",
+            ]
+        );
+    }
+    #[test]
+    fn management_listener_boundary_covers_every_lan_subnet() {
+        let mut config = multi_lan_sample();
+        config.api = Some(crate::config::ApiConfig::default());
+        for listener in [
+            "10.88.0.1:9090",
+            "10.88.0.99:9090",
+            "10.89.0.1:9090",
+            "10.89.0.99:9090",
+            "0.0.0.0:9090",
+        ] {
+            let listener = listener.parse().unwrap();
+            assert!(
+                validate_management_listener(&config, listener).is_err(),
+                "accepted {listener}"
+            );
+            assert!(management_input_rules(&config, Some(listener)).is_err());
+        }
+        assert!(
+            validate_management_listener(&config, "192.168.50.5:9090".parse().unwrap()).is_ok()
+        );
+        config.api.as_mut().unwrap().allow_lan = true;
+        config.api.as_mut().unwrap().listen = Some("10.89.0.1:9090".parse().unwrap());
+        for listener in ["10.88.0.99:9091", "10.89.0.99:9091", "0.0.0.0:9091"] {
+            let listener = listener.parse().unwrap();
+            assert!(validate_management_listener(&config, listener).is_ok());
+            assert!(
+                management_input_rules(&config, Some(listener))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+    #[test]
+    fn every_lan_interface_is_validated_before_rendering_rules() {
+        for invalid in ["bad\"; flush ruleset", "ens19", "ens18"] {
+            let mut config = multi_lan_sample();
+            config.lans[1].interface = invalid.into();
+            assert!(nft_rules(&config, false).is_err(), "accepted {invalid}");
+        }
+    }
+    #[test]
+    fn network_overlap_detects_equal_and_nested_wan_prefixes() {
+        let lan = "10.89.0.1/24".parse().unwrap();
+        for wan in ["10.89.0.254/24", "10.89.0.254/32", "10.89.1.1/16"] {
+            let wan = wan.parse().unwrap();
+            assert!(networks_overlap(lan, wan));
+            assert!(networks_overlap(wan, lan));
+        }
+        assert!(!networks_overlap(lan, "10.90.0.1/24".parse().unwrap()));
     }
     #[test]
     fn network_values_come_from_config() {

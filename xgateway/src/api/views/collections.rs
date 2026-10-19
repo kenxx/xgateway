@@ -211,7 +211,12 @@ impl ReadView {
                 (self.dns_upstreams.clone(), "config_snapshot")
             }
             "/dhcp/leases" => {
-                validate_query(query, &["mac", "ip", "kind"])?;
+                validate_query(query, &["lan", "mac", "ip", "kind"])?;
+                if let Some(lan) = query.get("lan")
+                    && !self.config.lans.iter().any(|network| network.name == *lan)
+                {
+                    return Err(ViewError::invalid("unknown LAN name"));
+                }
                 ipv4_query(query, "ip")?;
                 if let Some(mac) = query.get("mac") {
                     crate::store::normalize_mac(mac)
@@ -230,7 +235,20 @@ impl ReadView {
             result.truncation_reason = Some(reason.clone());
         }
         if endpoint == "/dhcp/leases" {
-            result.extra["pool"] = self.dhcp_pool.clone();
+            let pools = self
+                .dhcp_pools
+                .iter()
+                .filter(|pool| query.get("lan").is_none_or(|lan| pool["lan_id"] == *lan))
+                .cloned()
+                .collect::<Vec<_>>();
+            result.extra["pool"] = if pools.len() == 1 {
+                pools[0].clone()
+            } else if self.config.lans.len() == 1 {
+                self.dhcp_pool.clone()
+            } else {
+                Value::Null
+            };
+            result.extra["pools"] = json!(pools);
         }
         if endpoint == "/rules" {
             result.extra["config_generation"] =

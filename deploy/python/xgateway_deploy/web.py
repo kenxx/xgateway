@@ -7,22 +7,26 @@ from pathlib import Path
 import yaml
 
 from .common import DeploymentError, private_directory, private_file
+from .lans import configuration_lans
 
 UI_DIRECTORY = "/usr/share/xgateway/ui"
 WEB_TOKEN = Path("/etc/xgateway/tokens/web-admin")
 
 
-def web_listener(value, lan_address, allow_lan):
+def web_listener(value, lan_addresses, allow_lan):
+    # Retain support for callers passing the original single address.
+    if isinstance(lan_addresses, str):
+        lan_addresses = [lan_addresses]
     try:
         host, port_text = value.rsplit(":", 1)
         address = ipaddress.IPv4Address(host)
         port = int(port_text)
-        network = ipaddress.IPv4Interface(lan_address).network
-    except (ValueError, AttributeError):
+        networks = [ipaddress.IPv4Interface(lan).network for lan in lan_addresses]
+    except (ValueError, AttributeError, TypeError):
         raise DeploymentError("--web-listen must be an IPv4 address and port, e.g. 127.0.0.1:9091") from None
     if not 1 <= port <= 65535 or address.is_multicast or int(address) == 0xFFFFFFFF:
         raise DeploymentError("--web-listen needs a unicast IPv4 address and a port from 1 to 65535")
-    if not allow_lan and (address.is_unspecified or address in network):
+    if not allow_lan and (address.is_unspecified or any(address in network for network in networks)):
         raise DeploymentError("LAN/wildcard web listening requires explicit --web-allow-lan")
     return f"{address}:{port}"
 
@@ -32,8 +36,8 @@ def apply_web_config(config, args):
         if args.web_allow_lan or args.enable_web:
             raise DeploymentError("--web-allow-lan and --enable-web require --web-listen")
         return config
-    if not isinstance(config, dict) or not isinstance(config.get("lan"), dict):
-        raise DeploymentError("existing configuration has no valid LAN section")
+    lans = configuration_lans(config)
+    listen = web_listener(args.web_listen, [lan["address"] for lan in lans], args.web_allow_lan)
     api = config.setdefault("api", {})
     if api is None:
         api = config["api"] = {}
@@ -51,7 +55,7 @@ def apply_web_config(config, args):
     if any(token.get("token-file") == str(WEB_TOKEN) and token.get("role") != "admin" for token in tokens):
         raise DeploymentError("web-admin token path is already used by another role; configure credentials manually")
     api.update({
-        "listen": web_listener(args.web_listen, config["lan"].get("address"), args.web_allow_lan),
+        "listen": listen,
         "allow-lan": args.web_allow_lan,
         "ui-directory": UI_DIRECTORY,
     })

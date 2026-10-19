@@ -175,7 +175,18 @@ impl MetricsSource for GatewayMetrics {
                 &mut text,
                 "xgateway_dhcp_leases_active",
                 &[],
-                self.store.load_leases(now).await?.len(),
+                self.store
+                    .load_leases(now)
+                    .await?
+                    .iter()
+                    .filter(|lease| {
+                        snapshot
+                            .config
+                            .lans
+                            .iter()
+                            .any(|lan| lan.name == lease.lan_id)
+                    })
+                    .count(),
             );
             let mut counts: BTreeMap<(u8, u16), usize> = BTreeMap::new();
             let mut stale = 0;

@@ -1,4 +1,4 @@
-//! DHCPv4 for the configured LAN. Leases become visible only after SQLite commits.
+//! DHCPv4 actors for independent LANs. Leases become visible only after SQLite commits.
 
 mod control;
 mod persistence;
@@ -7,7 +7,7 @@ pub use persistence::RevokeEffect;
 
 use crate::{
     config::{DhcpConfig, LanConfig},
-    store::{Lease, Store, normalize_mac},
+    store::{DEFAULT_LAN_ID, Lease, Store, normalize_mac, validate_lan_id},
 };
 use anyhow::{Context, Result, bail};
 use dhcproto::{
@@ -40,6 +40,7 @@ struct Offer {
 /// A single service owns this state, so simultaneous clients cannot reserve one address.
 pub struct LeaseManager {
     store: Store,
+    lan_id: String,
     subnet: Ipv4Net,
     server: Ipv4Addr,
     range: [Ipv4Addr; 2],
@@ -55,7 +56,16 @@ pub struct LeaseManager {
 
 impl LeaseManager {
     pub async fn new(config: &DhcpConfig, lan: &LanConfig, store: Store) -> Result<Self> {
-        Self::new_at(config, lan, store, unix_now()?).await
+        Self::new_for_lan(DEFAULT_LAN_ID, config, lan, store).await
+    }
+
+    pub async fn new_for_lan(
+        lan_id: &str,
+        config: &DhcpConfig,
+        lan: &LanConfig,
+        store: Store,
+    ) -> Result<Self> {
+        Self::new_for_lan_at(lan_id, config, lan, store, unix_now()?).await
     }
 
     pub async fn new_at(
@@ -64,10 +74,30 @@ impl LeaseManager {
         store: Store,
         now: i64,
     ) -> Result<Self> {
-        Self::restore(config, lan, store, now, None, Arc::new(SystemDhcpClock)).await
+        Self::new_for_lan_at(DEFAULT_LAN_ID, config, lan, store, now).await
+    }
+
+    pub async fn new_for_lan_at(
+        lan_id: &str,
+        config: &DhcpConfig,
+        lan: &LanConfig,
+        store: Store,
+        now: i64,
+    ) -> Result<Self> {
+        Self::restore(
+            lan_id,
+            config,
+            lan,
+            store,
+            now,
+            None,
+            Arc::new(SystemDhcpClock),
+        )
+        .await
     }
 
     async fn restore(
+        lan_id: &str,
         config: &DhcpConfig,
         lan: &LanConfig,
         store: Store,
@@ -75,6 +105,7 @@ impl LeaseManager {
         previous: Option<&Self>,
         clock: Arc<dyn DhcpClock>,
     ) -> Result<Self> {
+        validate_lan_id(lan_id)?;
         let lease_seconds =
             u32::try_from(config.lease.as_secs()).context("DHCP lease exceeds u32 seconds")?;
         if lease_seconds == 0 {
@@ -105,10 +136,10 @@ impl LeaseManager {
                 bail!("invalid or duplicate DHCP reservation");
             }
         }
-        store.initialize_dhcp_control().await?;
         let current_clock = clock.sample()?;
         let mut manager = Self {
             store: store.clone(),
+            lan_id: lan_id.to_owned(),
             subnet,
             server,
             range: config.range,
@@ -117,11 +148,11 @@ impl LeaseManager {
             leases: HashMap::new(),
             offers: HashMap::new(),
             declined: HashMap::new(),
-            identities: store.dhcp_identities().await?.into_iter().collect(),
+            identities: store.dhcp_identities(lan_id).await?.into_iter().collect(),
             guards: HashMap::new(),
             clock,
         };
-        for mut guard in store.dhcp_guards().await? {
+        for mut guard in store.dhcp_guards(lan_id).await? {
             if guard.boot_id != current_clock.boot_id {
                 let remaining = if current_clock.utc_trusted {
                     guard
@@ -150,8 +181,10 @@ impl LeaseManager {
                 manager.guards.insert(guard.lease_id.clone(), guard);
             }
         }
-        store.expire_dhcp_guards(current_clock.clone()).await?;
-        for lease in manager.store.load_leases(now).await? {
+        store
+            .expire_dhcp_guards(lan_id, current_clock.clone())
+            .await?;
+        for lease in manager.store.load_lan_leases(lan_id, now).await? {
             // During a live refresh, withdrawn leases still occupy their address until
             // expiry/release. A newly configured reservation must not duplicate an active client.
             let previously_active = previous.is_some_and(|previous| {
@@ -175,13 +208,13 @@ impl LeaseManager {
                         lease_duration: u32::try_from(remaining).unwrap_or(u32::MAX),
                     };
                     store
-                        .persist_dhcp_identity(lease.mac.clone(), identity.clone())
+                        .persist_dhcp_identity(lan_id, lease.mac.clone(), identity.clone())
                         .await?;
                     manager.identities.insert(lease.mac.clone(), identity);
                 }
                 manager.leases.insert(lease.mac.clone(), lease);
             } else {
-                manager.store.release_dhcp_lease(&lease.mac).await?;
+                manager.store.release_dhcp_lease(lan_id, &lease.mac).await?;
             }
         }
         if let Some(previous) = previous {
@@ -208,6 +241,7 @@ impl LeaseManager {
             bail!("changing the DHCP LAN address requires restarting the service");
         }
         Self::restore(
+            &self.lan_id,
             config,
             lan,
             self.store.clone(),
@@ -381,7 +415,9 @@ impl LeaseManager {
         let guards_before = self.guards.len();
         self.cleanup(now);
         if self.guards.len() != guards_before {
-            self.store.expire_dhcp_guards(self.clock.sample()?).await?;
+            self.store
+                .expire_dhcp_guards(&self.lan_id, self.clock.sample()?)
+                .await?;
         }
         if server_id.is_some_and(|ip| ip != self.server) {
             if *kind == MessageType::Request {
@@ -462,6 +498,7 @@ impl LeaseManager {
                         .and_then(|lease| lease.hostname.clone()),
                 };
                 let lease = Lease {
+                    lan_id: self.lan_id.clone(),
                     mac: mac.clone(),
                     ip,
                     hostname,
@@ -512,7 +549,7 @@ impl LeaseManager {
                         .get(&mac)
                         .is_some_and(|lease| lease.ip == request.ciaddr())
                 {
-                    self.store.release_dhcp_lease(&mac).await?;
+                    self.store.release_dhcp_lease(&self.lan_id, &mac).await?;
                     self.leases.remove(&mac);
                     self.identities.remove(&mac);
                     self.offers.remove(&mac);
@@ -527,7 +564,7 @@ impl LeaseManager {
                     let owns_lease = self.leases.get(&mac).is_some_and(|lease| lease.ip == ip);
                     let owns_offer = self.offers.get(&mac).is_some_and(|offer| offer.ip == ip);
                     if owns_lease || owns_offer {
-                        self.store.release_dhcp_lease(&mac).await?;
+                        self.store.release_dhcp_lease(&self.lan_id, &mac).await?;
                         self.leases.remove(&mac);
                         self.offers.remove(&mac);
                         self.declined
@@ -573,23 +610,36 @@ pub struct DhcpUpdate {
 
 impl DhcpService {
     pub async fn new(config: &DhcpConfig, lan: &LanConfig, store: Store) -> Result<Self> {
+        Self::new_for_lan(DEFAULT_LAN_ID, config, lan, store).await
+    }
+
+    pub async fn new_for_lan(
+        lan_id: &str,
+        config: &DhcpConfig,
+        lan: &LanConfig,
+        store: Store,
+    ) -> Result<Self> {
         Ok(Self {
             interface: lan.interface.clone(),
-            manager: LeaseManager::new(config, lan, store).await?,
+            manager: LeaseManager::new_for_lan(lan_id, config, lan, store).await?,
             management: None,
         })
     }
 
     /// The receiver stays with the socket owner, including ACK send and SQLite commit.
-    pub fn management_handle(&mut self) -> DhcpHandle {
+    pub fn management_handle(&mut self) -> DhcpLanHandle {
         let (sender, receiver) = mpsc::channel(64);
         self.management = Some(receiver);
-        DhcpHandle { sender }
+        DhcpLanHandle {
+            lan_id: self.manager.lan_id.clone(),
+            sender,
+        }
     }
 
     /// Bind before tc is attached. Call `serve` once all listeners are ready.
     pub fn bind(&self) -> Result<UdpSocket> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
         socket.set_broadcast(true)?;
         socket
             .bind_device(Some(self.interface.as_bytes()))

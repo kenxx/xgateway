@@ -14,10 +14,11 @@ use std::{os::fd::AsRawFd, os::unix::fs::PermissionsExt, path::PathBuf};
 
 impl Bpf {
     pub fn classifier_attached(&self) -> bool {
-        self.link
-            .as_ref()
-            .and_then(|link| link_info(link).ok())
-            .is_some_and(|link| link.ifindex != 0)
+        !self.attached_interfaces.is_empty()
+            && self.attached_interfaces.iter().all(|interface| {
+                self.interface_metadata(interface)
+                    .is_ok_and(|metadata| metadata.classifier_attached)
+            })
     }
 
     pub fn udp_termination_supported(&self) -> bool {
@@ -25,23 +26,51 @@ impl Bpf {
     }
 
     pub fn attach(&mut self, interface: &str) -> Result<()> {
-        ensure!(self.link.is_none(), "tcx already attached");
+        ensure!(!self.links.contains_key(interface), "tcx already attached");
         self.reconcile_attachment(interface)
+    }
+
+    pub fn attach_interfaces(&mut self, interfaces: &[String]) -> Result<()> {
+        ensure!(self.links.is_empty(), "tcx already attached");
+        self.reconcile_attachments(interfaces)
+    }
+
+    pub fn reconcile_attachments(&mut self, interfaces: &[String]) -> Result<()> {
+        validate_interfaces(interfaces)?;
+        let targets = interfaces.iter().cloned().collect();
+        ensure!(
+            self.attached_interfaces.is_empty() || self.attached_interfaces == targets,
+            "LAN attachment topology changes require a daemon restart"
+        );
+        // Register every target before attaching the first one. A partial
+        // failure must never advertise termination support for the whole LAN.
+        self.attached_interfaces = targets;
+        for interface in interfaces {
+            self.reconcile_attachment(interface)?;
+        }
+        Ok(())
     }
 
     /// Validate the previous program through its pin, then atomically update its
     /// live link. The shared protection maps and TCX slot survive replacement.
     pub fn reconcile_attachment(&mut self, interface: &str) -> Result<()> {
-        let name = std::ffi::CString::new(interface)?;
-        let ifindex = unsafe { libc::if_nametoindex(name.as_ptr()) };
+        let mut interfaces: Vec<_> = self.attached_interfaces.iter().cloned().collect();
+        if !self.attached_interfaces.contains(interface) {
+            interfaces.push(interface.to_owned());
+        }
+        validate_interfaces(&interfaces)?;
+        self.attached_interfaces.insert(interface.to_owned());
+        let ifindex = interface_index(interface)?;
         ensure!(ifindex != 0, "LAN interface {interface} is unavailable");
+        self.publish_interface_config(interface, ifindex)?;
         let pin = self.guard_pin_root.join(format!("guard-{interface}"));
         let pending = self
             .guard_pin_root
             .join(format!("guard-{interface}-pending"));
-        if self.guard_link.is_none() && pin.exists() {
+        if !self.guard_links.contains_key(interface) && pin.exists() {
             let fd: FdLink = PinnedLink::from_pin(&pin)?.into();
-            self.guard_link = Some(fd.try_into()?);
+            self.guard_links
+                .insert(interface.to_owned(), fd.try_into()?);
         }
         let guard_map = map_data(self.ebpf.map("TCP_GUARD").context("TCP_GUARD missing")?)?
             .info()?
@@ -62,11 +91,11 @@ impl Bpf {
                     self.validate_guard_pin(interface, metadata.prog_id, guard_map)?;
                 self.publish_guard_program_pin(interface, &program_pin)?;
                 std::fs::rename(&pending, &pin).context("publish recovered guardian pin")?;
-                self.guard_link = Some(link);
+                self.guard_links.insert(interface.to_owned(), link);
             }
         }
         let attached = ingress_program_ids(interface)?;
-        let guardian_live = if let Some(link) = &self.guard_link {
+        let guardian_live = if let Some(link) = self.guard_links.get(interface) {
             let metadata = link_info(link)?;
             validate_guard_link(&metadata, ifindex)?;
             if metadata.ifindex == ifindex {
@@ -92,11 +121,18 @@ impl Bpf {
             program.info()?.id()
         };
         if guardian_live {
-            let current_id =
-                link_info(self.guard_link.as_ref().context("guardian missing")?)?.prog_id;
+            let current_id = link_info(
+                self.guard_links
+                    .get(interface)
+                    .context("guardian missing")?,
+            )?
+            .prog_id;
             if current_id != guard_id {
                 self.stage_guard_program_pin(interface)?;
-                let link = self.guard_link.take().context("guardian missing")?;
+                let link = self
+                    .guard_links
+                    .remove(interface)
+                    .context("guardian missing")?;
                 // Failure closes only this FD; the old link pin keeps protection
                 // alive. Success changes the existing slot without detaching it.
                 let program = self.guard_program()?;
@@ -104,7 +140,7 @@ impl Bpf {
                     .attach_to_link(link)
                     .context("update pinned TCP protection")?;
                 let link = program.take_link(id)?;
-                self.guard_link = Some(link);
+                self.guard_links.insert(interface.to_owned(), link);
                 self.publish_guard_program_pin(
                     interface,
                     &self
@@ -131,11 +167,16 @@ impl Bpf {
                     .join(format!("program-{interface}-pending")),
             )?;
             std::fs::rename(&pending, &pin).context("publish repaired guardian pin")?;
-            self.guard_link = Some(link);
+            self.guard_links.insert(interface.to_owned(), link);
         }
         let attached = ingress_program_ids(interface)?;
-        let guard_id = link_info(self.guard_link.as_ref().context("guardian missing")?)?.prog_id;
-        let classifier_live = if let Some(link) = &self.link {
+        let guard_id = link_info(
+            self.guard_links
+                .get(interface)
+                .context("guardian missing")?,
+        )?
+        .prog_id;
+        let classifier_live = if let Some(link) = self.links.get(interface) {
             let info = link_info(link)?;
             ensure!(
                 info.ifindex == 0 || info.ifindex == ifindex,
@@ -151,7 +192,7 @@ impl Bpf {
             false
         };
         if !classifier_live {
-            self.link.take();
+            self.links.remove(interface);
             let program: &mut SchedClassifier = self
                 .ebpf
                 .program_mut("xgateway_ingress")
@@ -165,10 +206,10 @@ impl Bpf {
                 TcAttachType::Ingress,
                 TcAttachOptions::TcxOrder(LinkOrder::first()),
             )?;
-            self.link = Some(program.take_link(id)?);
+            self.links
+                .insert(interface.to_owned(), program.take_link(id)?);
         }
-        self.attached_interface = Some(interface.to_owned());
-        let observed = self.host_metadata()?;
+        let observed = self.interface_metadata(interface)?;
         ensure!(
             observed.classifier_attached && observed.protection_attached,
             "repaired TCX attachment could not be verified"
@@ -236,8 +277,43 @@ impl Bpf {
     }
 
     pub fn detach(&mut self) {
-        self.link.take();
+        self.links.clear();
     }
+}
+
+pub(super) fn interface_index(interface: &str) -> Result<u32> {
+    let name = std::ffi::CString::new(interface)?;
+    Ok(unsafe { libc::if_nametoindex(name.as_ptr()) })
+}
+
+pub(super) fn validate_interfaces(interfaces: &[String]) -> Result<()> {
+    ensure!(
+        !interfaces.is_empty() && interfaces.len() <= xgateway_common::MAX_LANS as usize,
+        "configure between 1 and {} LAN interfaces",
+        xgateway_common::MAX_LANS
+    );
+    let mut names = std::collections::BTreeSet::new();
+    for interface in interfaces {
+        ensure!(
+            !interface.is_empty()
+                && interface.len() < libc::IFNAMSIZ
+                && !interface.contains(['/', '\0'])
+                && interface != "."
+                && interface != "..",
+            "invalid LAN interface name {interface}"
+        );
+        ensure!(
+            names.insert(interface.as_str()),
+            "duplicate LAN interface {interface}"
+        );
+    }
+    for interface in interfaces {
+        ensure!(
+            !names.contains(format!("{interface}-pending").as_str()),
+            "LAN interface names conflict with persistent guardian pins"
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn validate_guard_link(info: &LinkMetadata, ifindex: u32) -> Result<()> {

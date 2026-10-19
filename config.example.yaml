@@ -24,11 +24,12 @@
 # 或使用管理 API 的配置校验/候选提交流程。加载失败保留上一有效配置。
 # 可热更新：节点、组、规则、provider、DHCP 池/租期/绑定、DNS 上游/策略/grace、
 # flow、proxy.block-quic、API tokens。已有连接通常继续使用原来的选择。
-# 需要重启：LAN/WAN 接口、LAN 地址、storage.path、routing、dns.listen-port、
+# 需要重启：LAN 增删/名称/接口/地址、WAN 接口、storage.path、routing、dns.listen-port、
 # proxy.port-base，以及 API 启停/listen/unix-socket/ui-directory/allow-lan/metrics-auth。
 # 涉及接口、地址或路由的变化应先按部署步骤停机重配，再启动服务。
 #
-# 顶层必填：lan、wan、storage、dhcp、dns、rules。
+# 顶层必填：wan、storage、dns、rules，以及 lans 或旧版 lan + dhcp。
+# 两种 LAN 格式互斥；旧版写法会转换为名称为 default 的一个 LAN。
 # 可省略：routing、nodes、groups、flow、proxy、rule-providers、api；各自默认见下文。
 # 当前网关数据面为 IPv4，DHCP 为 DHCPv4；没有 IPv6 网关/RA/DHCPv6 配置。
 # 安装和内核/权限前提见 docs/deployment.md；API 说明见 docs/api-v0.2.md。
@@ -36,12 +37,48 @@
 # =============================================================================
 # 1. LAN / WAN：网卡与网关地址
 # =============================================================================
+# 本文件默认沿用兼容的单 LAN 写法。多 LAN 时，删除下面实际生效的 lan 和顶层
+# dhcp 两段，改用如下 lans 列表（其他 wan/dns/nodes/groups/rules 等仍全实例共享）：
+#
+# lans:
+#   - name: default
+#     interface: ens19
+#     address: 10.88.0.1/24
+#     dhcp:
+#       range: [10.88.0.100, 10.88.0.250]
+#       lease: 12h
+#       static:
+#         - mac: "aa:bb:cc:dd:ee:ff"
+#           ip: 10.88.0.10
+#   - name: office
+#     interface: ens20
+#     address: 10.89.0.1/24
+#     dhcp:
+#       range: [10.89.0.100, 10.89.0.250]
+#       lease: 12h
+#       static: []
+#
+# lans 必须有 1..32 项。name 为稳定身份，区分大小写，1..64 个英文字母/数字/_/./-，
+# 不允许 . 或 ..，各项名称和网卡均不能重复。网卡不能与 WAN 相同，LAN 网段不能重叠。
+# 接口名 A 和 A-pending 不能同时使用，因为会与 TCP 保护 pin 的暂存路径冲突。
+# 已有 WAN IPv4 网段也不能与 LAN 重叠；启动时会读取宿主地址进行检查。
+# 每个 LAN 向其客户端下发自己的网关/DNS 地址；DNS 上游、缓存和分流规则全实例共享。
+# LAN 之间按连接路由直接互通，目的为 LAN 网段的包不送到 SS；没有 LAN 间隔离配置。
+# 跨 LAN 包仍受现有 IPv4 分片保护限制，使用合适 MTU/PMTU，详见 README 当前边界。
+# 每个 LAN 有独立 DHCP 地址池、固定绑定、Offer 和撤销保护；同一 MAC 可在不同 LAN 租约。
+# 旧数据库升级后原租约/身份/撤销保护归属 default：旧 LAN 改成列表时保留此名称。
+# 新增 LAN 使用不同名称；不要为重新分配旧租约而改名，改名视为一个新的 LAN 身份。
+# 增删 LAN 或改 name/interface/address 需要重启；仅重排列表示例不改变 LAN 身份。
+# 每 LAN 的 DHCP 池/租期/固定绑定仍可热更新；管理租约使用 ?lan=<name> 指定作用域。
+# 多 LAN 撤销租约时必须明确 LAN 名称；后台从当前行携带 lan_id，防止误撤销。
+# PVE 可为同一 VM 提供多张分别带 VLAN Tag 的网卡；标签在 PVE 终结，VM 内填普通接口。
+#
 lan:
   # 必填：接入客户端网络的 Linux 接口，启动时会配置 LAN 地址并拉起该接口。
   # 接口名需存在且与 WAN 不同；长度 1..15，允许字母、数字及 _ . : -。
   # PVE 已把 VLAN 交给虚拟交换机处理时，虚拟机内直接填对应网卡即可。
   # 若使用宿主创建好的 VLAN 子接口，可填 ens19.100；xgateway 不创建 VLAN。
-  # 同一实例服务一个 LAN 接口/网段，没有 vlan-id、trunk 或多 LAN 配置项。
+  # 多 LAN 使用上方 lans 列表；本服务不创建 VLAN，也没有 vlan-id 或 trunk 配置。
   interface: ens19
 
   # 必填：网关本机的 IPv4 地址/前缀，不是网段地址。
@@ -50,7 +87,7 @@ lan:
   address: 10.88.0.1/24
 
 wan:
-  # 必填：通向上级网络的出口接口，不能与 lan.interface 相同。
+  # 必填：通向上级网络的出口接口，不能与任意 LAN 的 interface 相同。
   # WAN 的 IP、默认路由、上级网关及出网连通性由宿主系统/PVE 等先行配置。
   # 本节没有 address、gateway、DHCP client、PPPoE 或 VLAN 创建选项。
   interface: ens18
@@ -78,6 +115,7 @@ routing:
 # =============================================================================
 # 3. DHCPv4：动态池、租期、MAC 固定分配
 # =============================================================================
+# 旧单 LAN 写在顶层；使用 lans 时，把本段字段分别放进每个 lans 项的 dhcp。
 # DHCP 是必需服务，没有 enabled 开关；监听 LAN 的 UDP 67。
 # 同一广播域应避免其他 DHCP 服务同时发放相互冲突的地址/网关。
 dhcp:

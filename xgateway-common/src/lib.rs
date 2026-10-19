@@ -179,6 +179,9 @@ pub struct Config {
     pub default_rule_id: u16,
     pub _pad: u16,
 }
+
+/// Maximum number of independently addressed LAN ingress interfaces.
+pub const MAX_LANS: u32 = 32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StatsKey {

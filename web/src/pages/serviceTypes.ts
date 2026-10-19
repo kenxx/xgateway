@@ -47,6 +47,7 @@ export type DnsUpstream = {
 };
 
 export type DhcpLease = {
+  lan_id?: string;
   kind: 'lease' | 'reservation' | 'guard';
   lease_id: string | null;
   mac: string;
@@ -62,6 +63,7 @@ export type DhcpLease = {
 };
 
 export type DhcpPool = {
+  lan_id?: string;
   start: string;
   end: string;
   size: number;

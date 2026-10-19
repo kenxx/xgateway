@@ -90,21 +90,23 @@ impl GatewayApi {
         let _commit = self.commit_gate.lock().await;
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
         let expected = query_string(&command.query, "expected_lease_id")?;
+        let current = self.current();
+        let lan = revoke_lan(&current.config, &command.query)?;
+        let handle = self.dhcp.lan(lan)?;
         let request = self.new_intent(
             command,
-            &format!("dhcp:{mac}"),
+            &format!("dhcp:{lan}:{mac}"),
             "dhcp",
             "lease.revoked",
-            json!({"mac":mac,"lease_id":expected}),
+            json!({"lan_id":lan,"mac":mac,"lease_id":expected}),
             Value::Null,
-            json!({"lease_id":expected}),
+            json!({"lan_id":lan,"lease_id":expected}),
             Some("dhcp.lease_revoked"),
             true,
         );
         let captured = Arc::new(Mutex::new(None::<CommitIntent>));
         let effect = captured.clone();
-        let result = self
-            .dhcp
+        let result = handle
             .revoke_with_effect(
                 mac,
                 expected,
@@ -118,7 +120,7 @@ impl GatewayApi {
                 })),
             )
             .await?;
-        let mut value = json!({"revoked":{"lease_id":result.revoked.lease_id,"mac":result.revoked.mac,"ip":result.revoked.ip},
+        let mut value = json!({"revoked":{"lan_id":result.revoked.lan_id,"lease_id":result.revoked.lease_id,"mac":result.revoked.mac,"ip":result.revoked.ip},
             "already_revoked":result.already_revoked,"client_notified":result.client_notified,
             "hold_until":chrono::DateTime::from_timestamp(result.revoked.hold_until,0)
                 .map(|time|time.to_rfc3339_opts(chrono::SecondsFormat::Secs,true)),"change_ids":[]});
