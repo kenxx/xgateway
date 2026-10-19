@@ -8,6 +8,7 @@ use std::{
     io::{Read, Write},
     mem::MaybeUninit,
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::{
@@ -42,7 +43,7 @@ fn ip(args: &[&str]) -> Result<()> {
     Ok(())
 }
 struct Fixture {
-    names: [String; 3],
+    names: Vec<String>,
     children: Vec<Child>,
     directory: PathBuf,
 }
@@ -134,7 +135,7 @@ fn kernel_packet_path() -> Result<()> {
     let directory = std::env::temp_dir().join(format!("xgateway-kernel-{suffix}"));
     fs::create_dir_all(&directory)?;
     let mut fixture = Fixture {
-        names,
+        names: names.to_vec(),
         children: Vec::new(),
         directory,
     };
@@ -142,7 +143,9 @@ fn kernel_packet_path() -> Result<()> {
         ip(&["netns", "add", name])?;
         ip(&["-n", name, "link", "set", "lo", "up"])?;
     }
-    let [gateway, client, upstream] = &fixture.names;
+    let [gateway, client, upstream] = fixture.names.as_slice() else {
+        bail!("single-LAN fixture namespaces");
+    };
     ip(&[
         "link",
         "add",
@@ -252,6 +255,578 @@ fn kernel_packet_path() -> Result<()> {
     wait_child(&mut fixture.children[1])?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires disposable Linux VM root and XGATEWAY_KERNEL_TEST=1"]
+fn kernel_multi_lan_packet_path() -> Result<()> {
+    ensure!(
+        std::env::var("XGATEWAY_KERNEL_TEST").as_deref() == Ok("1"),
+        "explicit VM opt in required"
+    );
+    ensure!(
+        unsafe { libc::geteuid() } == 0,
+        "root required inside disposable VM"
+    );
+    let suffix = std::process::id();
+    let mut fixture = Fixture {
+        names: ["gateway", "client1", "client2", "upstream"]
+            .iter()
+            .map(|role| format!("xgm-{role}-{suffix}"))
+            .collect(),
+        children: Vec::new(),
+        directory: std::env::temp_dir().join(format!("xgateway-multi-kernel-{suffix}")),
+    };
+    fs::create_dir_all(&fixture.directory)?;
+    for name in &fixture.names {
+        ip(&["netns", "add", name])?;
+        ip(&["-n", name, "link", "set", "lo", "up"])?;
+    }
+    let [gateway, client1, client2, upstream] = fixture.names.as_slice() else {
+        unreachable!()
+    };
+    for (namespace, interface, peer, gateway_ip, client_ip) in [
+        (
+            client1,
+            "xgm-lan1",
+            "xgm-client1",
+            "10.88.0.1/24",
+            "10.88.0.2/24",
+        ),
+        (
+            client2,
+            "xgm-lan2",
+            "xgm-client2",
+            "10.89.0.1/24",
+            "10.89.0.2/24",
+        ),
+        (
+            upstream,
+            "xgm-wan",
+            "xgm-upstream",
+            "10.99.0.1/24",
+            "10.99.0.2/24",
+        ),
+    ] {
+        ip(&[
+            "link", "add", interface, "type", "veth", "peer", "name", peer,
+        ])?;
+        ip(&["link", "set", interface, "netns", gateway])?;
+        ip(&["link", "set", peer, "netns", namespace])?;
+        for (name, device, address) in [
+            (gateway, interface, gateway_ip),
+            (namespace, peer, client_ip),
+        ] {
+            ip(&["-n", name, "address", "add", address, "dev", device])?;
+            ip(&["-n", name, "link", "set", device, "up"])?;
+        }
+        let via = gateway_ip.split('/').next().unwrap();
+        ip(&["-n", namespace, "route", "add", "default", "via", via])?;
+    }
+    ip(&[
+        "-n", gateway, "rule", "add", "fwmark", "1", "table", "100", "priority", "100",
+    ])?;
+    ip(&[
+        "-n",
+        gateway,
+        "route",
+        "add",
+        "local",
+        "0.0.0.0/0",
+        "dev",
+        "lo",
+        "table",
+        "100",
+    ])?;
+    fixture
+        .children
+        .push(spawn_role(upstream, "upstream", &fixture.directory)?);
+    wait_file(
+        &fixture.directory.join("upstream.ready"),
+        Duration::from_secs(20),
+    )?;
+    fixture
+        .children
+        .push(spawn_role(gateway, "multi-gateway", &fixture.directory)?);
+    wait_file(
+        &fixture.directory.join("gateway.ready"),
+        Duration::from_secs(20),
+    )?;
+    fixture
+        .children
+        .push(spawn_role(client1, "multi-client1", &fixture.directory)?);
+    fixture
+        .children
+        .push(spawn_role(client2, "multi-client2", &fixture.directory)?);
+    wait_file(
+        &fixture.directory.join("multi-client2.done"),
+        Duration::from_secs(60),
+    )?;
+    publish(&fixture.directory.join("multi.stop"), "stop")?;
+    for child in fixture.children.iter_mut().skip(1) {
+        wait_child(child)?;
+    }
+    println!(
+        "Real multi-LAN TCX packet path passed: independent ifindexes, gateway DNS:53 to :5353, shared proxy group listeners, bidirectional LAN direct, second-LAN classifier/guardian repair and persistent termination"
+    );
+    Ok(())
+}
+
+fn multi_interfaces() -> Vec<String> {
+    vec!["xgm-lan1".into(), "xgm-lan2".into()]
+}
+
+fn multi_configs(config: Config) -> Vec<(String, Config)> {
+    multi_interfaces()
+        .into_iter()
+        .enumerate()
+        .map(|(index, interface)| {
+            (
+                interface,
+                Config {
+                    lan_addr: ipv4_key([10, 88 + index as u8, 0, 1]),
+                    ..config
+                },
+            )
+        })
+        .collect()
+}
+
+fn load_multi_bpf(config: Config) -> Result<Bpf> {
+    let mut bpf = Bpf::load(std::env::var("XGATEWAY_EBPF_OBJECT")?)?;
+    bpf.set_lan_prefixes(&[
+        CidrPrefix {
+            prefix_len: 24,
+            address: ipv4_key([10, 88, 0, 0]),
+        },
+        CidrPrefix {
+            prefix_len: 24,
+            address: ipv4_key([10, 89, 0, 0]),
+        },
+    ])?;
+    bpf.set_lan_configs(&multi_configs(config))?;
+    bpf.set_group_port(0, 7890)?;
+    bpf.attach_interfaces(&multi_interfaces())?;
+    Ok(bpf)
+}
+
+fn detach_kernel_link(id: u32) -> Result<()> {
+    #[repr(C)]
+    struct IdAttr {
+        id: u32,
+        next_id: u32,
+        open_flags: u32,
+    }
+    let mut id_attr = IdAttr {
+        id,
+        next_id: 0,
+        open_flags: 0,
+    };
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_bpf,
+            30u32,
+            &mut id_attr as *mut IdAttr,
+            std::mem::size_of::<IdAttr>(),
+        )
+    };
+    ensure!(
+        fd >= 0,
+        "open TCX link {id}: {}",
+        std::io::Error::last_os_error()
+    );
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    #[repr(C)]
+    struct DetachAttr {
+        link_fd: u32,
+    }
+    let mut detach = DetachAttr {
+        link_fd: fd.as_raw_fd() as u32,
+    };
+    ensure!(
+        unsafe {
+            libc::syscall(
+                libc::SYS_bpf,
+                34u32,
+                &mut detach as *mut DetachAttr,
+                std::mem::size_of::<DetachAttr>(),
+            )
+        } == 0,
+        "detach TCX link {id}: {}",
+        std::io::Error::last_os_error()
+    );
+    Ok(())
+}
+
+fn serve_multi_udp(
+    socket: transparent::TransparentUdp,
+    subnet: u8,
+    prefix: &'static [u8],
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let replies = transparent::ReplySockets::new(Duration::from_secs(30));
+        loop {
+            let datagram = socket.recv().await.unwrap();
+            assert_eq!(datagram.client.ip(), Ipv4Addr::new(10, subnet, 0, 2));
+            let mut reply = prefix.to_vec();
+            reply.extend_from_slice(&datagram.packet);
+            replies
+                .send(datagram.destination, datagram.client, &reply)
+                .await
+                .unwrap();
+        }
+    })
+}
+
+async fn accept_multi_proxy(
+    stream: tokio::net::TcpStream,
+    subnet: u8,
+    prefix: &'static [u8],
+    bpf: &mut Bpf,
+) -> Result<tokio::task::JoinHandle<()>> {
+    ensure!(
+        stream.peer_addr()?.ip() == Ipv4Addr::new(10, subnet, 0, 2),
+        "proxy listener belongs to ingress LAN"
+    );
+    let destination = transparent::original_tcp_destination(&stream, 2)?;
+    ensure!(
+        destination == DEST.parse::<SocketAddr>()?,
+        "original proxy destination"
+    );
+    let (SocketAddr::V4(client), SocketAddr::V4(destination)) = (stream.peer_addr()?, destination)
+    else {
+        bail!("IPv4 fixture")
+    };
+    let key = FlowKey {
+        saddr: ipv4_key(client.ip().octets()),
+        daddr: ipv4_key(destination.ip().octets()),
+        sport: client.port(),
+        dport: destination.port(),
+        proto: 6,
+        _pad: [0; 3],
+    };
+    let flow = bpf
+        .flow_identity(key)?
+        .context("multi-LAN proxy FLOW identity")?;
+    bpf.register_session(key, flow.cookie)?;
+    SockRef::from(&stream).set_linger(Some(Duration::ZERO))?;
+    Ok(tokio::spawn(async move {
+        let _ = echo_stream(stream, prefix).await;
+    }))
+}
+
+async fn run_multi_gateway(directory: &Path) -> Result<()> {
+    let pin_root = directory.join("bpffs");
+    fs::create_dir_all(&pin_root)?;
+    let filesystem = std::ffi::CString::new("bpf")?;
+    let target = std::ffi::CString::new(pin_root.as_os_str().as_encoded_bytes())?;
+    ensure!(
+        unsafe {
+            libc::mount(
+                filesystem.as_ptr(),
+                target.as_ptr(),
+                filesystem.as_ptr(),
+                0,
+                std::ptr::null(),
+            )
+        } == 0,
+        "mount multi-LAN fixture bpffs: {}",
+        std::io::Error::last_os_error()
+    );
+    unsafe {
+        std::env::set_var("XGATEWAY_GUARD_PIN_ROOT", &pin_root);
+    }
+    fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
+    for interface in ["all", "xgm-lan1", "xgm-lan2", "xgm-wan"] {
+        fs::write(
+            format!("/proc/sys/net/ipv4/conf/{interface}/rp_filter"),
+            "0",
+        )?;
+    }
+    let tcp1 = transparent::tcp_listener("10.88.0.1:7890".parse()?, 2)?;
+    let tcp2 = transparent::tcp_listener("10.89.0.1:7890".parse()?, 2)?;
+    let dns1 = transparent::tcp_listener("10.88.0.1:5353".parse()?, 2)?;
+    let dns2 = transparent::tcp_listener("10.89.0.1:5353".parse()?, 2)?;
+    let tasks = [
+        serve_multi_udp(
+            transparent::TransparentUdp::bind("10.88.0.1:7890".parse()?, 2)?,
+            88,
+            b"proxy1:",
+        ),
+        serve_multi_udp(
+            transparent::TransparentUdp::bind("10.89.0.1:7890".parse()?, 2)?,
+            89,
+            b"proxy2:",
+        ),
+        serve_multi_udp(
+            transparent::TransparentUdp::bind("10.88.0.1:5353".parse()?, 2)?,
+            88,
+            b"dns1:",
+        ),
+        serve_multi_udp(
+            transparent::TransparentUdp::bind("10.89.0.1:5353".parse()?, 2)?,
+            89,
+            b"dns2:",
+        ),
+    ];
+    let mut config = Config {
+        dns_port: 5353,
+        default_target: 2,
+        generation: 1,
+        fwmark: 1,
+        default_rule_id: 20,
+        ..Config::default()
+    };
+    let mut bpf = load_multi_bpf(config)?;
+    let initial = bpf.host_metadata()?;
+    ensure!(
+        initial.interfaces.len() == 2 && bpf.tcp_termination_supported(),
+        "all LAN hooks attached"
+    );
+    let protection_ids: std::collections::BTreeMap<_, _> = initial
+        .maps
+        .iter()
+        .filter(|map| map.pinned)
+        .map(|map| (map.name.clone(), map.id))
+        .collect();
+    let mut accepted = Vec::new();
+    let mut termination = None;
+    publish(&directory.join("gateway.ready"), "ready")?;
+    loop {
+        tokio::select! {
+            result = tcp1.accept() => { accepted.push(accept_multi_proxy(result?.0, 88, b"proxy1:", &mut bpf).await?); }
+            result = tcp2.accept() => { accepted.push(accept_multi_proxy(result?.0, 89, b"proxy2:", &mut bpf).await?); }
+            result = dns1.accept() => {
+                let (stream, peer) = result?;
+                ensure!(peer.ip() == Ipv4Addr::new(10,88,0,2), "LAN1 DNS listener selected");
+                tokio::spawn(async move { let _ = echo_stream(stream, b"dns1:").await; });
+            }
+            result = dns2.accept() => {
+                let (stream, peer) = result?;
+                ensure!(peer.ip() == Ipv4Addr::new(10,89,0,2), "LAN2 DNS listener selected");
+                tokio::spawn(async move { let _ = echo_stream(stream, b"dns2:").await; });
+            }
+            _ = tokio::time::sleep(Duration::from_millis(10)) => {
+                if directory.join("multi.stop").exists() { break; }
+                if let Ok(operation) = fs::read_to_string(directory.join("command")) {
+                    fs::remove_file(directory.join("command"))?;
+                    match operation.as_str() {
+                        "multi_reject" | "multi_group" | "multi_direct" => {
+                            config.default_target = match operation.as_str() { "multi_reject" => REJECT, "multi_direct" => DIRECT, _ => 2 };
+                            config.generation += 1;
+                            bpf.set_lan_configs(&multi_configs(config))?;
+                        }
+                        "multi_terminate" => {
+                            let (key, flow) = bpf.flows()?.into_iter().find(|(key, _)| key.saddr == ipv4_key([10,89,0,2]) && key.sport == 55000).context("second LAN proxy session")?;
+                            bpf.reserve_tcp_guard(key, flow.cookie)?;
+                            for task in accepted.drain(..) { task.abort(); let _ = task.await; }
+                            bpf.invalidate_flow(key, flow.cookie)?;
+                            bpf.close_tcp_guard(key, flow.cookie)?;
+                            termination = Some((key, flow.cookie));
+                        }
+                        "multi_detach_classifier" | "multi_detach_guardian" => {
+                            let before = bpf.host_metadata()?;
+                            let lan2 = before.interfaces.iter().find(|item| item.interface == "xgm-lan2").context("second LAN attachment")?;
+                            let id = if operation == "multi_detach_classifier" { lan2.classifier_link_id } else { lan2.protection_link_id }.context("TCX link id")?;
+                            detach_kernel_link(id)?;
+                            let after = bpf.host_metadata()?;
+                            ensure!(!bpf.tcp_termination_supported(), "partial attachment must disable global termination capability");
+                            let lan1 = after.interfaces.iter().find(|item| item.interface == "xgm-lan1").unwrap();
+                            ensure!(lan1.classifier_attached && lan1.protection_attached, "repair isolation preserves first LAN");
+                        }
+                        "multi_repair" => { bpf.reconcile_attachments(&multi_interfaces())?; }
+                        "multi_restart" => {
+                            bpf.detach();
+                            drop(bpf);
+                            config.default_target = REJECT;
+                            config.generation += 1;
+                            bpf = load_multi_bpf(config)?;
+                        }
+                        "multi_check" => {
+                            let metadata = bpf.host_metadata()?;
+                            ensure!(metadata.classifier_attached && metadata.protection_attached && bpf.tcp_termination_supported(), "both LAN hooks healthy");
+                            ensure!(metadata.interfaces.iter().all(|item| item.protection_pin.as_ref().is_some_and(|pin| pin.exists())), "both guardians pinned");
+                            ensure!(metadata.maps.iter().filter(|map| map.pinned).map(|map| (map.name.clone(), map.id)).collect::<std::collections::BTreeMap<_,_>>() == protection_ids, "repair/restart retain pinned maps");
+                            if let Some((key, cookie)) = termination {
+                                ensure!(bpf.tcp_guards()?.iter().any(|(current, guard)| *current == key && guard.cookie() == cookie && guard.state() == GUARD_CLOSED), "second LAN CLOSED guard survives repair/restart");
+                            }
+                        }
+                        "multi_check_direct" => {
+                            ensure!(!bpf.flows()?.iter().any(|(key, _)| [ipv4_key([10,88,0,2]), ipv4_key([10,89,0,2])].contains(&key.daddr)), "LAN traffic must bypass shared proxy FLOW policy");
+                        }
+                        other => bail!("unknown multi-LAN gateway command {other}"),
+                    }
+                    publish(&directory.join("response"), "OK")?;
+                }
+            }
+        }
+    }
+    bpf.detach();
+    for task in tasks {
+        task.abort();
+    }
+    for task in accepted {
+        task.abort();
+    }
+    Ok(())
+}
+
+fn multi_tcp(destination: &str, source: Ipv4Addr, port: u16) -> Result<TcpStream> {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+    socket.bind(&SockAddr::from(SocketAddr::from((source, port))))?;
+    socket.connect_timeout(
+        &SockAddr::from(destination.parse::<SocketAddr>()?),
+        Duration::from_secs(3),
+    )?;
+    let stream: TcpStream = socket.into();
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    Ok(stream)
+}
+
+fn multi_udp(source: Ipv4Addr, destination: &str, prefix: &[u8]) -> Result<()> {
+    let socket = UdpSocket::bind((source, 0))?;
+    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+    socket.send_to(b"multi-lan", destination)?;
+    let mut buffer = [0u8; 128];
+    let (length, peer) = socket.recv_from(&mut buffer)?;
+    let mut expected = prefix.to_vec();
+    expected.extend_from_slice(b"multi-lan");
+    ensure!(
+        peer == destination.parse::<SocketAddr>()? && buffer[..length] == expected,
+        "correct LAN socket and original reply source for {destination}: {peer} {:?}",
+        &buffer[..length]
+    );
+    Ok(())
+}
+
+fn start_multi_client_services(address: Ipv4Addr) -> Result<()> {
+    let listener = std::net::TcpListener::bind((address, 6000))?;
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            thread::spawn(move || {
+                let mut buffer = [0u8; 128];
+                while let Ok(length) = stream.read(&mut buffer) {
+                    if length == 0 {
+                        break;
+                    }
+                    if stream
+                        .write_all(b"lan:")
+                        .and_then(|_| stream.write_all(&buffer[..length]))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    for port in [53, 6000] {
+        let socket = UdpSocket::bind((address, port))?;
+        thread::spawn(move || {
+            let mut buffer = [0u8; 128];
+            while let Ok((length, peer)) = socket.recv_from(&mut buffer) {
+                let mut reply = b"lan:".to_vec();
+                reply.extend_from_slice(&buffer[..length]);
+                let _ = socket.send_to(&reply, peer);
+            }
+        });
+    }
+    Ok(())
+}
+
+fn multi_client_dns(address: Ipv4Addr, gateway: &str, prefix: &[u8]) -> Result<()> {
+    multi_udp(address, gateway, prefix).context("per-LAN gateway UDP:53 to non-53 listener")?;
+    let mut tcp = multi_tcp(gateway, address, 0)?;
+    tcp_exchange(&mut tcp, b"dns-over-tcp", prefix)
+        .context("per-LAN gateway TCP:53 to non-53 listener")?;
+    Ok(())
+}
+
+fn multi_cross_lan(address: Ipv4Addr, other: Ipv4Addr) -> Result<()> {
+    let mut tcp = multi_tcp(&format!("{other}:6000"), address, 0)?;
+    tcp_exchange(&mut tcp, b"ordinary-lan", b"lan:").context("ordinary cross-LAN TCP")?;
+    multi_udp(address, &format!("{other}:6000"), b"lan:").context("ordinary cross-LAN UDP")?;
+    multi_udp(address, &format!("{other}:53"), b"lan:")
+        .context("cross-LAN DNS service stays direct")?;
+    Ok(())
+}
+
+fn assert_multi_guard_blocks(directory: &Path, address: Ipv4Addr, include_syn: bool) -> Result<()> {
+    inject_tuple_packet_from(address.octets(), 0x10, 55000)?;
+    if include_syn {
+        inject_tuple_packet_from(address.octets(), 0x02, 55000)?;
+    }
+    thread::sleep(Duration::from_millis(150));
+    ensure!(
+        fs::read_to_string(directory.join("raw.count"))?.trim() == "0",
+        "second LAN terminated proxy packets leaked to upstream"
+    );
+    Ok(())
+}
+
+fn run_multi_client(directory: &Path, index: u8) -> Result<()> {
+    let address = Ipv4Addr::new(10, 87 + index, 0, 2);
+    let other = Ipv4Addr::new(10, if index == 1 { 89 } else { 88 }, 0, 2);
+    start_multi_client_services(address)?;
+    publish(
+        &directory.join(format!("multi-client{index}.ready")),
+        "ready",
+    )?;
+    for client in [1, 2] {
+        wait_file(
+            &directory.join(format!("multi-client{client}.ready")),
+            Duration::from_secs(20),
+        )?;
+    }
+    if index == 2 {
+        wait_file(
+            &directory.join("multi-client1.done"),
+            Duration::from_secs(20),
+        )?;
+    }
+    let dns_prefix: &[u8] = if index == 1 { b"dns1:" } else { b"dns2:" };
+    let proxy_prefix: &[u8] = if index == 1 { b"proxy1:" } else { b"proxy2:" };
+    multi_client_dns(address, &format!("10.{}.0.1:53", 87 + index), dns_prefix)?;
+    multi_udp(address, DEST, proxy_prefix).context("per-LAN shared-group UDP listener")?;
+    let mut proxy = multi_tcp(DEST, address, if index == 2 { 55000 } else { 0 })?;
+    tcp_exchange(&mut proxy, b"shared-group", proxy_prefix)
+        .context("per-LAN shared-group TCP listener")?;
+    if index == 1 {
+        multi_cross_lan(address, other)?;
+        control(directory, "multi_check_direct")?;
+    } else {
+        control(directory, "multi_reject")?;
+        multi_cross_lan(address, other).context("LAN direct overrides shared REJECT rule")?;
+        control(directory, "multi_check_direct")?;
+        tcp_exchange(&mut proxy, b"fixed-group-under-reject", proxy_prefix)?;
+        control(directory, "multi_terminate")?;
+        assert_multi_guard_blocks(directory, address, false)?;
+        control(directory, "multi_detach_classifier")?;
+        assert_multi_guard_blocks(directory, address, true)?;
+        control(directory, "multi_repair")?;
+        control(directory, "multi_check")?;
+        assert_multi_guard_blocks(directory, address, false)?;
+        control(directory, "multi_detach_guardian")?;
+        control(directory, "multi_repair")?;
+        control(directory, "multi_check")?;
+        assert_multi_guard_blocks(directory, address, false)?;
+        control(directory, "multi_restart")?;
+        control(directory, "multi_check")?;
+        assert_multi_guard_blocks(directory, address, false)?;
+        multi_client_dns(address, "10.89.0.1:53", dns_prefix)?;
+        control(directory, "multi_direct")?;
+        inject_tuple_packet_from(address.octets(), 0x02, 55000)?;
+        thread::sleep(Duration::from_millis(150));
+        ensure!(
+            fs::read_to_string(directory.join("raw.count"))?.trim() != "0",
+            "second LAN fresh SYN hands off to current DIRECT decision after restart"
+        );
+    }
+    publish(&directory.join(format!("multi-client{index}.done")), "done")?;
+    wait_file(&directory.join("multi.stop"), Duration::from_secs(60))?;
+    Ok(())
+}
 #[test]
 #[ignore = "subprocess helper for explicitly opted-in kernel_packet_path"]
 fn kernel_namespace_helper() -> Result<()> {
@@ -264,6 +839,9 @@ fn kernel_namespace_helper() -> Result<()> {
         "client" => run_client(&directory),
         "gateway" => tokio::runtime::Runtime::new()?.block_on(run_gateway(&directory)),
         "upstream" => tokio::runtime::Runtime::new()?.block_on(run_upstream(&directory)),
+        "multi-gateway" => tokio::runtime::Runtime::new()?.block_on(run_multi_gateway(&directory)),
+        "multi-client1" => run_multi_client(&directory, 1),
+        "multi-client2" => run_multi_client(&directory, 2),
         role => bail!("unknown namespace role {role}"),
     }
 }
@@ -612,6 +1190,9 @@ fn inject_closed_flow_packet(flags: u8) -> Result<()> {
     inject_tuple_packet(flags, 55000)
 }
 fn inject_tuple_packet(flags: u8, sport: u16) -> Result<()> {
+    inject_tuple_packet_from([10, 88, 0, 2], flags, sport)
+}
+fn inject_tuple_packet_from(source: [u8; 4], flags: u8, sport: u16) -> Result<()> {
     let raw = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::TCP))?;
     raw.set_header_included_v4(true)?;
     let mut packet = [0u8; 40];
@@ -619,7 +1200,7 @@ fn inject_tuple_packet(flags: u8, sport: u16) -> Result<()> {
     packet[2..4].copy_from_slice(&40u16.to_be_bytes());
     packet[8] = 64;
     packet[9] = 6;
-    packet[12..16].copy_from_slice(&[10, 88, 0, 2]);
+    packet[12..16].copy_from_slice(&source);
     packet[16..20].copy_from_slice(&[10, 99, 0, 2]);
     packet[20..22].copy_from_slice(&sport.to_be_bytes());
     packet[22..24].copy_from_slice(&4433u16.to_be_bytes());

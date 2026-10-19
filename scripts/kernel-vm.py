@@ -180,11 +180,13 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         *[f"insmod /app/{module}.ko" for module in modules],
         "export XGATEWAY_EBPF_OBJECT=/app/xgateway-ebpf", "export XGATEWAY_KERNEL_TEST=1",
         "export RUST_BACKTRACE=1", "echo XGATEWAY_GUEST_BEGIN",
+        "/app/tests bpf::tests::bpf_object_schema --exact --ignored --nocapture",
         "/app/tests bpf::tests::bpf_kernel_verifier --exact --ignored --nocapture",
         "/app/tests proxy::tests::transport::privileged_transparent_listener_marks_and_cancellation --exact --ignored --nocapture",
     ]
     if args.integration_binary:
         commands.append("/app/kernel-flow-tests kernel_packet_path --exact --ignored --nocapture --test-threads=1")
+        commands.append("/app/kernel-flow-tests kernel_multi_lan_packet_path --exact --ignored --nocapture --test-threads=1")
     if args.daemon:
         copy_file(args.daemon, root, "app/xgatewayd")
         if shutil.which("strip"):
@@ -271,10 +273,13 @@ def main() -> int:
             raise RuntimeError("guest test execution timed out")
     output = log.read_text(errors="replace")
     print(output)
-    required = ["XGATEWAY_GUEST_PASS", "test bpf::tests::bpf_kernel_verifier ... ok",
+    required = ["XGATEWAY_GUEST_PASS", "test bpf::tests::bpf_object_schema ... ok", "test bpf::tests::bpf_kernel_verifier ... ok",
         "test proxy::tests::transport::privileged_transparent_listener_marks_and_cancellation ... ok"]
     if args.integration_binary:
         required.append("Real TCX packet path passed:")
+        required.append("Real multi-LAN TCX packet path passed:")
+    if args.api_integration_binary:
+        required.append("Two actual LANs passed:")
     if args.daemon:
         required.append("XGATEWAY_DAEMON_SMOKE_PASS")
     if result.returncode != 0 or any(marker not in output for marker in required):

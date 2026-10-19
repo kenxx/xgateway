@@ -418,7 +418,34 @@ fn bpf_object_schema() {
         ("OWNER", 2, 4, 8, 1, 0),
         ("SESSION_META", 1, 16, 24, 262_144, 1),
     ];
-    assert_eq!(object.maps.len(), schema.len());
+    let named_maps: std::collections::BTreeSet<_> = object
+        .maps
+        .keys()
+        .filter(|name| !name.starts_with('.'))
+        .map(String::as_str)
+        .collect();
+    let expected_maps: std::collections::BTreeSet<_> = schema.iter().map(|entry| entry.0).collect();
+    assert_eq!(named_maps, expected_maps, "complete gateway map inventory");
+    for (name, map) in object.maps.iter().filter(|(name, _)| name.starts_with('.')) {
+        assert!(
+            name.starts_with(".rodata"),
+            "unexpected compiler auxiliary map {name}"
+        );
+        assert_eq!(
+            map.map_type(),
+            2,
+            "read-only data must use an Array: {name}"
+        );
+        assert_eq!(map.key_size(), 4, "read-only Array key: {name}");
+        assert_eq!(map.max_entries(), 1, "read-only Array capacity: {name}");
+        assert!(map.value_size() > 0, "read-only Array payload: {name}");
+        assert_eq!(map.map_flags(), 128, "BPF_F_RDONLY_PROG required: {name}");
+        assert_eq!(
+            map.pinning(),
+            PinningType::None,
+            "compiler map must not be pinned: {name}"
+        );
+    }
     for (name, kind, key, value, capacity, flags) in schema {
         let map = object
             .maps

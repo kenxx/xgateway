@@ -240,7 +240,8 @@ fn packet_preview_preserves_gateway_dns_and_direct_quic_exceptions() {
             &query(&[("ip", &gateway), ("protocol", "tcp"), ("dst_port", "53")]),
         )
         .unwrap();
-    assert_eq!(response["post_decision_action"], "pass_gateway_lan");
+    assert_eq!(response["post_decision_action"], "assign_dns_listener");
+    assert_eq!(response["target"]["type"], "dns");
 }
 #[test]
 fn captured_dns_mapping_precedes_cidr_and_expired_mapping_is_ignored() {
@@ -376,4 +377,191 @@ fn resolve_query_is_validated_and_resolved_answers_are_bounded_without_mutation(
     assert_eq!(result["truncated"], true);
     assert!(view.dns_cache.is_empty());
     assert!(view.dns_mappings.is_empty());
+}
+
+fn multi_lan_view() -> ReadView {
+    let mut view = test_view(&["MATCH,proxy"], LbStrategy::RoundRobin);
+    let config = Arc::make_mut(&mut view.config);
+    config.lans[0].name = "primary".into();
+    config.lans[0].interface = "lan-main".into();
+    config.lans[0].address = "10.88.0.1/24".parse().unwrap();
+    config.lans[0].dhcp.range = [
+        "10.88.0.100".parse().unwrap(),
+        "10.88.0.200".parse().unwrap(),
+    ];
+    config.lans[0].dhcp.static_leases = vec![crate::config::StaticLease {
+        mac: "02:00:00:00:00:01".into(),
+        ip: "10.88.0.50".parse().unwrap(),
+    }];
+    let mut guest = config.lans[0].clone();
+    guest.name = "guest".into();
+    guest.interface = "lan-guest".into();
+    guest.address = "10.89.0.1/24".parse().unwrap();
+    guest.dhcp.range = [
+        "10.89.0.100".parse().unwrap(),
+        "10.89.0.200".parse().unwrap(),
+    ];
+    guest.dhcp.static_leases[0].ip = "10.89.0.50".parse().unwrap();
+    config.lans.push(guest);
+    config.validate().unwrap();
+    view
+}
+
+#[test]
+fn multi_lan_redacted_config_scopes_bindings_and_keeps_legacy_fields_nullable() {
+    let mut view = multi_lan_view();
+    let config = view.object("/config", &Query::new()).unwrap();
+    let config = &config["config"];
+    assert!(config["lan"].is_null());
+    assert!(config["dhcp"].is_null());
+    assert_eq!(config["lans"].as_array().unwrap().len(), 2);
+    assert_eq!(config["lans"][0]["name"], "primary");
+    assert_eq!(config["lans"][1]["name"], "guest");
+    assert_eq!(
+        config["lans"][0]["dhcp"]["static"][0]["mac"],
+        config["lans"][1]["dhcp"]["static"][0]["mac"]
+    );
+    assert_eq!(config["lans"][0]["dhcp"]["static"][0]["ip"], "10.88.0.50");
+    assert_eq!(config["lans"][1]["dhcp"]["static"][0]["ip"], "10.89.0.50");
+    assert!(config["lans"][0]["dhcp"]["lease_ms"].is_u64());
+
+    Arc::make_mut(&mut view.config).lans.remove(0);
+    let single = view.object("/config", &Query::new()).unwrap();
+    assert_eq!(
+        single["config"]["lan"],
+        json!({"interface":"lan-guest","address":"10.89.0.1/24"})
+    );
+    assert_eq!(
+        single["config"]["dhcp"],
+        single["config"]["lans"][0]["dhcp"]
+    );
+}
+
+#[test]
+fn multi_lan_packet_preview_routes_lan_prefixes_and_preserves_gateway_dns_scope() {
+    let mut view = multi_lan_view();
+    view.dns_mappings.push(json!({"ip":"10.89.0.23","domain":"captured.example","target":{"type":"group","name":"proxy"},"rule":{"index":0,"text":"MATCH,proxy"},"config_generation":2,"ttl_remaining_ms":1000}));
+    for protocol in ["tcp", "udp"] {
+        for destination in ["10.88.0.23", "10.89.0.23"] {
+            for port in ["53", "443"] {
+                let result = view
+                    .object(
+                        "/rules/match",
+                        &query(&[
+                            ("ip", destination),
+                            ("protocol", protocol),
+                            ("dst_port", port),
+                        ]),
+                    )
+                    .unwrap();
+                assert_eq!(result["match_status"], "determined");
+                assert_eq!(result["post_decision_action"], "pass_lan_route");
+                assert_eq!(result["target"]["type"], "direct");
+                assert!(result["matched"].is_null());
+                assert_eq!(result["node_preview"]["status"], "not_applicable");
+            }
+        }
+        for (gateway, local_client, remote_client) in [
+            ("10.88.0.1", "10.88.0.2", "10.89.0.2"),
+            ("10.89.0.1", "10.89.0.2", "10.88.0.2"),
+        ] {
+            let local = view
+                .object(
+                    "/rules/match",
+                    &query(&[
+                        ("ip", gateway),
+                        ("client_ip", local_client),
+                        ("protocol", protocol),
+                        ("dst_port", "53"),
+                    ]),
+                )
+                .unwrap();
+            assert_eq!(local["post_decision_action"], "assign_dns_listener");
+            assert_eq!(local["target"]["type"], "dns");
+            let remote = view
+                .object(
+                    "/rules/match",
+                    &query(&[
+                        ("ip", gateway),
+                        ("client_ip", remote_client),
+                        ("protocol", protocol),
+                        ("dst_port", "53"),
+                    ]),
+                )
+                .unwrap();
+            assert_eq!(remote["post_decision_action"], "pass_gateway_lan");
+            assert_eq!(remote["target"]["type"], "direct");
+            let ordinary = view
+                .object(
+                    "/rules/match",
+                    &query(&[("ip", gateway), ("protocol", protocol), ("dst_port", "443")]),
+                )
+                .unwrap();
+            assert_eq!(ordinary["post_decision_action"], "pass_gateway_lan");
+            assert_eq!(ordinary["target"]["type"], "direct");
+        }
+    }
+}
+
+#[test]
+fn multi_lan_packet_preview_requires_client_context_for_ambiguous_gateway_dns() {
+    let view = multi_lan_view();
+    for gateway in ["10.88.0.1", "10.89.0.1"] {
+        for client in [None, Some("203.0.113.8")] {
+            let mut params = query(&[("ip", gateway), ("protocol", "udp"), ("dst_port", "53")]);
+            if let Some(client) = client {
+                params.insert("client_ip".into(), client.into());
+            }
+            let response = view.object("/rules/match", &params).unwrap();
+            assert_eq!(response["scope"], "packet_preview");
+            assert_eq!(response["match_status"], "incomplete");
+            assert_eq!(response["missing_inputs"], json!(["client_ip"]));
+            assert!(response["target"].is_null());
+            assert!(response["matched"].is_null());
+            assert_eq!(response["post_decision_action"], "undetermined");
+            assert_eq!(response["blocking_rules"], json!([]));
+        }
+    }
+    let external_dns = view
+        .object(
+            "/rules/match",
+            &query(&[
+                ("ip", "203.0.113.53"),
+                ("protocol", "udp"),
+                ("dst_port", "53"),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(external_dns["match_status"], "determined");
+    assert_eq!(external_dns["target"]["type"], "dns");
+}
+
+#[test]
+fn multi_lan_openapi_contract_matches_checked_in_document() {
+    let checked_in: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/openapi.json")).unwrap();
+    let document = crate::api::openapi::document();
+    assert_eq!(document, checked_in);
+    assert_eq!(
+        document["components"]["schemas"]["System"]["properties"]["interfaces"]["required"],
+        json!(["lans", "lan", "wan"])
+    );
+    assert_eq!(
+        document["components"]["schemas"]["DhcpLease"]["required"],
+        json!(["lan_id"])
+    );
+    for path in ["/dhcp/leases", "/dhcp/leases/{mac}"] {
+        let method = if path.ends_with("{mac}") {
+            "delete"
+        } else {
+            "get"
+        };
+        assert!(
+            document["paths"][path][method]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|parameter| parameter["name"] == "lan")
+        );
+    }
 }

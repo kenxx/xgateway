@@ -658,7 +658,7 @@ FLOW 因淘汰恢复时，若无法恢复原 generation/rule_index，记录 attr
 |---|---|
 | domain | 待匹配域名，可与 ip 同时给出 |
 | ip | 目的 IPv4 |
-| client_ip | 一致性哈希的客户端 IPv4 |
+| client_ip | 一致性哈希的客户端 IPv4；多 LAN 包预览也用其网段推断入口 LAN |
 | protocol、dst_port | tcp/udp 与目的端口，用于数据面例外预览 |
 | resolve | 默认 false；true 仅允许 domain、要求 admin，不同时给 ip |
 
@@ -671,7 +671,7 @@ FLOW 因淘汰恢复时，若无法恢复原 generation/rule_index，记录 attr
 3. 仅 domain、resolve=true：使用独立临时 DNS 解析器和捕获的 DNS 策略，对每个 A 单独执行模式 1。真实发包，但不写正式缓存、DNS_IP、FLOW、健康、业务计数或 RR 位置。
 4. 仅 ip：返回当前 DNS_IP（含 TTL/归属）、CIDR 与默认项，并按核心路径 B 展示新流的查找结果。过期映射不可参与有效判定。
 
-ip 模式若给 protocol/dst_port，按当前核心顺序预览网关 LAN 地址放行、TCP/UDP 53 劫持，再进行普通目标判定；仅代理目标的 UDP/443 受 QUIC 禁用策略影响，DIRECT UDP/443 仍直连。effective_source 可为 packet_exception，并给 post_decision_action。未给完整包字段时 scope=rule_lookup，不声称已经模拟分片、DHCP bootstrap 等全部包处理；该接口永远不模拟一个既有 FLOW 的固定目标。
+ip 模式若给 protocol/dst_port，按当前核心顺序预览：入口 LAN 网关的 TCP/UDP 53 交 DNS listener（包括实际监听端口非 53）；其余目的为已配置 LAN 网段的包直连，网关非 DNS 为 `pass_gateway_lan`，普通 LAN 目的为 `pass_lan_route`；外部 TCP/UDP 53 劫持，再进行普通目标判定。多 LAN 的网关 53 需要 `client_ip` 判断入口 LAN；缺少或无法归属时返回 `incomplete`、`target: null`、`post_decision_action: undetermined`，并提示缺少客户端上下文，不猜测 DNS 归属。其他 LAN 内设备的 53 流量保持直连。仅代理目标的 UDP/443 受 QUIC 禁用策略影响，DIRECT UDP/443 仍直连。effective_source 可为 packet_exception，并给 post_decision_action。未给完整包字段时 scope=rule_lookup，不声称已经模拟分片、DHCP bootstrap 等全部包处理；该接口永远不模拟一个既有 FLOW 的固定目标。
 
 node_preview 与规则 matched 分开：
 

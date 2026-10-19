@@ -370,6 +370,228 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn multi_lan_v1_migration_preserves_default_leases_identities_guards_and_selections() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("legacy.db");
+        let legacy = Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE schema_version (version INTEGER NOT NULL);
+             INSERT INTO schema_version VALUES (1);
+             CREATE TABLE dhcp_lease (
+               mac TEXT PRIMARY KEY, ip TEXT NOT NULL UNIQUE, hostname TEXT,
+               expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+             );
+             CREATE TABLE dhcp_identity (
+               mac TEXT PRIMARY KEY, lease_id TEXT NOT NULL UNIQUE,
+               client_fingerprint TEXT NOT NULL, granted_at INTEGER NOT NULL,
+               boot_id TEXT NOT NULL, ack_deadline_ms INTEGER NOT NULL,
+               ack_expires_at INTEGER NOT NULL, lease_duration INTEGER NOT NULL
+             );
+             CREATE TABLE dhcp_revocation_guard (
+               lease_id TEXT PRIMARY KEY, mac TEXT NOT NULL, ip TEXT NOT NULL,
+               hold_until INTEGER NOT NULL, boot_id TEXT NOT NULL,
+               deadline_ms INTEGER NOT NULL, lease_duration INTEGER NOT NULL,
+               degraded INTEGER NOT NULL
+             );
+             CREATE TABLE group_selection (
+               group_name TEXT PRIMARY KEY, member TEXT NOT NULL, updated_at INTEGER NOT NULL
+             );
+             INSERT INTO dhcp_lease VALUES
+               ('aa:bb:cc:dd:ee:01', '10.0.0.100', 'legacy-client', 500, 100),
+               ('aa:bb:cc:dd:ee:02', '10.0.0.102', NULL, 50, 1);
+             INSERT INTO dhcp_identity VALUES
+               ('aa:bb:cc:dd:ee:01', 'lease_original', 'id:original', 90,
+                'legacy-boot', 499000, 550, 450);
+             INSERT INTO dhcp_revocation_guard VALUES
+               ('lease_revoked', 'aa:bb:cc:dd:ee:03', '10.0.0.101', 700,
+                'guard-boot', 600000, 3600, 1);
+             INSERT INTO group_selection VALUES ('proxy', 'hk1', 90);",
+            )
+            .unwrap();
+        drop(legacy);
+
+        let store = Store::open(&path).await.unwrap();
+        let all = store.load_leases(0).await.unwrap();
+        assert_eq!(all.len(), 2, "migration must retain expired history too");
+        assert!(all.iter().all(|lease| lease.lan_id == DEFAULT_LAN_ID));
+        let active = store.load_lan_leases(DEFAULT_LAN_ID, 100).await.unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].hostname.as_deref(), Some("legacy-client"));
+        assert_eq!(active[0].ip, "10.0.0.100".parse::<Ipv4Addr>().unwrap());
+        assert_eq!((active[0].expires_at, active[0].updated_at), (500, 100));
+        let identities = store.dhcp_identities(DEFAULT_LAN_ID).await.unwrap();
+        assert_eq!(identities.len(), 1);
+        let (mac, identity) = &identities[0];
+        assert_eq!(mac, "aa:bb:cc:dd:ee:01");
+        assert_eq!(identity.lease_id, "lease_original");
+        assert_eq!(identity.client_fingerprint, "id:original");
+        assert_eq!(identity.granted_at, 90);
+        assert_eq!(identity.boot_id, "legacy-boot");
+        assert_eq!(identity.ack_deadline_ms, 499000);
+        assert_eq!(identity.ack_expires_at, 550);
+        assert_eq!(identity.lease_duration, 450);
+        let guards = store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap();
+        assert_eq!(guards.len(), 1);
+        let guard = &guards[0];
+        assert_eq!(guard.lan_id, DEFAULT_LAN_ID);
+        assert_eq!(guard.lease_id, "lease_revoked");
+        assert_eq!(guard.mac, "aa:bb:cc:dd:ee:03");
+        assert_eq!(guard.ip, "10.0.0.101".parse::<Ipv4Addr>().unwrap());
+        assert_eq!(guard.hold_until, 700);
+        assert_eq!(guard.boot_id, "guard-boot");
+        assert_eq!(guard.deadline_ms, 600000);
+        assert_eq!(guard.lease_duration, 3600);
+        assert!(guard.degraded);
+        assert!(store.load_lan_leases("guest", 0).await.unwrap().is_empty());
+        assert!(store.dhcp_identities("guest").await.unwrap().is_empty());
+        assert!(store.dhcp_guards("guest").await.unwrap().is_empty());
+        assert_eq!(
+            store.get_selection("proxy").await.unwrap().as_deref(),
+            Some("hk1")
+        );
+        store
+            .with_connection(|connection| {
+                let version: i64 =
+                    connection
+                        .query_row("SELECT version FROM schema_version", [], |row| row.get(0))?;
+                assert_eq!(version, SCHEMA_VERSION);
+                let selection_time: i64 = connection.query_row(
+                    "SELECT updated_at FROM group_selection WHERE group_name = 'proxy'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(selection_time, 90);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(store);
+
+        let store = Store::open(&path).await.unwrap();
+        assert_eq!(store.load_leases(0).await.unwrap(), all);
+        assert_eq!(
+            store.dhcp_identities(DEFAULT_LAN_ID).await.unwrap()[0]
+                .1
+                .lease_id,
+            "lease_original"
+        );
+        assert_eq!(
+            store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap()[0].lease_id,
+            "lease_revoked"
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_lan_v1_without_control_tables_keeps_legacy_rows_when_new_lan_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("legacy-leases-only.db");
+        let legacy = Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE schema_version (version INTEGER NOT NULL);
+             INSERT INTO schema_version VALUES (1);
+             CREATE TABLE dhcp_lease (
+               mac TEXT PRIMARY KEY, ip TEXT NOT NULL UNIQUE, hostname TEXT,
+               expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+             );
+             INSERT INTO dhcp_lease VALUES
+               ('aa:bb:cc:dd:ee:01', '10.0.0.100', 'legacy', 150, 100);",
+            )
+            .unwrap();
+        drop(legacy);
+        let store = Store::open(&path).await.unwrap();
+        assert!(
+            store
+                .dhcp_identities(DEFAULT_LAN_ID)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().is_empty());
+        let original = store.load_lan_leases(DEFAULT_LAN_ID, 0).await.unwrap();
+        assert_eq!(original.len(), 1);
+        let mut guest = lease("aa:bb:cc:dd:ee:01", "10.1.0.100", 900);
+        guest.lan_id = "guest".into();
+        guest.updated_at = 200;
+        store.upsert_lease(&guest).await.unwrap();
+        assert_eq!(
+            store.load_lan_leases(DEFAULT_LAN_ID, 0).await.unwrap(),
+            original,
+            "a new LAN must not prune legacy history in an unconfigured default LAN"
+        );
+        assert_eq!(
+            store.load_lan_leases("guest", 200).await.unwrap(),
+            vec![guest]
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_lan_store_expiry_conflicts_and_delete_preserve_other_lan() {
+        let store = Store::open(":memory:").await.unwrap();
+        let original = lease("aa:bb:cc:dd:ee:01", "10.0.0.100", 150);
+        let mut guest = lease("aa:bb:cc:dd:ee:01", "10.1.0.100", 900);
+        guest.lan_id = "guest".into();
+        store.upsert_lease(&original).await.unwrap();
+        store.upsert_lease(&guest).await.unwrap();
+        let mut occupied = lease("aa:bb:cc:dd:ee:02", "10.0.0.101", 900);
+        store.upsert_lease(&occupied).await.unwrap();
+        let mut conflict = original.clone();
+        conflict.ip = occupied.ip;
+        conflict.updated_at = 200;
+        conflict.expires_at = 900;
+        assert!(store.upsert_lease(&conflict).await.is_err());
+        assert_eq!(
+            store
+                .load_lan_leases(DEFAULT_LAN_ID, 100)
+                .await
+                .unwrap()
+                .len(),
+            2,
+            "a rejected write must roll back its expired-row deletion"
+        );
+        assert_eq!(
+            store.load_lan_leases("guest", 100).await.unwrap(),
+            vec![guest.clone()]
+        );
+
+        occupied.updated_at = 200;
+        store.upsert_lease(&occupied).await.unwrap();
+        assert_eq!(
+            store.load_lan_leases(DEFAULT_LAN_ID, 100).await.unwrap(),
+            vec![occupied]
+        );
+        assert_eq!(
+            store.load_lan_leases("guest", 100).await.unwrap(),
+            vec![guest.clone()]
+        );
+        store
+            .delete_lan_lease(DEFAULT_LAN_ID, &guest.mac)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.load_lan_leases("guest", 100).await.unwrap(),
+            vec![guest.clone()]
+        );
+        store.delete_lan_lease("guest", &guest.mac).await.unwrap();
+        assert!(
+            store
+                .load_lan_leases("guest", 100)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .load_lan_leases(DEFAULT_LAN_ID, 100)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
     async fn leases_and_selections_survive_reopen_and_expired_are_filtered() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("gateway.db");

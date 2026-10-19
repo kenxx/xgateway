@@ -256,7 +256,7 @@ pub fn document() -> Value {
         ],
     );
     matching["description"] = json!(
-        "At least domain or ip is required. resolve=true requires admin, domain, no ip; independent 5-second resolver, no cache/DNS_IP/FLOW/health/counter/RR writes. Domain-only preview with earlier IP rules is incomplete. Packet preview handles local LAN, DNS/53, proxy UDP/443 QUIC."
+        "At least domain or ip is required. resolve=true requires admin, domain, no ip; independent 5-second resolver, no cache/DNS_IP/FLOW/health/counter/RR writes. Domain-only preview with earlier IP rules is incomplete. Packet preview passes configured LAN prefixes through Linux routing; only the ingress LAN gateway at port 53 uses the DNS listener. In multiple LANs, gateway:53 requires client_ip within a configured LAN to identify ingress; otherwise match_status is incomplete, target is null, and missing_inputs contains client_ip. Non-LAN DNS/53 and proxy UDP/443 QUIC are also previewed."
     );
     matching["x-role-if-resolve"] = json!("admin");
     add(&mut paths, "/rules/match", "get", matching);

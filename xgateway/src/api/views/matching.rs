@@ -27,6 +27,7 @@ impl ReadView {
         let scope;
         let mut decision;
         let mut blocking_rules = vec![];
+        let mut missing_inputs = vec![];
         let mut matched_known = true;
         if let Some(ip) = query.ip {
             if domain.is_some() {
@@ -66,9 +67,39 @@ impl ReadView {
                     mapping = row.clone();
                 }
                 if scope == "packet_preview" {
-                    if self.config.lans.iter().any(|lan| ip == lan.address.addr()) {
+                    let destination_lan = self
+                        .config
+                        .lans
+                        .iter()
+                        .find(|lan| lan.address.contains(&ip));
+                    let gateway_lan = self.config.lans.iter().find(|lan| ip == lan.address.addr());
+                    let ingress_lan = if self.config.lans.len() == 1 {
+                        self.config.lans.first()
+                    } else {
+                        query.client_ip.and_then(|client| {
+                            self.config
+                                .lans
+                                .iter()
+                                .find(|lan| lan.address.contains(&client))
+                        })
+                    };
+                    let gateway_dns = query.dst_port == Some(53) && gateway_lan.is_some();
+                    if gateway_dns && ingress_lan.is_none() {
                         effective_source = "packet_exception";
-                        post_action = "pass_gateway_lan";
+                        post_action = "undetermined";
+                        missing_inputs.push("client_ip");
+                        matched_known = false;
+                    } else if gateway_dns && ingress_lan.map(|lan| lan.address.addr()) == Some(ip) {
+                        effective_source = "packet_exception";
+                        post_action = "assign_dns_listener";
+                        matched_known = false;
+                    } else if destination_lan.is_some() {
+                        effective_source = "packet_exception";
+                        post_action = if gateway_lan.is_some() {
+                            "pass_gateway_lan"
+                        } else {
+                            "pass_lan_route"
+                        };
                         decision.target = 0;
                         matched_known = false;
                     } else if query.dst_port == Some(53) {
@@ -100,7 +131,10 @@ impl ReadView {
                 .into_iter()
                 .collect::<Vec<_>>();
         }
-        let incomplete = !blocking_rules.is_empty();
+        if !blocking_rules.is_empty() {
+            missing_inputs.push("ip");
+        }
+        let incomplete = !missing_inputs.is_empty();
         let target = if incomplete {
             Value::Null
         } else if post_action == "assign_dns_listener" {
@@ -133,7 +167,7 @@ impl ReadView {
             json!({"config_generation":self.meta.config_generation,"control_revision":self.meta.control_revision.to_string(),
             "input":{"domain":query.domain,"ip":query.ip,"client_ip":query.client_ip,"protocol":query.protocol,"dst_port":query.dst_port},
             "scope":scope,"match_status":if incomplete {"incomplete"} else {"determined"},"matched":matched,
-            "missing_inputs":if incomplete {vec!["ip"]}else{vec![]},"blocking_rules":blocking_rules,
+            "missing_inputs":missing_inputs,"blocking_rules":blocking_rules,
             "target":target,"decision_generation":if effective_source=="dns_ip" {mapping["config_generation"].clone()}else{json!(self.meta.config_generation)},"effective_source":effective_source,"post_decision_action":post_action,"dns_mapping":mapping,
             "trace":node_preview["trace"],"node_preview":node_preview}),
             &self.meta,

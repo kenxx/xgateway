@@ -91,22 +91,7 @@ impl GatewayApi {
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
         let expected = query_string(&command.query, "expected_lease_id")?;
         let current = self.current();
-        let lan = match command.query.get("lan") {
-            Some(name) if current.config.lans.iter().any(|lan| lan.name == *name) => name.as_str(),
-            Some(_) => {
-                return Err(ApiError::new("invalid_argument", "unknown LAN name", 400).into());
-            }
-            None if current.config.lans.len() == 1 => current.config.lans[0].name.as_str(),
-            None => return Err(ApiError::new(
-                "invalid_argument",
-                "lan is required when multiple LANs are configured",
-                400,
-            )
-            .with_details(
-                json!({"lans":current.config.lans.iter().map(|lan| &lan.name).collect::<Vec<_>>()}),
-            )
-            .into()),
-        };
+        let lan = revoke_lan(&current.config, &command.query)?;
         let handle = self.dhcp.lan(lan)?;
         let request = self.new_intent(
             command,

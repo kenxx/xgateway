@@ -26,12 +26,14 @@ fn ip(arguments: &[&str]) -> Result<()> {
 struct Namespace {
     name: String,
     client: String,
+    second_client: String,
     directory: PathBuf,
 }
 impl Drop for Namespace {
     fn drop(&mut self) {
         let _ = ip(&["netns", "del", &self.name]);
         let _ = ip(&["netns", "del", &self.client]);
+        let _ = ip(&["netns", "del", &self.second_client]);
         let _ = fs::remove_dir_all(&self.directory);
     }
 }
@@ -47,17 +49,22 @@ fn kernel_management_api() -> Result<()> {
     let directory = std::env::temp_dir().join(format!("xgateway-api-{}", std::process::id()));
     fs::create_dir_all(&directory)?;
     let client = format!("xg-api-client-{}", std::process::id());
+    let second_client = format!("xg-api-client2-{}", std::process::id());
     let fixture = Namespace {
         name,
         client,
+        second_client,
         directory,
     };
     ip(&["netns", "add", &fixture.name])?;
     ip(&["netns", "add", &fixture.client])?;
+    ip(&["netns", "add", &fixture.second_client])?;
     ip(&["-n", &fixture.client, "link", "set", "lo", "up"])?;
+    ip(&["-n", &fixture.second_client, "link", "set", "lo", "up"])?;
     ip(&["-n", &fixture.name, "link", "set", "lo", "up"])?;
     for (interface, peer, address) in [
         ("xga-lan", "xga-client", "10.88.0.1/24"),
+        ("xga-lan2", "xga-client2", "10.89.0.1/24"),
         ("xga-wan", "xga-upstream", "10.99.0.1/24"),
     ] {
         ip(&[
@@ -84,40 +91,38 @@ fn kernel_management_api() -> Result<()> {
         ip(&["-n", &fixture.name, "link", "set", interface, "up"])?;
         ip(&["-n", &fixture.name, "link", "set", peer, "up"])?;
     }
-    ip(&[
-        "-n",
-        &fixture.name,
-        "link",
-        "set",
-        "xga-client",
-        "netns",
-        &fixture.client,
-    ])?;
-    ip(&[
-        "-n",
-        &fixture.client,
-        "address",
-        "add",
-        "10.88.0.2/24",
-        "dev",
-        "xga-client",
-    ])?;
-    ip(&["-n", &fixture.client, "link", "set", "xga-client", "up"])?;
-    ip(&[
-        "-n",
-        &fixture.client,
-        "route",
-        "add",
-        "default",
-        "via",
-        "10.88.0.1",
-    ])?;
+    for (namespace, interface, address, gateway) in [
+        (&fixture.client, "xga-client", "10.88.0.2/24", "10.88.0.1"),
+        (
+            &fixture.second_client,
+            "xga-client2",
+            "10.89.0.2/24",
+            "10.89.0.1",
+        ),
+    ] {
+        ip(&[
+            "-n",
+            &fixture.name,
+            "link",
+            "set",
+            interface,
+            "netns",
+            namespace,
+        ])?;
+        ip(&["-n", namespace, "address", "add", address, "dev", interface])?;
+        ip(&["-n", namespace, "link", "set", interface, "up"])?;
+        ip(&["-n", namespace, "route", "add", "default", "via", gateway])?;
+    }
     let mut helper = Command::new("ip")
         .args(["netns", "exec", &fixture.name])
         .arg(std::env::current_exe()?)
         .args(["kernel_api_helper", "--exact", "--ignored", "--nocapture"])
         .env("XGATEWAY_API_TEST_DIRECTORY", &fixture.directory)
         .env("XGATEWAY_API_CLIENT_NAMESPACE", &fixture.client)
+        .env(
+            "XGATEWAY_API_SECOND_CLIENT_NAMESPACE",
+            &fixture.second_client,
+        )
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(150);
     loop {
@@ -599,6 +604,288 @@ async fn kernel_api_client() -> Result<()> {
     }
 }
 
+async fn dhcp_exchange(
+    socket: &tokio::net::UdpSocket,
+    request: &dhcproto::v4::Message,
+    expected: dhcproto::v4::MessageType,
+) -> Result<dhcproto::v4::Message> {
+    use dhcproto::v4::{DhcpOption, OptionCode};
+    let packet = xgateway::dhcp::encode_packet(request)?;
+    for _ in 0..3 {
+        socket.send_to(&packet, "255.255.255.255:67").await?;
+        let received = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut buffer = [0u8; 4096];
+            loop {
+                let (length, peer) = socket.recv_from(&mut buffer).await?;
+                let response = xgateway::dhcp::decode_packet(&buffer[..length])?;
+                if peer.port() == 67
+                    && response.xid() == request.xid()
+                    && response.chaddr() == request.chaddr()
+                {
+                    ensure!(
+                        !matches!(response.opts().get(OptionCode::MessageType), Some(DhcpOption::MessageType(dhcproto::v4::MessageType::Nak))),
+                        "DHCP server rejected {expected:?}: {response:?}"
+                    );
+                    if matches!(response.opts().get(OptionCode::MessageType), Some(DhcpOption::MessageType(kind)) if *kind == expected) {
+                        return Ok::<_, anyhow::Error>(response);
+                    }
+                }
+            }
+        })
+        .await;
+        if let Ok(response) = received {
+            return response;
+        }
+    }
+    bail!("no DHCP {expected:?} after three broadcasts")
+}
+
+#[tokio::test]
+#[ignore = "internal independent LAN DHCP/DNS namespace helper"]
+async fn kernel_api_lan_client() -> Result<()> {
+    use dhcproto::v4::{DhcpOption, Flags, Message, MessageType, OptionCode};
+    use std::net::Ipv4Addr;
+    ensure!(
+        std::env::var("XGATEWAY_KERNEL_TEST").as_deref() == Ok("1"),
+        "explicit VM opt in required"
+    );
+    let directory = PathBuf::from(
+        std::env::var_os("XGATEWAY_API_TEST_DIRECTORY").context("LAN directory missing")?,
+    );
+    let lan = std::env::var("XGATEWAY_API_LAN_ID").context("LAN ID missing")?;
+    let interface = std::env::var("XGATEWAY_API_LAN_INTERFACE").context("LAN interface missing")?;
+    let gateway: Ipv4Addr = std::env::var("XGATEWAY_API_LAN_GATEWAY")?.parse()?;
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:68").await?;
+    socket.set_broadcast(true)?;
+    // The same client identity deliberately obtains a distinct lease on each
+    // broadcast domain, exercising both socket and persistent lease scoping.
+    let mut discover = Message::new_with_id(
+        0x5847_0042,
+        Ipv4Addr::UNSPECIFIED,
+        Ipv4Addr::UNSPECIFIED,
+        Ipv4Addr::UNSPECIFIED,
+        Ipv4Addr::UNSPECIFIED,
+        &[2, 0, 0, 0, 0, 42],
+    );
+    discover.set_flags(Flags::default().set_broadcast());
+    discover
+        .opts_mut()
+        .insert(DhcpOption::MessageType(MessageType::Discover));
+    let offer = dhcp_exchange(&socket, &discover, MessageType::Offer).await?;
+    let mut selecting = discover;
+    selecting
+        .opts_mut()
+        .insert(DhcpOption::MessageType(MessageType::Request));
+    selecting
+        .opts_mut()
+        .insert(DhcpOption::RequestedIpAddress(offer.yiaddr()));
+    selecting
+        .opts_mut()
+        .insert(DhcpOption::ServerIdentifier(gateway));
+    let ack = dhcp_exchange(&socket, &selecting, MessageType::Ack).await?;
+    ensure!(
+        ack.yiaddr() == offer.yiaddr(),
+        "ACK must retain offered lease"
+    );
+    let offered = ack.yiaddr();
+    ensure!(
+        offered.octets()[..3] == gateway.octets()[..3]
+            && (100..=150).contains(&offered.octets()[3]),
+        "{lan} received a lease outside its own LAN pool: {offered}"
+    );
+    for response in [&offer, &ack] {
+        ensure!(
+            matches!(response.opts().get(OptionCode::ServerIdentifier), Some(DhcpOption::ServerIdentifier(ip)) if *ip == gateway)
+                && matches!(response.opts().get(OptionCode::Router), Some(DhcpOption::Router(ips)) if ips == &[gateway])
+                && matches!(response.opts().get(OptionCode::DomainNameServer), Some(DhcpOption::DomainNameServer(ips)) if ips == &[gateway]),
+            "{lan} DHCP server/router/DNS must name its own gateway: {response:?}"
+        );
+    }
+    drop(socket);
+    ip(&[
+        "address",
+        "add",
+        &format!("{offered}/24"),
+        "dev",
+        &interface,
+    ])?;
+    let dns = tokio::net::UdpSocket::bind((offered, 0)).await?;
+    let mut query = hickory_proto::op::Message::query();
+    query.metadata.id = 0x5847;
+    query.metadata.recursion_desired = true;
+    query.add_query(hickory_proto::op::Query::query(
+        hickory_proto::rr::Name::from_ascii(format!("{lan}.multi-lan.example."))?,
+        hickory_proto::rr::RecordType::A,
+    ));
+    // The daemon listens on 5353. Sending to the advertised gateway's port 53
+    // therefore requires the ingress CONFIG entry for this specific LAN.
+    dns.send_to(&query.to_vec()?, (gateway, 53)).await?;
+    let mut buffer = [0u8; 4096];
+    let (length, peer) = tokio::time::timeout(Duration::from_secs(5), dns.recv_from(&mut buffer))
+        .await
+        .context("advertised gateway DNS:53 did not reach the non-53 listener")??;
+    let response = hickory_proto::op::Message::from_vec(&buffer[..length])?;
+    ensure!(
+        peer == std::net::SocketAddr::from((gateway, 53))
+            && response.metadata.id == query.metadata.id
+            && response.metadata.response_code == hickory_proto::op::ResponseCode::NoError
+            && response.answers.iter().any(|answer| matches!(
+                &answer.data,
+                hickory_proto::rr::RData::A(address) if address.0 == Ipv4Addr::new(1, 2, 3, 4)
+            )),
+        "{lan} gateway DNS returned the wrong source or answer: {peer} {response:?}"
+    );
+    publish(
+        &directory.join(format!("{lan}.network-result")),
+        serde_json::to_vec(&json!({"lan_id":lan,"lease":offered,"gateway":gateway}))?,
+    )?;
+    Ok(())
+}
+
+async fn independent_lan_services(client: &reqwest::Client, directory: &Path) -> Result<()> {
+    let mut helpers = Vec::new();
+    for (lan, namespace_variable, interface, gateway) in [
+        (
+            "primary",
+            "XGATEWAY_API_CLIENT_NAMESPACE",
+            "xga-client",
+            "10.88.0.1",
+        ),
+        (
+            "secondary",
+            "XGATEWAY_API_SECOND_CLIENT_NAMESPACE",
+            "xga-client2",
+            "10.89.0.1",
+        ),
+    ] {
+        let namespace = std::env::var(namespace_variable)?;
+        helpers.push((
+            lan,
+            Helper(
+                Command::new("ip")
+                    .args(["netns", "exec", &namespace])
+                    .arg(std::env::current_exe()?)
+                    .args([
+                        "kernel_api_lan_client",
+                        "--exact",
+                        "--ignored",
+                        "--nocapture",
+                    ])
+                    .env("XGATEWAY_API_TEST_DIRECTORY", directory)
+                    .env("XGATEWAY_API_LAN_ID", lan)
+                    .env("XGATEWAY_API_LAN_INTERFACE", interface)
+                    .env("XGATEWAY_API_LAN_GATEWAY", gateway)
+                    .spawn()?,
+            ),
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_secs(25);
+    for (lan, helper) in &mut helpers {
+        loop {
+            if let Some(status) = helper.0.try_wait()? {
+                ensure!(
+                    status.success(),
+                    "{lan} DHCP/DNS client helper failed: {status}"
+                );
+                break;
+            }
+            ensure!(Instant::now() < deadline, "{lan} DHCP/DNS helper timed out");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    let leases = get(client, "/dhcp/leases").await?;
+    let pools = leases["pools"]
+        .as_array()
+        .context("LAN DHCP pools missing")?;
+    ensure!(
+        pools.len() == 2 && leases["pool"].is_null(),
+        "multi-LAN DHCP pools: {leases}"
+    );
+    for (lan, gateway, pool_start) in [
+        ("primary", "10.88.0.1", "10.88.0.100"),
+        ("secondary", "10.89.0.1", "10.89.0.100"),
+    ] {
+        let result: Value =
+            serde_json::from_slice(&fs::read(directory.join(format!("{lan}.network-result")))?)?;
+        ensure!(result["gateway"] == gateway, "LAN helper result: {result}");
+        ensure!(
+            pools.iter().any(|pool| pool["lan_id"] == lan
+                && pool["start"] == pool_start
+                && pool["active_dynamic"] == 1),
+            "each LAN owns one independent dynamic lease: {leases}"
+        );
+        let scoped = get(
+            client,
+            &format!("/dhcp/leases?lan={lan}&mac=02:00:00:00:00:2a"),
+        )
+        .await?;
+        let rows = scoped["items"]
+            .as_array()
+            .context("scoped DHCP rows missing")?;
+        ensure!(
+            rows.len() == 1
+                && rows[0]["lan_id"] == lan
+                && rows[0]["kind"] == "lease"
+                && rows[0]["ip"] == result["lease"]
+                && scoped["pool"]["lan_id"] == lan,
+            "same MAC must have an independent lease in {lan}: {scoped}"
+        );
+    }
+    let system = get(client, "/system").await?;
+    ensure!(
+        system["interfaces"]["lans"]
+            .as_array()
+            .is_some_and(|lans| lans.len() == 2)
+            && system["interfaces"]["lan"].is_null()
+            && system["capabilities"]["terminate_tcp"] == true,
+        "system must observe both LANs and their termination capability: {system}"
+    );
+    let host = get(client, "/system/host").await?;
+    let tc = host["tc"]
+        .as_array()
+        .context("TC attachment rows missing")?;
+    let guardians = host["termination_enforcement"]["interfaces"]
+        .as_array()
+        .context("guardian attachment rows missing")?;
+    ensure!(
+        tc.len() == 2 && guardians.len() == 2,
+        "both LAN hooks must be observable: {host}"
+    );
+    for (lan, interface) in [("primary", "xga-lan"), ("secondary", "xga-lan2")] {
+        ensure!(
+            tc.iter().any(|row| row["lan_id"] == lan
+                && row["interface"] == interface
+                && row["attached"] == true
+                && row["program"] == "xgateway_ingress"
+                && row["link_id"].is_number())
+                && guardians.iter().any(|row| row["interface"] == interface
+                    && row["attached"] == true
+                    && row["persistent"] == true),
+            "{lan} must have its own live classifier and pinned guardian: {host}"
+        );
+    }
+    ensure!(
+        tc[0]["link_id"] != tc[1]["link_id"],
+        "LANs require distinct TCX links"
+    );
+    let first = std::ffi::CString::new("xga-lan")?;
+    let second = std::ffi::CString::new("xga-lan2")?;
+    let (first, second) = unsafe {
+        (
+            libc::if_nametoindex(first.as_ptr()),
+            libc::if_nametoindex(second.as_ptr()),
+        )
+    };
+    ensure!(
+        first != 0 && second != 0 && first != second,
+        "LAN ingress ifindices must be independent"
+    );
+    println!(
+        "Two actual LANs passed: independent DHCP DORA for the same MAC, advertised gateway DNS:53 assigned to listener5353, scoped lease/pool API and separate classifier/pinned guardian hooks"
+    );
+    Ok(())
+}
+
 fn configuration_yaml(directory: &Path) -> String {
     format!(
         r#"lan:
@@ -657,10 +944,26 @@ api:
     .replace("rules: [MATCH,DIRECT]", "rules: ['MATCH,DIRECT']")
 }
 
+fn multi_lan_configuration_yaml(directory: &Path) -> String {
+    configuration_yaml(directory)
+        .replace(
+            "lan:\n  interface: xga-lan\n  address: 10.88.0.1/24\n",
+            "lans:\n  - name: primary\n    interface: xga-lan\n    address: 10.88.0.1/24\n    dhcp:\n      range: [10.88.0.100, 10.88.0.150]\n      lease: 1h\n  - name: secondary\n    interface: xga-lan2\n    address: 10.89.0.1/24\n    dhcp:\n      range: [10.89.0.100, 10.89.0.150]\n      lease: 1h\n",
+        )
+        .replace("dhcp:\n  range: [10.88.0.100, 10.88.0.150]\n  lease: 1h\n", "")
+        .replace("  listen-port: 53\n", "  listen-port: 5353\n")
+}
+
 #[test]
 fn kernel_api_fixture_matches_runtime_schema() {
     xgateway::config::Config::parse(&configuration_yaml(Path::new("/tmp/xgateway-api-schema")))
         .unwrap();
+    let multi = xgateway::config::Config::parse(&multi_lan_configuration_yaml(Path::new(
+        "/tmp/xgateway-api-schema",
+    )))
+    .unwrap();
+    assert_eq!(multi.lans.len(), 2);
+    assert_eq!(multi.dns.listen_port, 5353);
 }
 
 #[tokio::test]
@@ -698,7 +1001,7 @@ async fn kernel_api_helper() -> Result<()> {
     }
     let provider = b"payload: [first.example]\n";
     fs::write(directory.join("local.rules"), provider)?;
-    let yaml = configuration_yaml(&directory);
+    let yaml = multi_lan_configuration_yaml(&directory);
     publish(&directory.join("config.yaml"), &yaml)?;
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -845,6 +1148,7 @@ async fn kernel_api_helper() -> Result<()> {
         get(&client, "/dns/mappings").await?["items"] == mapping_before["items"],
         "preview must not publish DNS_IP"
     );
+    independent_lan_services(&client, &directory).await?;
     let validated = operation(
         &client,
         reqwest::Method::POST,

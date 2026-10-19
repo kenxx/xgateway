@@ -34,6 +34,8 @@ const sourceLabels: Record<string, string> = {
 const actionLabels: Record<string, string> = {
   normal: '按规则目标处理',
   pass_gateway_lan: '放行网关 LAN 地址',
+  pass_lan_route: '按系统路由转发 LAN 流量',
+  undetermined: '等待完整数据包信息',
   assign_dns_listener: '转交本机 DNS',
   drop_quic: '丢弃代理目标 QUIC',
 };

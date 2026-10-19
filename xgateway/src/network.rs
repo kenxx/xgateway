@@ -549,6 +549,115 @@ mod tests {
     fn sample() -> Config {
         Config::parse(include_str!("../../config.example.yaml")).unwrap()
     }
+    fn multi_lan_sample() -> Config {
+        let mut config = sample();
+        config.lans.push(crate::config::LanNetwork {
+            name: "office".into(),
+            interface: "ens20".into(),
+            address: "10.89.0.1/24".parse().unwrap(),
+            dhcp: crate::config::DhcpConfig {
+                range: [
+                    "10.89.0.100".parse().unwrap(),
+                    "10.89.0.200".parse().unwrap(),
+                ],
+                lease: std::time::Duration::from_secs(3600),
+                static_leases: vec![],
+            },
+        });
+        config.validate().unwrap();
+        config
+    }
+    #[test]
+    fn multi_lan_rules_share_wan_nat_and_allow_routing_between_lans() {
+        let mut config = multi_lan_sample();
+        config.api = Some(crate::config::ApiConfig {
+            listen: Some("192.168.50.5:9090".parse().unwrap()),
+            ..Default::default()
+        });
+        let metrics = Some("127.0.0.1:9091".parse().unwrap());
+        let rules = nft_rules_with_metrics(&config, false, metrics).unwrap();
+        assert_eq!(
+            rules
+                .lines()
+                .find(|line| line.trim_start().starts_with("devices ="))
+                .unwrap()
+                .trim(),
+            "devices = { \"ens18\", \"ens19\", \"ens20\" };"
+        );
+        assert_eq!(rules.matches("flowtable ft {").count(), 1);
+        assert_eq!(rules.matches("masquerade;").count(), 1);
+        let forward = rules
+            .split("chain forward {\n")
+            .nth(1)
+            .unwrap()
+            .split("    }\n")
+            .next()
+            .unwrap();
+        assert_eq!(
+            forward,
+            "        type filter hook forward priority 0;\n        policy accept;\n        ct state established,related flow add @ft;\n"
+        );
+        assert_eq!(
+            management_input_rules(&config, metrics).unwrap(),
+            vec![
+                "iifname \"ens19\" ip daddr 127.0.0.1 fib daddr type local tcp dport 9091 drop;",
+                "iifname \"ens19\" ip daddr 192.168.50.5 fib daddr type local tcp dport 9090 drop;",
+                "iifname \"ens20\" ip daddr 127.0.0.1 fib daddr type local tcp dport 9091 drop;",
+                "iifname \"ens20\" ip daddr 192.168.50.5 fib daddr type local tcp dport 9090 drop;",
+            ]
+        );
+    }
+    #[test]
+    fn management_listener_boundary_covers_every_lan_subnet() {
+        let mut config = multi_lan_sample();
+        config.api = Some(crate::config::ApiConfig::default());
+        for listener in [
+            "10.88.0.1:9090",
+            "10.88.0.99:9090",
+            "10.89.0.1:9090",
+            "10.89.0.99:9090",
+            "0.0.0.0:9090",
+        ] {
+            let listener = listener.parse().unwrap();
+            assert!(
+                validate_management_listener(&config, listener).is_err(),
+                "accepted {listener}"
+            );
+            assert!(management_input_rules(&config, Some(listener)).is_err());
+        }
+        assert!(
+            validate_management_listener(&config, "192.168.50.5:9090".parse().unwrap()).is_ok()
+        );
+        config.api.as_mut().unwrap().allow_lan = true;
+        config.api.as_mut().unwrap().listen = Some("10.89.0.1:9090".parse().unwrap());
+        for listener in ["10.88.0.99:9091", "10.89.0.99:9091", "0.0.0.0:9091"] {
+            let listener = listener.parse().unwrap();
+            assert!(validate_management_listener(&config, listener).is_ok());
+            assert!(
+                management_input_rules(&config, Some(listener))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+    #[test]
+    fn every_lan_interface_is_validated_before_rendering_rules() {
+        for invalid in ["bad\"; flush ruleset", "ens19", "ens18"] {
+            let mut config = multi_lan_sample();
+            config.lans[1].interface = invalid.into();
+            assert!(nft_rules(&config, false).is_err(), "accepted {invalid}");
+        }
+    }
+    #[test]
+    fn network_overlap_detects_equal_and_nested_wan_prefixes() {
+        let lan = "10.89.0.1/24".parse().unwrap();
+        for wan in ["10.89.0.254/24", "10.89.0.254/32", "10.89.1.1/16"] {
+            let wan = wan.parse().unwrap();
+            assert!(networks_overlap(lan, wan));
+            assert!(networks_overlap(wan, lan));
+        }
+        assert!(!networks_overlap(lan, "10.90.0.1/24".parse().unwrap()));
+    }
     #[test]
     fn network_values_come_from_config() {
         let mut c = sample();

@@ -7,6 +7,235 @@ fn sample() -> String {
     ))
     .unwrap()
 }
+const MULTI_LAN_NETWORKS: &str = r#"lans:
+  - name: default
+    interface: lan0
+    address: 10.88.0.1/24
+    dhcp:
+      range: [10.88.0.100, 10.88.0.200]
+      lease: 12h
+      static: [{mac: 'aa:bb:cc:dd:ee:ff', ip: 10.88.0.10}]
+  - name: office
+    interface: lan1
+    address: 10.89.0.1/24
+    dhcp:
+      range: [10.89.0.100, 10.89.0.200]
+      lease: 1h
+      static: [{mac: 'aa:bb:cc:dd:ee:ff', ip: 10.89.0.10}]
+"#;
+fn network_source(networks: &str) -> String {
+    format!(
+        r#"{networks}
+wan: {{interface: wan0}}
+storage: {{path: /tmp/xgateway-config-test.db}}
+dns:
+  listen-port: 53
+  grace: 1m
+  upstreams: [{{name: public, servers: [1.1.1.1], via: DIRECT}}]
+  default-upstream: public
+rules: ['MATCH,DIRECT']
+"#
+    )
+}
+fn multi_lan_source() -> String {
+    network_source(MULTI_LAN_NETWORKS)
+}
+#[test]
+fn legacy_lan_and_dhcp_normalize_to_default_without_losing_settings() {
+    let config = Config::parse(&sample()).unwrap();
+    assert_eq!(config.lans.len(), 1);
+    let lan = config.lan(DEFAULT_LAN_NAME).unwrap();
+    assert_eq!(lan.name, "default");
+    assert_eq!(lan.interface, "ens19");
+    assert_eq!(lan.address.to_string(), "10.88.0.1/24");
+    assert_eq!(
+        lan.dhcp.range,
+        [
+            "10.88.0.100".parse::<std::net::Ipv4Addr>().unwrap(),
+            "10.88.0.250".parse().unwrap()
+        ]
+    );
+    assert_eq!(
+        lan.lan_config(),
+        LanConfig {
+            interface: "ens19".into(),
+            address: "10.88.0.1/24".parse().unwrap()
+        }
+    );
+    let view = config.redacted_json();
+    assert_eq!(view["lan"]["interface"], "ens19");
+    assert_eq!(
+        view["dhcp"]["range"],
+        serde_json::json!(["10.88.0.100", "10.88.0.250"])
+    );
+}
+#[test]
+fn multi_lan_yaml_preserves_independent_services_and_stable_named_topology() {
+    let config = Config::parse(&multi_lan_source()).unwrap();
+    assert_eq!(config.lans.len(), 2);
+    assert_eq!(config.lan_interfaces(), ["lan0", "lan1"]);
+    assert_eq!(
+        config.lan("default").unwrap().dhcp.lease,
+        Duration::from_secs(12 * 3600)
+    );
+    assert_eq!(
+        config.lan("office").unwrap().dhcp.lease,
+        Duration::from_secs(3600)
+    );
+    assert_eq!(
+        config.lan("office").unwrap().address.to_string(),
+        "10.89.0.1/24"
+    );
+    assert_eq!(
+        config.lans[0].dhcp.static_leases[0].mac,
+        config.lans[1].dhcp.static_leases[0].mac
+    );
+    assert_ne!(
+        config.lans[0].dhcp.static_leases[0].ip,
+        config.lans[1].dhcp.static_leases[0].ip
+    );
+    assert!(config.lan("missing").is_none());
+    let view = config.redacted_json();
+    assert!(view["lan"].is_null());
+    assert!(view["dhcp"].is_null());
+    assert_eq!(view["lans"][1]["name"], "office");
+    assert_eq!(
+        view["lans"][1]["dhcp"]["range"],
+        serde_json::json!(["10.89.0.100", "10.89.0.200"])
+    );
+    let mut reordered = config.clone();
+    reordered.lans.reverse();
+    reordered.validate().unwrap();
+    assert_eq!(reordered.lan("office"), config.lan("office"));
+}
+#[test]
+fn lan_schema_rejects_mixed_missing_empty_and_unknown_inputs() {
+    for networks in [
+        "lans: []".to_owned(),
+        "lan: {interface: lan0, address: 10.88.0.1/24}".to_owned(),
+        "dhcp: {range: [10.88.0.100, 10.88.0.200], lease: 1h}".to_owned(),
+        format!("{MULTI_LAN_NETWORKS}\nlan: {{interface: lan2, address: 10.90.0.1/24}}"),
+        format!("{MULTI_LAN_NETWORKS}\ndhcp: {{range: [10.90.0.100, 10.90.0.200], lease: 1h}}"),
+        MULTI_LAN_NETWORKS.replace("  - name: office\n", "  - \n"),
+        MULTI_LAN_NETWORKS.replace("name: office", "name: office\n    vlan-id: 42"),
+        MULTI_LAN_NETWORKS.replace("name: office", "name: office\n    name: second"),
+    ] {
+        assert!(
+            Config::parse(&network_source(&networks)).is_err(),
+            "accepted network schema: {networks}"
+        );
+    }
+}
+#[test]
+fn multi_lan_rejects_unsafe_or_duplicate_names_and_interface_collisions() {
+    for name in [
+        "default",
+        "",
+        ".",
+        "..",
+        "../office",
+        "office network",
+        "办公室",
+    ] {
+        let source = multi_lan_source().replace("name: office", &format!("name: '{name}'"));
+        assert!(
+            Config::parse(&source).is_err(),
+            "accepted LAN name {name:?}"
+        );
+    }
+    assert!(
+        Config::parse(
+            &multi_lan_source().replace("name: office", &format!("name: {}", "a".repeat(65)))
+        )
+        .is_err()
+    );
+    for interface in ["lan0", "wan0", "", "bad iface", "a/b", "1234567890123456"] {
+        let source =
+            multi_lan_source().replace("interface: lan1", &format!("interface: '{interface}'"));
+        assert!(
+            Config::parse(&source).is_err(),
+            "accepted LAN interface {interface:?}"
+        );
+    }
+    assert!(
+        Config::parse(&multi_lan_source().replace("interface: lan1", "interface: lan0-pending"))
+            .is_err()
+    );
+    let nested = multi_lan_source().replace("10.89.0.", "10.88.0.");
+    assert!(Config::parse(&nested).is_err());
+    let wider = multi_lan_source()
+        .replace("10.89.0.", "10.88.1.")
+        .replace("10.88.0.1/24", "10.88.0.1/16");
+    assert!(Config::parse(&wider).is_err());
+}
+#[test]
+fn every_lan_dhcp_pool_reservation_and_gateway_are_validated() {
+    for source in [
+        multi_lan_source().replace("[10.89.0.100, 10.89.0.200]", "[10.89.0.200, 10.89.0.100]"),
+        multi_lan_source().replace("10.89.0.200", "10.90.0.200"),
+        multi_lan_source().replace("10.89.0.100", "10.89.0.1"),
+        multi_lan_source().replace("10.89.0.100", "10.89.0.0"),
+        multi_lan_source().replace("10.89.0.200", "10.89.0.255"),
+        multi_lan_source().replace("lease: 1h", "lease: 0s"),
+        multi_lan_source().replace("10.89.0.10}", "10.90.0.10}"),
+        multi_lan_source().replace("10.89.0.10}", "10.89.0.1}"),
+        multi_lan_source().replace("address: 10.89.0.1/24", "address: 10.89.0.0/24"),
+        multi_lan_source().replace("address: 10.89.0.1/24", "address: 10.89.0.255/24"),
+    ] {
+        assert!(
+            Config::parse(&source).is_err(),
+            "accepted second LAN configuration: {source}"
+        );
+    }
+    let repeated_reservation = multi_lan_source().replace(
+        "ip: 10.89.0.10}]",
+        "ip: 10.89.0.10}, {mac: 'AA:BB:CC:DD:EE:FF', ip: 10.89.0.11}]",
+    );
+    assert!(Config::parse(&repeated_reservation).is_err());
+}
+#[test]
+fn lan_count_limit_and_management_listener_cover_the_complete_topology() {
+    let mut config = Config::parse(&multi_lan_source()).unwrap();
+    let template = config.lans[0].clone();
+    config.lans = (0..=xgateway_common::MAX_LANS)
+        .map(|index| {
+            let mut lan = template.clone();
+            lan.name = format!("lan-{index}");
+            lan.interface = format!("lan{index}");
+            lan.address = format!("10.{index}.0.1/24").parse().unwrap();
+            lan.dhcp.range = [
+                format!("10.{index}.0.100").parse().unwrap(),
+                format!("10.{index}.0.200").parse().unwrap(),
+            ];
+            lan.dhcp.static_leases.clear();
+            lan
+        })
+        .collect();
+    assert!(config.validate().is_err());
+    config.lans.pop();
+    config.validate().unwrap();
+    let token = "tokens: [{name: reader, role: read, token-file: /tmp/xgateway-token}]";
+    for listener in [
+        "10.88.0.1:9090",
+        "10.89.0.1:9090",
+        "10.89.0.99:9090",
+        "0.0.0.0:9090",
+    ] {
+        let denied = format!(
+            "{}\napi: {{listen: '{listener}', {token}}}\n",
+            multi_lan_source()
+        );
+        assert!(
+            Config::parse(&denied).is_err(),
+            "accepted management listener {listener}"
+        );
+        let allowed = format!(
+            "{}\napi: {{listen: '{listener}', allow-lan: true, {token}}}\n",
+            multi_lan_source()
+        );
+        assert!(Config::parse(&allowed).is_ok());
+    }
+}
 #[test]
 fn example_and_kebab_case() {
     let c = Config::parse(&sample()).unwrap();

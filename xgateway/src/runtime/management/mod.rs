@@ -109,19 +109,8 @@ impl GatewayApi {
                     }
                 }
             } else if intent.kind == "dhcp" {
-                // The guard and intent were committed together. Historical single-LAN
-                // intents belong to default, even if another LAN is now the only one.
-                let lan_id = intent.after["lan_id"]
-                    .as_str()
-                    .unwrap_or(crate::config::DEFAULT_LAN_NAME);
-                let lan_active = self.current().config.lan(lan_id).is_some();
-                self.control
-                    .publish_intent(
-                        &intent.id,
-                        json!({"recovered":true,"lan_id":lan_id,"lan_active":lan_active,"confirmed_effects":["persistent DHCP guard"]}),
-                        api::now(),
-                    )
-                    .await?;
+                let current = self.current();
+                recover_dhcp_intent(&self.control, &current.config, &intent, api::now()).await?;
             } else {
                 self.control.fail_intent(&intent.id,ApiError::new("interrupted","operation interrupted during daemon restart",503)
                     .with_details(json!({"confirmed_effects":[],"unknown_effects":["runtime publication"],"intent_id":intent.id})),api::now()).await?;
@@ -130,6 +119,27 @@ impl GatewayApi {
         self.control.recover_interrupted(api::now()).await?;
         Ok(())
     }
+}
+
+/// Confirm the persisted effect under its original scope after a daemon restart.
+async fn recover_dhcp_intent(
+    control: &ControlStore,
+    config: &Config,
+    intent: &CommitIntent,
+    now: i64,
+) -> Result<()> {
+    // The guard and intent were committed together. Historical single-LAN
+    // intents belong to default, even if another LAN is now the only one.
+    let lan_id = intent.after["lan_id"]
+        .as_str()
+        .unwrap_or(crate::config::DEFAULT_LAN_NAME);
+    let lan_active = config.lan(lan_id).is_some();
+    control.publish_intent(
+        &intent.id,
+        json!({"recovered":true,"lan_id":lan_id,"lan_active":lan_active,"confirmed_effects":["persistent DHCP guard"]}),
+        now,
+    ).await?;
+    Ok(())
 }
 
 mod arguments;
