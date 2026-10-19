@@ -33,9 +33,12 @@ const actionLabels: Record<string, string> = {
   policy_rule: '策略路由规则',
   local_route: '本地路由',
   tc_attach: '重新挂载 TC 程序',
+  lan_address: '配置 LAN 地址',
+  lan_link_up: '启用 LAN 接口',
 };
 
 function planTarget(action: Record<string, Json>) {
+  if (action.kind === 'lan_address') return `${scalar(action.interface)} · ${scalar(action.address)}`;
   return scalar(action.key ?? action.interface ?? action.table ?? 'xgateway 所属资源');
 }
 
@@ -202,6 +205,31 @@ export default function HostPage() {
               <p className="mt-2 text-xs text-slate-400">未完成的检查项会明确显示为未确认</p>
             </Card>
           </div>
+          {host.lan_interfaces && (
+            <Card title="LAN 接口" description="检查每个 LAN 的网关地址、接口状态和资源归属。">
+              <DataTable
+                rows={host.lan_interfaces}
+                rowKey={(row) => `${scalar(row.name)}:${scalar(row.interface)}`}
+                columns={[
+                  { key: 'name', label: 'LAN', render: (row) => scalar(row.name) },
+                  { key: 'interface', label: '接口', render: (row) => scalar(row.interface) },
+                  { key: 'address', label: '网关地址', render: (row) => scalar(row.expected_address) },
+                  { key: 'address_present', label: '地址已配置', render: (row) => scalar(row.address_present) },
+                  { key: 'link_up', label: '接口已启用', render: (row) => scalar(row.link_up) },
+                  { key: 'ownership', label: '地址 / 接口归属', render: (row) => `${scalar(row.address_owned)} / ${scalar(row.link_owned)}` },
+                  {
+                    key: 'state', label: '状态', render: (row) => (
+                      <div className="space-y-1">
+                        <SyncBadge value={typeof row.in_sync === 'boolean' ? row.in_sync : null} />
+                        {row.error && <p className="max-w-xs text-xs text-rose-600">{scalar(row.error)}</p>}
+                      </div>
+                    ),
+                  },
+                ]}
+                empty={<EmptyState title="未返回 LAN 接口记录" />}
+              />
+            </Card>
+          )}
           <Card title="内核参数" description="同时展示期望值、实际值和首次修改前记录的值。">
             <DataTable
               rows={host.sysctl}
@@ -273,6 +301,7 @@ export default function HostPage() {
                 `${scalar(row.interface)}-${scalar(row.direction)}-${scalar(row.program)}`
               }
               columns={[
+                { key: 'lan', label: 'LAN', render: (row) => scalar(row.lan_id) },
                 {
                   key: 'interface',
                   label: '接口',

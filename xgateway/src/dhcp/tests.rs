@@ -397,6 +397,7 @@ async fn sqlite_conflict_produces_no_ack_or_in_memory_assignment() {
     // Simulate a durable write that the manager has not observed, forcing the ACK commit to fail.
     store
         .upsert_lease(&Lease {
+            lan_id: DEFAULT_LAN_ID.into(),
             mac: "02:00:00:00:00:02".into(),
             ip: offer.yiaddr(),
             hostname: None,
@@ -1104,7 +1105,7 @@ async fn revoke_static_fails_and_effect_failure_rolls_back_every_persistent_chan
         .unwrap_err();
     assert!(error.to_string().contains("audit write"));
     assert_eq!(store.load_leases(100).await.unwrap().len(), 2);
-    assert!(store.dhcp_guards().await.unwrap().is_empty());
+    assert!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().is_empty());
     assert_eq!(manager.active_leases(100), 2);
     let result = manager
         .revoke_with_effect(
@@ -1119,7 +1120,7 @@ async fn revoke_static_fails_and_effect_failure_rolls_back_every_persistent_chan
         .await
         .unwrap();
     assert_eq!(result.revoked.lease_id, id);
-    assert_eq!(store.dhcp_guards().await.unwrap().len(), 1);
+    assert_eq!(store.dhcp_guards(DEFAULT_LAN_ID).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

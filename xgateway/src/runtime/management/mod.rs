@@ -109,11 +109,16 @@ impl GatewayApi {
                     }
                 }
             } else if intent.kind == "dhcp" {
-                // The allocator recovered its persisted guard before accepting commands.
+                // The guard and intent were committed together. Historical single-LAN
+                // intents belong to default, even if another LAN is now the only one.
+                let lan_id = intent.after["lan_id"]
+                    .as_str()
+                    .unwrap_or(crate::config::DEFAULT_LAN_NAME);
+                let lan_active = self.current().config.lan(lan_id).is_some();
                 self.control
                     .publish_intent(
                         &intent.id,
-                        json!({"recovered":true,"confirmed_effects":["persistent DHCP guard"]}),
+                        json!({"recovered":true,"lan_id":lan_id,"lan_active":lan_active,"confirmed_effects":["persistent DHCP guard"]}),
                         api::now(),
                     )
                     .await?;

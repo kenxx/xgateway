@@ -26,7 +26,8 @@ export interface Page<T> {
   total: number | null;
   snapshot: Snapshot;
   meta: Meta;
-  pool?: Record<string, Json>;
+  pool?: Record<string, Json> | null;
+  pools?: Array<Record<string, Json>>;
 }
 export interface ErrorBody {
   code: string;
@@ -79,7 +80,11 @@ export interface System {
     source_sha256?: string | null;
     candidate_digest?: string | null;
   };
-  interfaces: { lan: { name: string; address: string }; wan: { name: string } };
+  interfaces: {
+    lans?: Array<{ lan_id: string; name: string; interface: string; address: string }>;
+    lan: { name: string; address: string } | null;
+    wan: { name: string };
+  };
   capabilities: {
     terminate_tcp: boolean;
     terminate_udp: boolean;
@@ -180,6 +185,7 @@ export interface Flow {
   rule: { index: number; text: string } | null;
 }
 export interface DhcpLease {
+  lan_id?: string;
   mac: string;
   ip: string;
   kind: 'lease' | 'reservation' | 'guard';
@@ -331,6 +337,7 @@ export interface Change {
   error: ErrorBody | null;
 }
 export interface Host {
+  lan_interfaces?: Array<Record<string, Json>>;
   meta: Meta;
   checked_at: string;
   config_generation: number;

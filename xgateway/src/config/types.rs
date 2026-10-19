@@ -13,14 +13,13 @@ use std::{
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(rename_all = "kebab-case", try_from = "ConfigInput")]
 pub struct Config {
-    pub lan: LanConfig,
+    pub lans: Vec<LanNetwork>,
     pub wan: WanConfig,
     pub storage: StorageConfig,
     #[serde(default)]
     pub routing: RoutingConfig,
-    pub dhcp: DhcpConfig,
     pub dns: DnsConfig,
     #[serde(default)]
     pub nodes: Vec<NodeConfig>,
@@ -36,7 +35,98 @@ pub struct Config {
     #[serde(default)]
     pub api: Option<ApiConfig>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+
+/// Stable scope used when reading the original single-LAN configuration/database.
+pub const DEFAULT_LAN_NAME: &str = "default";
+
+/// Canonical configuration for one independently served LAN.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanNetwork {
+    pub name: String,
+    pub interface: String,
+    pub address: Ipv4Net,
+    pub dhcp: DhcpConfig,
+}
+impl LanNetwork {
+    pub fn lan_config(&self) -> LanConfig {
+        LanConfig {
+            interface: self.interface.clone(),
+            address: self.address,
+        }
+    }
+}
+impl Config {
+    pub fn lan(&self, name: &str) -> Option<&LanNetwork> {
+        self.lans.iter().find(|lan| lan.name == name)
+    }
+
+    pub fn lan_interfaces(&self) -> Vec<String> {
+        self.lans.iter().map(|lan| lan.interface.clone()).collect()
+    }
+}
+
+/// Legacy LAN/DHCP inputs are normalized once, before validation or publication.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct ConfigInput {
+    lan: Option<LanConfig>,
+    dhcp: Option<DhcpConfig>,
+    lans: Option<Vec<LanNetwork>>,
+    wan: WanConfig,
+    storage: StorageConfig,
+    #[serde(default)]
+    routing: RoutingConfig,
+    dns: DnsConfig,
+    #[serde(default)]
+    nodes: Vec<NodeConfig>,
+    #[serde(default)]
+    groups: Vec<GroupConfig>,
+    #[serde(default)]
+    flow: FlowConfig,
+    #[serde(default)]
+    proxy: ProxyConfig,
+    #[serde(default)]
+    rule_providers: BTreeMap<String, ProviderConfig>,
+    rules: Vec<String>,
+    #[serde(default)]
+    api: Option<ApiConfig>,
+}
+impl TryFrom<ConfigInput> for Config {
+    type Error = String;
+
+    fn try_from(input: ConfigInput) -> Result<Self, Self::Error> {
+        let lans = match (input.lans, input.lan, input.dhcp) {
+            (Some(lans), None, None) => lans,
+            (None, Some(lan), Some(dhcp)) => vec![LanNetwork {
+                name: DEFAULT_LAN_NAME.into(),
+                interface: lan.interface,
+                address: lan.address,
+                dhcp,
+            }],
+            (Some(_), _, _) => {
+                return Err("lans cannot be combined with legacy lan or top-level dhcp".into());
+            }
+            _ => return Err("provide lans, or both legacy lan and dhcp".into()),
+        };
+        Ok(Self {
+            lans,
+            wan: input.wan,
+            storage: input.storage,
+            routing: input.routing,
+            dns: input.dns,
+            nodes: input.nodes,
+            groups: input.groups,
+            flow: input.flow,
+            proxy: input.proxy,
+            rule_providers: input.rule_providers,
+            rules: input.rules,
+            api: input.api,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LanConfig {
     pub interface: String,
@@ -66,7 +156,7 @@ impl Default for RoutingConfig {
         }
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DhcpConfig {
     pub range: [Ipv4Addr; 2],
@@ -75,7 +165,7 @@ pub struct DhcpConfig {
     #[serde(rename = "static", default)]
     pub static_leases: Vec<StaticLease>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaticLease {
     pub mac: String,

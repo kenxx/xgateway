@@ -9,10 +9,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+pub const DEFAULT_LAN_ID: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
+    pub lan_id: String,
     pub mac: String,
     pub ip: Ipv4Addr,
     pub hostname: Option<String>,
@@ -47,25 +49,55 @@ impl Store {
             };
             match versions.as_slice() {
                 [] => {
+                    create_dhcp_tables(&transaction)?;
                     transaction.execute(
                         "INSERT INTO schema_version (version) VALUES (?1)",
                         [SCHEMA_VERSION],
                     )?;
                 }
-                [SCHEMA_VERSION] => {}
+                [1] => {
+                    // V1 had no LAN identity. Keep its complete history attached to the
+                    // legacy LAN rather than guessing an owner from a new address pool.
+                    transaction.execute_batch(
+                        "CREATE TABLE IF NOT EXISTS dhcp_identity (
+                           mac TEXT PRIMARY KEY, lease_id TEXT NOT NULL UNIQUE,
+                           client_fingerprint TEXT NOT NULL, granted_at INTEGER NOT NULL,
+                           boot_id TEXT NOT NULL, ack_deadline_ms INTEGER NOT NULL,
+                           ack_expires_at INTEGER NOT NULL, lease_duration INTEGER NOT NULL
+                         );
+                         CREATE TABLE IF NOT EXISTS dhcp_revocation_guard (
+                           lease_id TEXT PRIMARY KEY, mac TEXT NOT NULL, ip TEXT NOT NULL,
+                           hold_until INTEGER NOT NULL, boot_id TEXT NOT NULL,
+                           deadline_ms INTEGER NOT NULL, lease_duration INTEGER NOT NULL,
+                           degraded INTEGER NOT NULL
+                         );
+                         ALTER TABLE dhcp_lease RENAME TO dhcp_lease_v1;
+                         ALTER TABLE dhcp_identity RENAME TO dhcp_identity_v1;
+                         ALTER TABLE dhcp_revocation_guard RENAME TO dhcp_revocation_guard_v1;",
+                    )?;
+                    create_dhcp_tables(&transaction)?;
+                    transaction.execute_batch(
+                        "INSERT INTO dhcp_lease
+                           SELECT 'default', mac, ip, hostname, expires_at, updated_at FROM dhcp_lease_v1;
+                         INSERT INTO dhcp_identity
+                           SELECT 'default', mac, lease_id, client_fingerprint, granted_at,
+                             boot_id, ack_deadline_ms, ack_expires_at, lease_duration FROM dhcp_identity_v1;
+                         INSERT INTO dhcp_revocation_guard
+                           SELECT 'default', lease_id, mac, ip, hold_until, boot_id,
+                             deadline_ms, lease_duration, degraded FROM dhcp_revocation_guard_v1;
+                         DROP TABLE dhcp_lease_v1;
+                         DROP TABLE dhcp_identity_v1;
+                         DROP TABLE dhcp_revocation_guard_v1;",
+                    )?;
+                    transaction.execute("UPDATE schema_version SET version = ?1", [SCHEMA_VERSION])?;
+                }
+                [SCHEMA_VERSION] => create_dhcp_tables(&transaction)?,
                 _ => bail!(
                     "unsupported SQLite schema version: {versions:?}; expected {SCHEMA_VERSION}"
                 ),
             }
             transaction.execute_batch(
-                "CREATE TABLE IF NOT EXISTS dhcp_lease (
-                     mac TEXT PRIMARY KEY,
-                     ip TEXT NOT NULL UNIQUE,
-                     hostname TEXT,
-                     expires_at INTEGER NOT NULL,
-                     updated_at INTEGER NOT NULL
-                 );
-                 CREATE TABLE IF NOT EXISTS group_selection (
+                "CREATE TABLE IF NOT EXISTS group_selection (
                      group_name TEXT PRIMARY KEY,
                      member TEXT NOT NULL,
                      updated_at INTEGER NOT NULL
@@ -100,6 +132,7 @@ impl Store {
     /// Renew one client atomically; a conflicting live address is never reassigned.
     pub async fn upsert_lease(&self, lease: &Lease) -> Result<()> {
         let mut lease = lease.clone();
+        validate_lan_id(&lease.lan_id)?;
         lease.mac = normalize_mac(&lease.mac)?;
         if lease.expires_at <= lease.updated_at || lease.updated_at < 0 {
             bail!("lease expiry must be later than its nonnegative update timestamp");
@@ -107,16 +140,17 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction = connection.transaction()?;
             transaction.execute(
-                "DELETE FROM dhcp_lease WHERE expires_at <= ?1",
-                [lease.updated_at],
+                "DELETE FROM dhcp_lease WHERE lan_id = ?1 AND expires_at <= ?2",
+                params![lease.lan_id, lease.updated_at],
             )?;
             transaction
                 .execute(
-                    "INSERT INTO dhcp_lease (mac, ip, hostname, expires_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(mac) DO UPDATE SET ip=excluded.ip, hostname=excluded.hostname,
+                    "INSERT INTO dhcp_lease (lan_id, mac, ip, hostname, expires_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(lan_id, mac) DO UPDATE SET ip=excluded.ip, hostname=excluded.hostname,
                     expires_at=excluded.expires_at, updated_at=excluded.updated_at",
                     params![
+                        lease.lan_id,
                         lease.mac,
                         lease.ip.to_string(),
                         lease.hostname,
@@ -132,25 +166,65 @@ impl Store {
     }
 
     pub async fn load_leases(&self, now: i64) -> Result<Vec<Lease>> {
+        self.query_leases(None, now).await
+    }
+
+    pub async fn load_lan_leases(&self, lan_id: &str, now: i64) -> Result<Vec<Lease>> {
+        validate_lan_id(lan_id)?;
+        self.query_leases(Some(lan_id.to_owned()), now).await
+    }
+
+    async fn query_leases(&self, lan_id: Option<String>, now: i64) -> Result<Vec<Lease>> {
         self.with_connection(move |connection| {
             let mut statement = connection.prepare(
-                "SELECT mac, ip, hostname, expires_at, updated_at FROM dhcp_lease WHERE expires_at > ?1 ORDER BY mac"
+                "SELECT lan_id, mac, ip, hostname, expires_at, updated_at FROM dhcp_lease
+                 WHERE expires_at > ?1 AND (?2 IS NULL OR lan_id = ?2) ORDER BY lan_id, mac",
             )?;
-            let rows = statement.query_map([now], |row| Ok((
-                row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?,
-                row.get::<_, i64>(3)?, row.get::<_, i64>(4)?
-            )))?;
+            let rows = statement.query_map(params![now, lan_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            })?;
             rows.map(|row| {
-                let (mac, ip, hostname, expires_at, updated_at) = row?;
-                Ok(Lease { mac: normalize_mac(&mac)?, ip: ip.parse().context("invalid IPv4 address in SQLite lease")?, hostname, expires_at, updated_at })
-            }).collect()
-        }).await
+                let (lan_id, mac, ip, hostname, expires_at, updated_at) = row?;
+                Ok(Lease {
+                    lan_id,
+                    mac: normalize_mac(&mac)?,
+                    ip: ip.parse().context("invalid IPv4 address in SQLite lease")?,
+                    hostname,
+                    expires_at,
+                    updated_at,
+                })
+            })
+            .collect()
+        })
+        .await
     }
 
     pub async fn delete_lease(&self, mac: &str) -> Result<()> {
+        self.delete_lan_lease(DEFAULT_LAN_ID, mac).await
+    }
+
+    pub async fn delete_lan_lease(&self, lan_id: &str, mac: &str) -> Result<()> {
+        validate_lan_id(lan_id)?;
+        let lan_id = lan_id.to_owned();
         let mac = normalize_mac(mac)?;
         self.with_connection(move |connection| {
-            connection.execute("DELETE FROM dhcp_lease WHERE mac = ?1", [mac])?;
+            let tx = connection.transaction()?;
+            tx.execute(
+                "DELETE FROM dhcp_lease WHERE lan_id = ?1 AND mac = ?2",
+                params![lan_id, mac],
+            )?;
+            tx.execute(
+                "DELETE FROM dhcp_identity WHERE lan_id = ?1 AND mac = ?2",
+                params![lan_id, mac],
+            )?;
+            tx.commit()?;
             Ok(())
         })
         .await
@@ -237,6 +311,37 @@ impl Store {
     }
 }
 
+fn create_dhcp_tables(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS dhcp_lease (
+           lan_id TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL, hostname TEXT,
+           expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+           PRIMARY KEY(lan_id, mac), UNIQUE(lan_id, ip)
+         );
+         CREATE TABLE IF NOT EXISTS dhcp_identity (
+           lan_id TEXT NOT NULL, mac TEXT NOT NULL, lease_id TEXT NOT NULL,
+           client_fingerprint TEXT NOT NULL, granted_at INTEGER NOT NULL,
+           boot_id TEXT NOT NULL, ack_deadline_ms INTEGER NOT NULL,
+           ack_expires_at INTEGER NOT NULL, lease_duration INTEGER NOT NULL,
+           PRIMARY KEY(lan_id, mac), UNIQUE(lan_id, lease_id)
+         );
+         CREATE TABLE IF NOT EXISTS dhcp_revocation_guard (
+           lan_id TEXT NOT NULL, lease_id TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL,
+           hold_until INTEGER NOT NULL, boot_id TEXT NOT NULL, deadline_ms INTEGER NOT NULL,
+           lease_duration INTEGER NOT NULL, degraded INTEGER NOT NULL,
+           PRIMARY KEY(lan_id, lease_id)
+         );",
+    )?;
+    Ok(())
+}
+
+pub(crate) fn validate_lan_id(lan_id: &str) -> Result<()> {
+    if lan_id.is_empty() || lan_id.trim() != lan_id {
+        bail!("LAN identity must be a nonempty name without surrounding whitespace");
+    }
+    Ok(())
+}
+
 pub fn normalize_mac(mac: &str) -> Result<String> {
     let octets = mac.split(':').collect::<Vec<_>>();
     if octets.len() != 6
@@ -255,6 +360,7 @@ mod tests {
 
     fn lease(mac: &str, ip: &str, expires_at: i64) -> Lease {
         Lease {
+            lan_id: DEFAULT_LAN_ID.into(),
             mac: mac.into(),
             ip: ip.parse().unwrap(),
             hostname: Some("client".into()),
@@ -320,7 +426,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_future_or_ambiguous_schema_versions() {
-        for versions in [&[2_i64][..], &[1_i64, 1][..]] {
+        for versions in [&[3_i64][..], &[1_i64, 1][..]] {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("future.db");
             let connection = Connection::open(&path).unwrap();

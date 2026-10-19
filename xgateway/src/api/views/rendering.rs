@@ -86,10 +86,17 @@ pub fn redacted_config(config: &Config) -> Value {
             GroupKind::Lb{url,interval,strategy,..}=>{value["url"]=json!(sanitize_url(url));value["interval_ms"]=json!(duration_ms(*interval));value["strategy"]=json!(strategy_name(*strategy));},
         };value
     }).collect::<Vec<_>>();
-    json!({"api":config.api.as_ref().map(|api|json!({"listen":api.listen,"unix-socket":api.unix_socket,"ui-directory":api.ui_directory,"allow-lan":api.allow_lan,"metrics-auth":api.metrics_auth,"tokens":api.tokens.iter().map(|token|json!({"name":token.name,"role":token.role,"has_secret":true})).collect::<Vec<_>>()})),"lan":{"interface":config.lan.interface,"address":config.lan.address.to_string()},
+    let lans = config.lans.iter().map(|lan| json!({
+        "name":lan.name,"interface":lan.interface,"address":lan.address.to_string(),
+        "dhcp":{"range":lan.dhcp.range,"lease_ms":duration_ms(lan.dhcp.lease),
+            "static":lan.dhcp.static_leases.iter().map(|lease|json!({"mac":lease.mac,"ip":lease.ip})).collect::<Vec<_>>()}
+    })).collect::<Vec<_>>();
+    let legacy_lan = (lans.len() == 1).then(|| json!({"interface":config.lans[0].interface,"address":config.lans[0].address.to_string()}));
+    let legacy_dhcp = (lans.len() == 1).then(|| lans[0]["dhcp"].clone());
+    json!({"api":config.api.as_ref().map(|api|json!({"listen":api.listen,"unix-socket":api.unix_socket,"ui-directory":api.ui_directory,"allow-lan":api.allow_lan,"metrics-auth":api.metrics_auth,"tokens":api.tokens.iter().map(|token|json!({"name":token.name,"role":token.role,"has_secret":true})).collect::<Vec<_>>()})),"lans":lans,"lan":legacy_lan,
         "wan":{"interface":config.wan.interface},"storage":{"path":config.storage.path},
         "routing":{"fwmark":config.routing.fwmark,"table":config.routing.table},
-        "dhcp":{"range":config.dhcp.range,"lease_ms":duration_ms(config.dhcp.lease),"static":config.dhcp.static_leases.iter().map(|lease|json!({"mac":lease.mac,"ip":lease.ip})).collect::<Vec<_>>()},
+        "dhcp":legacy_dhcp,
         "dns":{"listen-port":config.dns.listen_port,"grace_ms":duration_ms(config.dns.grace),"default-upstream":config.dns.default_upstream,"policy":config.dns.policy,
             "upstreams":config.dns.upstreams.iter().map(|upstream|json!({"name":upstream.name,"servers":upstream.servers.iter().map(|server|sanitize_url(server)).collect::<Vec<_>>(),"via":upstream.via})).collect::<Vec<_>>()},
         "nodes":config.nodes.iter().map(|node|json!({"name":node.name,"type":node.node_type,"address":node.address,"method":node.method,"has_secret":!node.password.is_empty()})).collect::<Vec<_>>(),

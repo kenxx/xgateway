@@ -160,6 +160,7 @@ export default function ConfigPage() {
       }))
     : [];
   const sections: Record<string, string> = {
+    lans: 'LAN 网络与 DHCP',
     lan: 'LAN 网络',
     wan: 'WAN 网络',
     dns: 'DNS 设置',
@@ -307,6 +308,12 @@ export default function ConfigPage() {
               }
             >
               <div className="grid gap-5 lg:grid-cols-2">
+                {candidate.diff.lans && (
+                  <div className="rounded-xl border border-slate-200 p-4">
+                    <h3 className="mb-3 text-sm font-medium">LAN 网络与 DHCP 变更</h3>
+                    <Changes value={candidate.diff.lans} />
+                  </div>
+                )}
                 <div className="rounded-xl border border-slate-200 p-4">
                   <h3 className="mb-3 text-sm font-medium">节点变更</h3>
                   <Changes value={candidate.diff.nodes} />
@@ -391,7 +398,8 @@ export default function ConfigPage() {
           >
             <div className="grid gap-3 md:grid-cols-2">
               {Object.entries(sections)
-                .filter(([key]) => config.config[key] != null)
+                .filter(([key]) => config.config[key] != null &&
+                  (!Array.isArray(config.config.lans) || !['lan', 'dhcp'].includes(key)))
                 .map(([key, label]) => (
                   <DetailJson key={key} title={label} value={config.config[key]} />
                 ))}

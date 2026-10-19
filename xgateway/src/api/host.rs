@@ -1,6 +1,7 @@
 //! Live host observation and repairs restricted to resources owned by xgateway.
 mod commands;
 mod inspection;
+mod interfaces;
 mod manager;
 mod models;
 mod nftables;

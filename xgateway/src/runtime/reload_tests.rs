@@ -201,7 +201,7 @@ fn maintenance_registry_release_invalidates_preparation_without_generation_chang
 async fn dhcp_update_waits_for_acknowledgment_and_propagates_rejection() {
     let (tx, mut commands) = tokio::sync::mpsc::channel(4);
     let mut desired = config();
-    desired.dhcp.lease = Duration::from_secs(3600);
+    desired.lans[0].dhcp.lease = Duration::from_secs(3600);
     let actor = tokio::spawn(async move {
         let command: DhcpUpdate = commands.recv().await.unwrap();
         assert_eq!(command.config.lease, Duration::from_secs(3600));
@@ -210,12 +210,14 @@ async fn dhcp_update_waits_for_acknowledgment_and_propagates_rejection() {
             .send(Err(anyhow!("injected lease ownership rejection")))
             .unwrap();
     });
-    let error = update_dhcp(&tx, &desired).await.unwrap_err();
+    let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
+    let error = update_dhcp(&senders, &desired).await.unwrap_err();
     assert!(error.to_string().contains("ownership rejection"));
     actor.await.unwrap();
     let (tx, mut commands) = tokio::sync::mpsc::channel(4);
     let desired = config();
-    let task = tokio::spawn(async move { update_dhcp(&tx, &desired).await });
+    let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
+    let task = tokio::spawn(async move { update_dhcp(&senders, &desired).await });
     let command: DhcpUpdate = commands.recv().await.unwrap();
     assert!(!task.is_finished());
     command.result.send(Ok(())).unwrap();
@@ -226,13 +228,17 @@ async fn dhcp_update_waits_for_acknowledgment_and_propagates_rejection() {
 async fn dhcp_actor_disappearance_rejects_reload_instead_of_publishing() {
     let (tx, receiver) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
     drop(receiver);
-    assert!(update_dhcp(&tx, &config()).await.is_err());
+    let desired = config();
+    let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
+    assert!(update_dhcp(&senders, &desired).await.is_err());
     let (tx, mut receiver) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
     let task = tokio::spawn(async move {
         let command = receiver.recv().await.unwrap();
         drop(command.result);
     });
-    let error = update_dhcp(&tx, &config()).await.unwrap_err();
+    let desired = config();
+    let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
+    let error = update_dhcp(&senders, &desired).await.unwrap_err();
     assert!(error.to_string().contains("acknowledging"));
     task.await.unwrap();
 }

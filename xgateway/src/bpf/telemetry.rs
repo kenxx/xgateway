@@ -1,6 +1,9 @@
 //! Aggregated counters and observed program, map and attachment metadata.
 use super::{
-    Bpf, MapSample, attachment::link_info, query::ingress_program_ids, sampling::bounded_sample,
+    Bpf, MapSample,
+    attachment::{interface_index, link_info},
+    query::ingress_program_ids,
+    sampling::bounded_sample,
     schema::map_data,
 };
 use anyhow::{Context, Result};
@@ -30,13 +33,11 @@ impl Bpf {
     }
 
     pub fn host_metadata(&self) -> Result<BpfHostMetadata> {
-        let classifier = self.link.as_ref().map(link_info).transpose()?;
-        let protection = self.guard_link.as_ref().map(link_info).transpose()?;
-        let attached = if let Some(interface) = &self.attached_interface {
-            ingress_program_ids(interface)?
-        } else {
-            Vec::new()
-        };
+        let interfaces = self
+            .attached_interfaces
+            .iter()
+            .map(|interface| self.interface_metadata(interface))
+            .collect::<Result<Vec<_>>>()?;
         let mut programs = Vec::new();
         for (name, program) in self.ebpf.programs() {
             if let Ok(info) = program.info() {
@@ -64,26 +65,60 @@ impl Bpf {
                     "GROUP_PORT" => {
                         Some(self.group_ports.iter().filter(|port| **port != 0).count())
                     }
-                    "CONFIG" | "OWNER" | "GUARD_META" | "STATS_LOST" => Some(1),
+                    "CONFIG" => Some(self.lan_configs.len()),
+                    "LAN_PREFIXES" => Some(self.lan_prefixes.len()),
+                    "OWNER" | "GUARD_META" | "STATS_LOST" => Some(1),
                     _ => None,
                 },
             });
         }
+        let single = if interfaces.len() == 1 {
+            interfaces.first()
+        } else {
+            None
+        };
         Ok(BpfHostMetadata {
-            classifier_attached: classifier
-                .as_ref()
-                .is_some_and(|link| attached.contains(&link.prog_id)),
-            protection_attached: protection
-                .as_ref()
-                .is_some_and(|link| attached.contains(&link.prog_id)),
-            classifier_link_id: classifier.as_ref().map(|link| link.id),
-            protection_link_id: protection.as_ref().map(|link| link.id),
-            protection_pin: self
-                .attached_interface
-                .as_ref()
-                .map(|interface| self.guard_pin_root.join(format!("guard-{interface}"))),
+            classifier_attached: !interfaces.is_empty()
+                && interfaces.iter().all(|item| item.classifier_attached),
+            protection_attached: !interfaces.is_empty()
+                && interfaces.iter().all(|item| item.protection_attached),
+            classifier_link_id: single.and_then(|item| item.classifier_link_id),
+            protection_link_id: single.and_then(|item| item.protection_link_id),
+            protection_pin: single.and_then(|item| item.protection_pin.clone()),
+            interfaces,
             programs,
             maps,
+        })
+    }
+
+    pub(super) fn interface_metadata(&self, interface: &str) -> Result<BpfInterfaceMetadata> {
+        let ifindex = interface_index(interface)?;
+        let classifier = self.links.get(interface).map(link_info).transpose()?;
+        let protection = self.guard_links.get(interface).map(link_info).transpose()?;
+        let attached = if ifindex == 0 {
+            Vec::new()
+        } else {
+            ingress_program_ids(interface)?
+        };
+        let classifier_position = classifier
+            .as_ref()
+            .filter(|link| ifindex != 0 && link.ifindex == ifindex)
+            .and_then(|link| attached.iter().position(|id| *id == link.prog_id));
+        let protection_position = protection
+            .as_ref()
+            .filter(|link| ifindex != 0 && link.ifindex == ifindex)
+            .and_then(|link| attached.iter().position(|id| *id == link.prog_id));
+        let pin = self.guard_pin_root.join(format!("guard-{interface}"));
+        Ok(BpfInterfaceMetadata {
+            interface: interface.to_owned(),
+            classifier_attached: classifier_position.is_some()
+                && classifier_position
+                    .zip(protection_position)
+                    .is_none_or(|(classifier, protection)| classifier < protection),
+            protection_attached: protection_position.is_some(),
+            classifier_link_id: classifier.as_ref().map(|link| link.id),
+            protection_link_id: protection.as_ref().map(|link| link.id),
+            protection_pin: pin.exists().then_some(pin),
         })
     }
 
@@ -114,8 +149,18 @@ pub struct BpfHostMetadata {
     pub classifier_link_id: Option<u32>,
     pub protection_link_id: Option<u32>,
     pub protection_pin: Option<PathBuf>,
+    pub interfaces: Vec<BpfInterfaceMetadata>,
     pub programs: Vec<BpfProgramMetadata>,
     pub maps: Vec<BpfMapMetadata>,
+}
+#[derive(Debug)]
+pub struct BpfInterfaceMetadata {
+    pub interface: String,
+    pub classifier_attached: bool,
+    pub protection_attached: bool,
+    pub classifier_link_id: Option<u32>,
+    pub protection_link_id: Option<u32>,
+    pub protection_pin: Option<PathBuf>,
 }
 #[derive(Debug)]
 pub struct BpfProgramMetadata {

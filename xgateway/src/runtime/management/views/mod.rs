@@ -198,7 +198,7 @@ impl GatewayApi {
             .await?;
         self.populate_providers(endpoint, &mut view, &observations)?;
         self.populate_dns(endpoint, query, &mut view, &observations)?;
-        self.populate_leases(endpoint, &mut view).await?;
+        self.populate_leases(endpoint, query, &mut view).await?;
         statistics::populate_rules(&mut view, &observations);
         self.populate_flows(endpoint, query, &mut view, &observations)?;
         self.populate_statistics(endpoint, &mut view, &observations)?;

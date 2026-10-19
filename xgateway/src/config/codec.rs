@@ -61,6 +61,18 @@ impl super::Config {
     /// Schema based management view. Never serialize or return the source YAML.
     pub fn redacted_json(&self) -> serde_json::Value {
         let mut value = serde_json::to_value(self).expect("configuration serializer is infallible");
+        // Existing management clients can keep reading the original shape for
+        // one LAN; multi-LAN clients must use the explicit scoped list.
+        if let [lan] = self.lans.as_slice() {
+            value["lan"] = serde_json::json!({
+                "interface": lan.interface,
+                "address": lan.address.to_string(),
+            });
+            value["dhcp"] = value["lans"][0]["dhcp"].clone();
+        } else {
+            value["lan"] = serde_json::Value::Null;
+            value["dhcp"] = serde_json::Value::Null;
+        }
         if let Some(nodes) = value
             .get_mut("nodes")
             .and_then(serde_json::Value::as_array_mut)

@@ -66,7 +66,7 @@ impl ReadView {
                     mapping = row.clone();
                 }
                 if scope == "packet_preview" {
-                    if ip == self.config.lan.address.addr() {
+                    if self.config.lans.iter().any(|lan| ip == lan.address.addr()) {
                         effective_source = "packet_exception";
                         post_action = "pass_gateway_lan";
                         decision.target = 0;

@@ -1,6 +1,6 @@
 # xgateway
 
-为单个 SSID/VLAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。直连流量由内核转发，分流由 tc/eBPF 完成，代理使用 Shadowsocks 2022。
+为一个或多个 LAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。每个 LAN 独立分配地址，共享出口和代理规则。直连流量由内核转发，分流由 tc/eBPF 完成，代理使用 Shadowsocks 2022。
 
 已实现 [核心设计 v0.3](docs/design-v0.3.md) 和 [管理 API v0.2](docs/api-v0.2.md)，管理接口路径为 `/api/v1`。项目仍处于早期实现与验证阶段，提供 daemon、Web 管理后台、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口。接口定义见 [OpenAPI 3.1](docs/openapi.json)，[API 原稿 v0.1](docs/api-v0.1.md) 保留供对照。
 
@@ -107,6 +107,34 @@ sudo target/release/xgatewayd -c /etc/xgateway/config.yaml \
 `/etc/xgateway` 应由 root 管理。daemon 在配置旁写入私有 `.config.yaml.xgateway-state.json`（root、0600），保存配置与数据库路径，供配置损坏时查找未完成提交并恢复；不会把节点密钥或 token 写进 locator。配置文件监控和 `systemctl reload xgateway` 都会准备并提交新候选。
 
 正常退出卸载普通 classifier，关闭服务并清理所属路由/nftables；最小 TCP 保护 hook 和保护 map 保持 pin。同一内核启动周期内，旧代理 TCP 包在停止、崩溃、重启的间隙继续受保护，不回落 DIRECT。恢复判定继续允许未标记 DIRECT TCP。整机重启不保留这些 TCP session。
+
+### 多 LAN
+
+同一实例可配置 1..32 个 LAN。PVE 为虚拟机提供多张分别接入对应 VLAN 的网卡后，使用 `lans` 列表替换原来的顶层 `lan` 和 `dhcp`：
+
+```yaml
+lans:
+  - name: default
+    interface: ens19
+    address: 10.88.0.1/24
+    dhcp:
+      range: [10.88.0.100, 10.88.0.250]
+      lease: 12h
+  - name: office
+    interface: ens20
+    address: 10.89.0.1/24
+    dhcp:
+      range: [10.89.0.100, 10.89.0.250]
+      lease: 12h
+```
+
+各 LAN 网段互不重叠，接口互不重复且与 WAN 不同。LAN 之间直接路由互通；统一使用现有 WAN、DNS 上游/缓存、规则、代理组和节点。每个 LAN 的客户端分别获得本网段网关和 DNS 地址，租约、固定绑定和撤销保护按稳定的 `name` 区分。同一 MAC 可以在不同 LAN 分别获得租约。
+
+旧的 `lan` + 顶层 `dhcp` 写法仍有效，自动视为 `name: default`；新旧格式不能混用。旧数据库租约迁移到 `default`，因此改用列表时原 LAN 应保留该名称。更换 LAN 名称相当于新的租约作用域。升级数据库前保留停机备份，旧版本不能直接读取升级后的租约 schema。
+
+增加/删除 LAN 或修改名称、网卡、网关地址需要重启；每个 LAN 的 DHCP 池、租期和固定绑定仍支持热更新。`xgateway-setup` 首次初始化继续生成兼容的单 LAN 配置，多 LAN 可按[完整配置示例](config.example.yaml)修改。
+
+管理租约可通过 `GET /api/v1/dhcp/leases?lan=office` 筛选，响应行及地址池含 `lan_id`。多 LAN 撤销操作必须携带 `?lan=office`，后台会自动使用当前行的 LAN。
 
 ### DNS 上游协议
 
@@ -235,9 +263,9 @@ python3 scripts/kernel-vm.py --daemon target/release/xgatewayd
 
 ## 当前边界
 
-- 数据面和 API/metrics 监听仅支持 IPv4，当前为单 VLAN；不兼容 Clash API，也不提供配置上传/编辑接口。Web 配置页用于审阅并提交服务器文件变更。
+- 数据面和 API/metrics 监听仅支持 IPv4，可服务多个互不重叠的 LAN；不兼容 Clash API，也不提供配置上传/编辑接口。Web 配置页用于审阅并提交服务器文件变更。
 - 非本机 IPv4 分片当前丢弃，防止无法解析端口的分片绕过分流；需要关注路径 MTU。
-- 规则、节点、组、DNS、DHCP 与 API token 可热更新。接口/LAN 地址、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan、metrics-auth 和 ui-directory 变化需要停机重配。
+- 规则、节点、组、DNS、各 LAN 的 DHCP 与 API token 可热更新。LAN 增删/名称/接口/地址、WAN 接口、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan、metrics-auth 和 ui-directory 变化需要停机重配。
 - 同一个 IP 被不同域名解析时使用最近一次域名并累计冲突；共享 CDN 地址仍有设计稿所述限制。
 - 代理连接不能跨 daemon 重启继续传输；持续 TCP 保护保证旧包安全，客户端需要重连。UDP 终止允许下一数据报建立新 association，不是永久封禁。
 - TCP 保护容量为 65,536；容量不足时管理终止失败，超过 `group-drain-max` 的强制排空延后，保留旧 listener/组号。完整扫描或保护尚未确认时同样延后，不提前释放有引用的资源。

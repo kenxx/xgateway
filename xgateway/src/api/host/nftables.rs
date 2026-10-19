@@ -75,11 +75,14 @@ fn nft_match(left: Value, right: Value, op: &str) -> Value {
 }
 /// Expected declarations and expressions for our exclusive inet table.
 pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Result<Value> {
+    let devices = std::iter::once(config.wan.interface.clone())
+        .chain(config.lans.iter().map(|lan| lan.interface.clone()))
+        .collect::<Vec<_>>();
     let mut items = vec![
         nft_record("table", json!({"family":"inet","name":"xgateway"})),
         nft_record(
             "flowtable",
-            json!({"family":"inet","table":"xgateway","name":"ft","hook":"ingress","prio":0,"dev":[config.wan.interface,config.lan.interface]}),
+            json!({"family":"inet","table":"xgateway","name":"ft","hook":"ingress","prio":0,"dev":devices}),
         ),
         nft_record(
             "chain",
@@ -109,36 +112,38 @@ pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Resu
         }
         endpoints.sort();
         endpoints.dedup();
-        for listen in endpoints {
-            let mut expr = vec![nft_match(
-                json!({"meta":{"key":"iifname"}}),
-                json!(config.lan.interface),
-                "==",
-            )];
-            expr.push(if listen.ip().is_unspecified() {
-                nft_match(json!({"meta":{"key":"nfproto"}}), json!("ipv4"), "==")
-            } else {
-                nft_match(
-                    json!({"payload":{"protocol":"ip","field":"daddr"}}),
-                    json!(listen.ip().to_string()),
+        for lan in &config.lans {
+            for listen in &endpoints {
+                let mut expr = vec![nft_match(
+                    json!({"meta":{"key":"iifname"}}),
+                    json!(lan.interface),
                     "==",
-                )
-            });
-            expr.push(nft_match(
-                json!({"fib":{"result":"type","flags":["daddr"]}}),
-                json!("local"),
-                "==",
-            ));
-            expr.push(nft_match(
-                json!({"payload":{"protocol":"tcp","field":"dport"}}),
-                json!(listen.port()),
-                "==",
-            ));
-            expr.push(json!({"drop":null}));
-            items.push(nft_record(
+                )];
+                expr.push(if listen.ip().is_unspecified() {
+                    nft_match(json!({"meta":{"key":"nfproto"}}), json!("ipv4"), "==")
+                } else {
+                    nft_match(
+                        json!({"payload":{"protocol":"ip","field":"daddr"}}),
+                        json!(listen.ip().to_string()),
+                        "==",
+                    )
+                });
+                expr.push(nft_match(
+                    json!({"fib":{"result":"type","flags":["daddr"]}}),
+                    json!("local"),
+                    "==",
+                ));
+                expr.push(nft_match(
+                    json!({"payload":{"protocol":"tcp","field":"dport"}}),
+                    json!(listen.port()),
+                    "==",
+                ));
+                expr.push(json!({"drop":null}));
+                items.push(nft_record(
                 "rule",
                 json!({"family":"inet","table":"xgateway","chain":"management_input","expr":expr}),
             ));
+            }
         }
     }
     Ok(json!({"nftables":items}))

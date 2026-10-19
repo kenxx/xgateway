@@ -33,6 +33,20 @@ setup 非交互执行，并完成：
 
 已有配置时默认拒绝覆盖。`--force` 会保留 root-only `config.yaml.bak-<id>`，在校验新配置后停止旧服务、原子替换并启动；若启动失败，会恢复旧配置，并尝试恢复原先运行的服务。就绪检查会等待控制发布完成，核对生效输入的 SHA256；未能确认恢复时会明确提示，保留 SQLite、pending intent 和 TCP 保护 pins，不擅自删除恢复记录。控制发布正在更新时拒绝替换配置，等待它完成后重试。它会重新生成 DIRECT 配置，使用自定义代理、规则或凭据时应先备份并人工修改，或通过管理 API 更新。`--no-start` 只准备配置，适用于暂不启动的网关；不能覆盖仍在运行的服务。
 
+## 一个实例接入多个 LAN
+
+PVE 给同一 VM 增加分别接入各 VLAN 的虚拟网卡；VLAN 标签由 PVE 处理，VM 内各网卡分别对应一个 LAN。先停服务，按 `config.example.yaml` 的多 LAN 示例，把旧顶层 `lan` 和 `dhcp` 两段替换为 `lans` 列表，每项提供 `name`、`interface`、`address` 和 `dhcp`。新旧格式不能混用。
+
+- 支持 1..32 个 LAN，各名称、接口唯一，各网段互不重叠，也不能与 WAN 当前 IPv4 网段重叠。
+- 原 LAN 使用 `name: default`，保持原地址和地址池，可继续恢复旧租约；新增 LAN 使用其他稳定名称，例如 `office`、`iot`。
+- 每个 LAN 客户端获得各自的网关和 DNS 地址，共用 WAN、规则、SS 节点、代理组及 DNS 缓存。LAN 间直接路由互通。
+- LAN 增删、改名、接口或网关地址变更需要重启；各 LAN 的 DHCP 池、租期、固定绑定支持热更新。
+- `xgateway-setup` 初次生成兼容的单 LAN 配置；`--enable-web` 可读取已有多 LAN 配置，并对任一 LAN 网段执行管理监听权限检查。
+
+升级前停服务并备份 `/var/lib/xgateway`（包括 SQLite 数据库及其 WAL/SHM 文件）。新版本首次打开数据库时，在事务中把旧租约、身份和撤销保护迁移到 `default` 作用域；其他 LAN 的分配、续租和撤销不会操作这些记录。数据库升级后不要直接使用旧 daemon 读取，应保留对应版本备份用于回退。
+
+修改完成后执行常规配置校验并启动，查看 `GET /system/host` 中每个 `lan_interfaces` 的地址、link、网段重叠观测和各接口 TC 状态。后台 DHCP 页面可以按 LAN 筛选；API 使用 `GET /dhcp/leases?lan=office`。同 MAC 在多个 LAN 有租约时，撤销必须明确 `lan`，避免误操作。
+
 ## 自动处理的运行环境
 
 | 路径/组件 | 包和服务的处理 |

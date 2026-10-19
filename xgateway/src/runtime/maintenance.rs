@@ -3,15 +3,51 @@
 use super::*;
 
 pub(super) async fn update_dhcp(
-    sender: &tokio::sync::mpsc::Sender<DhcpUpdate>,
+    senders: &BTreeMap<String, tokio::sync::mpsc::Sender<DhcpUpdate>>,
     config: &Config,
+) -> Result<()> {
+    anyhow::ensure!(
+        senders.len() == config.lans.len()
+            && config
+                .lans
+                .iter()
+                .all(|lan| senders.contains_key(&lan.name)),
+        "DHCP actor set does not match configured LANs"
+    );
+    // Await every LAN even after a rejection. The same operation restores the
+    // previous configuration after failure, so one unavailable actor must not
+    // prevent healthy LANs from receiving their rollback. Concurrent ACK waits
+    // keep the transaction deadline independent of the number of LANs.
+    let updates = config.lans.iter().map(|lan| async move {
+        let sender = senders
+            .get(&lan.name)
+            .with_context(|| format!("DHCP actor missing for LAN {}", lan.name))?;
+        update_dhcp_lan(sender, lan)
+            .await
+            .map_err(|error| anyhow!("DHCP update for LAN {} failed: {error:#}", lan.name))
+    });
+    let failures = futures::future::join_all(updates)
+        .await
+        .into_iter()
+        .filter_map(Result::err)
+        .map(|error| error.to_string())
+        .collect::<Vec<_>>();
+    if !failures.is_empty() {
+        bail!("{}", failures.join("; "));
+    }
+    Ok(())
+}
+
+async fn update_dhcp_lan(
+    sender: &tokio::sync::mpsc::Sender<DhcpUpdate>,
+    lan: &crate::config::LanNetwork,
 ) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let (tx, rx) = tokio::sync::oneshot::channel();
         sender
             .send(DhcpUpdate {
-                config: config.dhcp.clone(),
-                lan: config.lan.clone(),
+                config: lan.dhcp.clone(),
+                lan: lan.lan_config(),
                 result: tx,
             })
             .await
@@ -41,7 +77,7 @@ pub(super) fn restore_maps(
             if let Err(error) = maps.apply_cidr(&cidrs(&previous.rules, previous.generation)) {
                 failures.push(format!("CIDR: {error}"));
             }
-            if let Err(error) = maps.set_config(bpf_config(previous)) {
+            if let Err(error) = maps.set_lan_configs(&bpf_configs(previous)) {
                 failures.push(format!("CONFIG: {error}"));
             }
             for entry in &next.registry.added {

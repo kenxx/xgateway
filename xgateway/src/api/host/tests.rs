@@ -13,7 +13,7 @@ fn expected_nft_digest_matches_real_linux_6_12_observation() {
     let actual: Value =
         serde_json::from_str(include_str!("../../../tests/fixtures/nft-xgateway.json")).unwrap();
     let mut config = Config::parse(include_str!("../../../../config.example.yaml")).unwrap();
-    config.lan.interface = "xg-lan".into();
+    config.lans[0].interface = "xg-lan".into();
     config.wan.interface = "xg-wan".into();
     config.api = Some(crate::config::ApiConfig {
         listen: Some("192.168.50.5:9090".parse().unwrap()),
@@ -94,6 +94,7 @@ struct MockExecutor {
     nft: Value,
     rules: Value,
     routes: Value,
+    interfaces: Value,
     writes: Mutex<usize>,
 }
 impl HostExecutor for MockExecutor {
@@ -106,6 +107,19 @@ impl HostExecutor for MockExecutor {
         async move {
             let value = if program == "nft" {
                 &self.nft
+            } else if args.iter().any(|s| s == "address") {
+                if args
+                    .last()
+                    .is_some_and(|interface| self.interfaces[0]["ifname"] == interface.as_str())
+                {
+                    &self.interfaces
+                } else {
+                    return Ok(CommandOutput {
+                        stdout: b"[]".to_vec(),
+                        stderr: vec![],
+                        success: true,
+                    });
+                }
             } else if args.iter().any(|s| s == "rule") {
                 &self.rules
             } else {
@@ -153,6 +167,7 @@ async fn host_plan_is_read_only_and_repairs_verify() {
         nft: expected_nft_json(&config, None).unwrap(),
         rules: json!([{"priority":100,"fwmark":"0x1","table":100}]),
         routes: json!([{"type":"local","dst":"default","dev":"lo"}]),
+        interfaces: json!([{"ifname":config.lans[0].interface,"flags":["UP"],"addr_info":[{"family":"inet","local":config.lans[0].address.addr().to_string(),"prefixlen":config.lans[0].address.prefix_len()}]}]),
         writes: Mutex::new(0),
     });
     let host = HostManager::with_executor(&config, None, executor.clone())

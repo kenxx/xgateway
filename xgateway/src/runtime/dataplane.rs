@@ -64,22 +64,42 @@ pub(super) fn cidrs(
         })
         .collect()
 }
-pub(super) fn bpf_config(snapshot: &Snapshot) -> xgateway_common::Config {
+pub(super) fn bpf_configs(snapshot: &Snapshot) -> Vec<(String, xgateway_common::Config)> {
     let default = snapshot.rules.default_decision();
-    xgateway_common::Config {
-        lan_addr: xgateway_common::ipv4_key(snapshot.config.lan.address.addr().octets()),
-        dns_port: snapshot.config.dns.listen_port,
-        default_target: default.target,
-        flags: if snapshot.config.proxy.block_quic {
-            xgateway_common::BLOCK_QUIC
-        } else {
-            0
-        },
-        generation: snapshot.generation,
-        fwmark: snapshot.config.routing.fwmark,
-        default_rule_id: default.rule_id,
-        _pad: 0,
-    }
+    snapshot
+        .config
+        .lans
+        .iter()
+        .map(|lan| {
+            (
+                lan.interface.clone(),
+                xgateway_common::Config {
+                    lan_addr: xgateway_common::ipv4_key(lan.address.addr().octets()),
+                    dns_port: snapshot.config.dns.listen_port,
+                    default_target: default.target,
+                    flags: if snapshot.config.proxy.block_quic {
+                        xgateway_common::BLOCK_QUIC
+                    } else {
+                        0
+                    },
+                    generation: snapshot.generation,
+                    fwmark: snapshot.config.routing.fwmark,
+                    default_rule_id: default.rule_id,
+                    _pad: 0,
+                },
+            )
+        })
+        .collect()
+}
+pub(super) fn lan_prefixes(config: &Config) -> Vec<xgateway_common::CidrPrefix> {
+    config
+        .lans
+        .iter()
+        .map(|lan| xgateway_common::CidrPrefix {
+            prefix_len: u32::from(lan.address.prefix_len()),
+            address: xgateway_common::ipv4_key(lan.address.network().octets()),
+        })
+        .collect()
 }
 pub(super) fn dns_snapshot(snapshot: &Snapshot) -> DnsSnapshot {
     DnsSnapshot {

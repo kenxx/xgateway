@@ -1,5 +1,8 @@
 use super::*;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// CLOCK_BOOTTIME includes suspend; UTC is used only for display and trusted cross-boot recovery.
 #[derive(Clone, Debug)]
@@ -49,6 +52,7 @@ pub(crate) struct LeaseIdentity {
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct RevocationGuard {
+    pub lan_id: String,
     pub lease_id: String,
     pub mac: String,
     pub ip: Ipv4Addr,
@@ -65,6 +69,7 @@ impl RevocationGuard {
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct DhcpItem {
+    pub lan_id: String,
     pub kind: &'static str,
     pub lease_id: Option<String>,
     pub mac: String,
@@ -92,6 +97,7 @@ pub struct DhcpPoolView {
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct DhcpView {
+    pub lan_id: String,
     pub pool: DhcpPoolView,
     pub items: Vec<DhcpItem>,
     pub total: usize,
@@ -112,8 +118,17 @@ impl LeaseManager {
         store: Store,
         clock: Arc<dyn DhcpClock>,
     ) -> Result<Self> {
+        Self::new_for_lan_with_clock(DEFAULT_LAN_ID, config, lan, store, clock).await
+    }
+    pub async fn new_for_lan_with_clock(
+        lan_id: &str,
+        config: &DhcpConfig,
+        lan: &LanConfig,
+        store: Store,
+        clock: Arc<dyn DhcpClock>,
+    ) -> Result<Self> {
         let now = clock.sample()?.unix_seconds;
-        Self::restore(config, lan, store, now, None, clock).await
+        Self::restore(lan_id, config, lan, store, now, None, clock).await
     }
     pub fn view(&self, limit: usize) -> Result<DhcpView> {
         let clock = self.clock.sample()?;
@@ -144,6 +159,7 @@ impl LeaseManager {
                 }
             }
             items.push(DhcpItem {
+                lan_id: self.lan_id.clone(),
                 kind: "lease",
                 lease_id: identity.map(|v| v.lease_id.clone()),
                 mac: lease.mac.clone(),
@@ -164,6 +180,7 @@ impl LeaseManager {
                 unavailable.insert(ip);
             }
             items.push(DhcpItem {
+                lan_id: self.lan_id.clone(),
                 kind: "reservation",
                 lease_id: None,
                 mac: mac.clone(),
@@ -184,6 +201,7 @@ impl LeaseManager {
                 unavailable.insert(guard.ip);
             }
             items.push(DhcpItem {
+                lan_id: self.lan_id.clone(),
                 kind: "guard",
                 lease_id: Some(guard.lease_id.clone()),
                 mac: guard.mac.clone(),
@@ -215,6 +233,7 @@ impl LeaseManager {
         let degraded = items.iter().any(|v| v.degraded);
         items.truncate(limit.min(10_000));
         Ok(DhcpView {
+            lan_id: self.lan_id.clone(),
             pool,
             items,
             truncated: total > limit.min(10_000),
@@ -271,6 +290,7 @@ impl LeaseManager {
                     .context("guard deadline overflow")?
             };
             let guard = RevocationGuard {
+                lan_id: self.lan_id.clone(),
                 lease_id: identity.lease_id.clone(),
                 mac: mac.clone(),
                 ip: lease.ip,
@@ -328,10 +348,14 @@ pub enum DhcpControl {
     },
 }
 #[derive(Clone)]
-pub struct DhcpHandle {
+pub struct DhcpLanHandle {
+    pub(super) lan_id: String,
     pub(crate) sender: mpsc::Sender<DhcpControl>,
 }
-impl DhcpHandle {
+impl DhcpLanHandle {
+    pub fn lan_id(&self) -> &str {
+        &self.lan_id
+    }
     pub async fn snapshot(&self, limit: usize) -> Result<DhcpView> {
         let (tx, rx) = oneshot::channel();
         self.sender
@@ -360,6 +384,69 @@ impl DhcpHandle {
             .await
             .map_err(|_| anyhow::anyhow!("DHCP owner stopped"))?;
         rx.await.context("DHCP revoke canceled")?
+    }
+}
+
+/// Management routes each operation to the actor that owns that LAN's socket.
+#[derive(Clone)]
+pub struct DhcpHandle {
+    lans: BTreeMap<String, DhcpLanHandle>,
+}
+impl DhcpHandle {
+    pub fn aggregate(lans: BTreeMap<String, DhcpLanHandle>) -> Self {
+        Self { lans }
+    }
+
+    pub fn lan(&self, lan_id: &str) -> Result<DhcpLanHandle> {
+        self.lans.get(lan_id).cloned().context("lan_not_found")
+    }
+
+    pub fn lan_ids(&self) -> Vec<String> {
+        self.lans.keys().cloned().collect()
+    }
+
+    pub async fn snapshot_all(&self, limit: usize) -> Result<Vec<DhcpView>> {
+        let mut views = Vec::with_capacity(self.lans.len());
+        let mut remaining = limit.min(10_000);
+        for handle in self.lans.values() {
+            let view = handle.snapshot(remaining).await?;
+            remaining = remaining.saturating_sub(view.items.len());
+            views.push(view);
+        }
+        Ok(views)
+    }
+
+    fn only_lan(&self) -> Result<&DhcpLanHandle> {
+        if self.lans.len() != 1 {
+            bail!("lan_required");
+        }
+        self.lans.values().next().context("DHCP owner stopped")
+    }
+
+    /// Existing callers may omit a scope only when there is a single LAN.
+    pub async fn snapshot(&self, limit: usize) -> Result<DhcpView> {
+        self.only_lan()?.snapshot(limit).await
+    }
+
+    pub async fn revoke(&self, mac: &str, expected: &str) -> Result<RevokeResult> {
+        self.revoke_with_effect(mac, expected, None).await
+    }
+
+    pub async fn revoke_with_effect(
+        &self,
+        mac: &str,
+        expected: &str,
+        effect: Option<RevokeEffect>,
+    ) -> Result<RevokeResult> {
+        self.only_lan()?
+            .revoke_with_effect(mac, expected, effect)
+            .await
+    }
+}
+
+impl From<DhcpLanHandle> for DhcpHandle {
+    fn from(handle: DhcpLanHandle) -> Self {
+        Self::aggregate(BTreeMap::from([(handle.lan_id.clone(), handle)]))
     }
 }
 

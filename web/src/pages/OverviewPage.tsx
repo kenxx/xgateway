@@ -52,6 +52,7 @@ export default function OverviewPage() {
   }, [stats.refresh, system.refresh, health.refresh]);
   const data = system.data;
   const sample = stats.data;
+  const lans = data?.interfaces.lans ?? (data?.interfaces.lan ? [{ ...data.interfaces.lan, interface: data.interfaces.lan.name, lan_id: 'default' }] : []);
   const openSessions = sample
     ? Object.values(sample.proxy.sessions_open).reduce((sum, value) => sum + value, 0)
     : null;
@@ -251,8 +252,8 @@ export default function OverviewPage() {
         >
           <dl className="space-y-4 text-xs">
             {[
-              ['LAN 接口', data?.interfaces.lan.name],
-              ['网关地址', data?.interfaces.lan.address],
+              ['LAN 网络', lans.length ? lans.map((lan) => `${lan.lan_id} (${lan.interface})`).join('、') : undefined],
+              ['网关地址', lans.length ? lans.map((lan) => `${lan.lan_id}: ${lan.address}`).join('、') : undefined],
               ['WAN 接口', data?.interfaces.wan.name],
               ['运行时间', data ? formatDuration(data.uptime_ms) : undefined],
               ['启动时间', data ? formatDate(data.started_at) : undefined],

@@ -233,7 +233,7 @@ fn packet_preview_preserves_gateway_dns_and_direct_quic_exceptions() {
         .unwrap();
     assert_eq!(direct["post_decision_action"], "normal");
     assert_eq!(direct["target"]["type"], "direct");
-    let gateway = view.config.lan.address.addr().to_string();
+    let gateway = view.config.lans[0].address.addr().to_string();
     let response = view
         .object(
             "/rules/match",

@@ -41,10 +41,12 @@ impl GatewayApi {
             );
             if endpoint == "/system" {
                 let (tcp, udp, guards) = self.guard_summary()?;
+                let lans = snapshot.config.lans.iter().map(|lan| json!({"lan_id":lan.name,"name":lan.name,"interface":lan.interface,"address":lan.address.to_string()})).collect::<Vec<_>>();
+                let legacy_lan = (snapshot.config.lans.len() == 1).then(|| json!({"name":snapshot.config.lans[0].interface,"address":snapshot.config.lans[0].address.to_string()}));
                 view.system = json!({"version":env!("CARGO_PKG_VERSION"),"git_commit":option_env!("XGATEWAY_GIT_COMMIT").unwrap_or("unknown"),
                 "api_version":"v1","started_at":self.started_at,"uptime_ms":self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
                 "kernel":std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|value|value.trim().to_owned()),
-                "config":view.config_summary,"interfaces":{"lan":{"name":snapshot.config.lan.interface,"address":snapshot.config.lan.address.to_string()},"wan":{"name":snapshot.config.wan.interface}},
+                "config":view.config_summary,"interfaces":{"lans":lans,"lan":legacy_lan,"wan":{"name":snapshot.config.wan.interface}},
                 "capabilities":{"terminate_tcp":tcp,"terminate_udp":udp,"generation_scoped_stats":true,"candidate_commit":true,"sse_replay":true},
                 "termination_guards":guards,"events":{"epoch":metadata.event_epoch,"published_frontier":metadata.published_frontier.to_string(),"pruned_through":metadata.pruned_through.to_string()}});
                 view.system["config"]["generation"] = json!(snapshot.generation);
@@ -161,9 +163,9 @@ impl GatewayApi {
         let metadata = match metadata {
             Ok(metadata) => metadata,
             Err(_) => {
-                observation.tc = vec![
-                    json!({"interface":snapshot.config.lan.interface,"direction":"ingress","attach_type":"tcx","program":"xgateway_ingress","prog_id":null,"link_id":null,"attached":null,"error":"kernel attachment inspection failed"}),
-                ];
+                observation.tc = snapshot.config.lans.iter().map(|lan|
+                    json!({"lan_id":lan.name,"interface":lan.interface,"direction":"ingress","attach_type":"tcx","program":"xgateway_ingress","prog_id":null,"link_id":null,"attached":null,"error":"kernel attachment inspection failed"})
+                ).collect();
                 observation.termination_enforcement = json!({"attached":null,"link_id":null,"pin":null,"guards":null,"guard_count_complete":false,"persistent":null,"error":"kernel attachment inspection failed"});
                 if observation.in_sync != Some(false) {
                     observation.in_sync = None;
@@ -173,13 +175,15 @@ impl GatewayApi {
                 return Ok(result);
             }
         };
-        observation.tc = vec![
-            json!({"interface":snapshot.config.lan.interface,"direction":"ingress","attach_type":"tcx",
-            "program":"xgateway_ingress","prog_id":metadata.programs.iter().find(|program|program.name=="xgateway_ingress").map(|program|program.id),
-            "link_id":metadata.classifier_link_id,"attached":metadata.classifier_attached}),
-        ];
+        observation.tc = snapshot.config.lans.iter().map(|lan| {
+            let attachment = metadata.interfaces.iter().find(|item| item.interface == lan.interface);
+            json!({"lan_id":lan.name,"interface":lan.interface,"direction":"ingress","attach_type":"tcx",
+                "program":"xgateway_ingress","prog_id":metadata.programs.iter().find(|program|program.name=="xgateway_ingress").map(|program|program.id),
+                "link_id":attachment.and_then(|item| item.classifier_link_id),"attached":attachment.map(|item| item.classifier_attached)})
+        }).collect();
         observation.termination_enforcement = json!({"attached":metadata.protection_attached,"link_id":metadata.protection_link_id,"pin":metadata.protection_pin,
-            "guards":guards.as_ref().filter(|sample|sample.complete).map(|sample|sample.items.len()),"guard_count_complete":guards.as_ref().is_some_and(|sample|sample.complete),"persistent":metadata.protection_pin.is_some()});
+            "interfaces":metadata.interfaces.iter().map(|item| json!({"interface":item.interface,"attached":item.protection_attached,"link_id":item.protection_link_id,"pin":item.protection_pin,"persistent":item.protection_pin.is_some()})).collect::<Vec<_>>(),
+            "guards":guards.as_ref().filter(|sample|sample.complete).map(|sample|sample.items.len()),"guard_count_complete":guards.as_ref().is_some_and(|sample|sample.complete),"persistent":metadata.interfaces.iter().all(|item| item.protection_pin.is_some())});
         observation.bpf_maps=metadata.maps.iter().map(|map|{
             let sampled = match map.name.as_str(){"FLOW"=>flows.as_ref().map(|sample|(sample.items.len(),sample.complete)),"DNS_IP"=>dns.as_ref().map(|sample|(sample.items.len(),sample.complete)),
                 "STATS"=>stats.as_ref().map(|sample|(sample.items.len(),sample.complete)),"TCP_GUARD"=>guards.as_ref().map(|sample|(sample.items.len(),sample.complete)),_=>map.logical_entries.map(|entries|(entries,true))};

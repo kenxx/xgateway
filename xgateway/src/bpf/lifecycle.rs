@@ -3,7 +3,7 @@ use super::{Bpf, schema::validate_maps};
 use anyhow::{Context, Result, ensure};
 use aya::{EbpfLoader, maps::MapData, programs::SocketFilter};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::OpenOptions,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
@@ -66,13 +66,16 @@ impl Bpf {
             );
         }
         let mut result = Self {
-            link: None,
+            links: BTreeMap::new(),
             ebpf,
             cidr: BTreeMap::new(),
             group_ports: [0; MAX_GROUPS as usize],
+            lan_configs: BTreeMap::new(),
+            lan_interfaces: BTreeMap::new(),
+            lan_prefixes: BTreeSet::new(),
             guard_pin_root,
-            guard_link: None,
-            attached_interface: None,
+            guard_links: BTreeMap::new(),
+            attached_interfaces: BTreeSet::new(),
             owner: 0,
             _owner_lock: owner_lock,
         };

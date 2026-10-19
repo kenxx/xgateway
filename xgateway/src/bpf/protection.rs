@@ -1,5 +1,5 @@
 //! TCP guard reservation, termination and abandoned-owner recovery.
-use super::{Bpf, MapSample, attachment::link_info, sampling::bounded_sample};
+use super::{Bpf, MapSample, sampling::bounded_sample};
 use anyhow::{Context, Result, anyhow, ensure};
 use aya::maps::{Array, HashMap};
 use xgateway_common::{
@@ -65,17 +65,11 @@ impl Bpf {
     }
 
     pub fn tcp_termination_supported(&self) -> bool {
-        let Some(classifier) = &self.link else {
-            return false;
-        };
-        let Some(guard) = &self.guard_link else {
-            return false;
-        };
-        link_info(classifier)
-            .ok()
-            .zip(link_info(guard).ok())
-            .is_some_and(|(classifier, guard)| {
-                classifier.ifindex != 0 && classifier.ifindex == guard.ifindex
+        !self.attached_interfaces.is_empty()
+            && self.attached_interfaces.iter().all(|interface| {
+                self.interface_metadata(interface).is_ok_and(|metadata| {
+                    metadata.classifier_attached && metadata.protection_attached
+                })
             })
     }
 

@@ -155,15 +155,32 @@ pub(super) async fn run_initialized(
         .dns
         .lock()
         .map_err(|_| anyhow!("DNS selector lock poisoned"))? = Arc::downgrade(&dns);
-    let dns_server = DnsServer::bind_transparent(SocketAddr::new(
-        snapshot.config.lan.address.addr().into(),
-        snapshot.config.dns.listen_port,
-    ))
-    .await?;
-    let mut dhcp =
-        DhcpService::new(&snapshot.config.dhcp, &snapshot.config.lan, store.clone()).await?;
-    let dhcp_handle = dhcp.management_handle();
-    let dhcp_socket = dhcp.bind()?;
+    let mut dns_servers = Vec::new();
+    let mut dhcp_actors = Vec::new();
+    let mut dhcp_handles = BTreeMap::new();
+    let mut dhcp_tx = BTreeMap::new();
+    for lan in &snapshot.config.lans {
+        dns_servers.push(
+            DnsServer::bind_transparent(SocketAddr::new(
+                lan.address.addr().into(),
+                snapshot.config.dns.listen_port,
+            ))
+            .await
+            .with_context(|| format!("bind DNS on LAN {}", lan.name))?,
+        );
+        let mut dhcp =
+            DhcpService::new_for_lan(&lan.name, &lan.dhcp, &lan.lan_config(), store.clone())
+                .await
+                .with_context(|| format!("prepare DHCP on LAN {}", lan.name))?;
+        dhcp_handles.insert(lan.name.clone(), dhcp.management_handle());
+        let socket = dhcp
+            .bind()
+            .with_context(|| format!("bind DHCP on LAN {}", lan.name))?;
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        dhcp_tx.insert(lan.name.clone(), sender);
+        dhcp_actors.push((dhcp, socket, receiver));
+    }
+    let dhcp_handle = crate::dhcp::DhcpHandle::aggregate(dhcp_handles);
     let servers = new_listeners(&snapshot, selector.clone()).await?;
     let metrics_listener = if let Some(addr) = metrics_addr {
         Some(tokio::net::TcpListener::bind(addr).await?)
@@ -227,7 +244,8 @@ pub(super) async fn run_initialized(
     {
         let mut maps = bpf.lock().map_err(|_| anyhow!("BPF map lock poisoned"))?;
         maps.set_local_tcp_endpoints(&local_management_endpoints(&snapshot.config, metrics_addr)?)?;
-        maps.set_config(bpf_config(&snapshot))?;
+        maps.set_lan_prefixes(&lan_prefixes(&snapshot.config))?;
+        maps.set_lan_configs(&bpf_configs(&snapshot))?;
         for entry in snapshot.registry.all_entries() {
             maps.set_group_port(entry.id as u32, snapshot.config.proxy.port_base + entry.id)?;
         }
@@ -273,10 +291,13 @@ pub(super) async fn run_initialized(
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let (dhcp_tx, dhcp_rx) = tokio::sync::mpsc::channel(4);
     let mut tasks = JoinSet::new();
-    tasks.spawn(dns_server.run(dns.clone(), shutdown_rx.clone()));
-    tasks.spawn(dhcp.serve_with_commands(dhcp_socket, shutdown_rx.clone(), dhcp_rx));
+    for dns_server in dns_servers {
+        tasks.spawn(dns_server.run(dns.clone(), shutdown_rx.clone()));
+    }
+    for (dhcp, socket, commands) in dhcp_actors {
+        tasks.spawn(dhcp.serve_with_commands(socket, shutdown_rx.clone(), commands));
+    }
     if let Some(listener) = metrics_listener {
         tasks.spawn(api::server::serve_metrics(
             listener,
@@ -311,7 +332,16 @@ pub(super) async fn run_initialized(
     let attached = bpf
         .lock()
         .map_err(|_| anyhow!("BPF map lock poisoned"))
-        .and_then(|mut maps| maps.attach(&snapshot.config.lan.interface));
+        .and_then(|mut maps| {
+            maps.attach_interfaces(
+                &snapshot
+                    .config
+                    .lans
+                    .iter()
+                    .map(|lan| lan.interface.clone())
+                    .collect::<Vec<_>>(),
+            )
+        });
     let mut automatic: Option<AbortTask<Result<()>>> = None;
     let outcome = if let Err(error) = attached {
         Err(error)

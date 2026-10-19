@@ -36,6 +36,7 @@ pub(super) fn matches_filters(endpoint: &str, row: &Value, query: &Query, genera
                         .is_some_and(|domain| domain_suffix(domain, &suffix))
                 });
             }
+            ("/dhcp/leases", "lan") => &row["lan_id"],
             (_, "mac") => {
                 return crate::store::normalize_mac(value)
                     .ok()
@@ -85,6 +86,7 @@ pub(super) fn sort_rows(endpoint: &str, rows: &mut [Value]) {
         }),
         "/dhcp/leases" => rows.sort_by_key(|row| {
             (
+                row["lan_id"].as_str().unwrap_or_default().to_owned(),
                 row["ip"]
                     .as_str()
                     .and_then(|ip| ip.parse::<Ipv4Addr>().ok()),

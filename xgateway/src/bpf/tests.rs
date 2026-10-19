@@ -152,7 +152,7 @@ fn bpf_kernel_verifier() {
         _pad: u32,
     }
     let mut detached = DetachAttr {
-        link_fd: bpf.guard_link.as_ref().unwrap().fd().unwrap().as_raw_fd() as u32,
+        link_fd: bpf.guard_links.get("lo").unwrap().fd().unwrap().as_raw_fd() as u32,
         _pad: 0,
     };
     assert_eq!(
@@ -407,7 +407,8 @@ fn bpf_object_schema() {
         ("CIDR", 11, 8, 8, 131_072, 1),
         ("GROUP_PORT", 2, 4, 2, 64, 0),
         ("LOCAL_TCP", 1, 8, 4, 4096, 1),
-        ("CONFIG", 2, 4, 24, 1, 0),
+        ("CONFIG", 1, 4, 24, xgateway_common::MAX_LANS * 2 + 1, 0),
+        ("LAN_PREFIXES", 11, 8, 4, xgateway_common::MAX_LANS * 2, 1),
         ("FLOW_LOCK", 2, 4, 8, xgateway_common::FLOW_LOCK_BUCKETS, 0),
         ("STATS", 5, 8, 24, 8_192, 0),
         ("STATS_LOST", 6, 4, 24, 1, 0),

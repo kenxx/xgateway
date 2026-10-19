@@ -167,6 +167,49 @@
           },
           "config": {
             "description": "Current effective configuration; passwords/tokens/URL credentials omitted by schema",
+            "properties": {
+              "dhcp": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lan": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lans": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "dhcp": {
+                      "type": "object"
+                    },
+                    "interface": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
             "type": "object"
           },
           "config_generation": {
@@ -313,6 +356,9 @@
               "guard"
             ]
           },
+          "lan_id": {
+            "type": "string"
+          },
           "lease_id": {
             "anyOf": [
               {
@@ -331,10 +377,14 @@
             "type": "boolean"
           }
         },
+        "required": [
+          "lan_id"
+        ],
         "type": "object"
       },
       "DhcpLeases": {
         "additionalProperties": true,
+        "description": "Rows and pools are scoped by stable LAN names. Without lan, rows span all LANs and pool is null when multiple pools are returned; pools always contains each selected LAN pool.",
         "properties": {
           "items": {
             "items": {
@@ -355,6 +405,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DhcpPool"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "$ref": "#/components/schemas/DhcpPool"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -372,6 +438,63 @@
         },
         "required": [
           "meta"
+        ],
+        "type": "object"
+      },
+      "DhcpPool": {
+        "additionalProperties": false,
+        "properties": {
+          "active_dynamic": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "active_static_in_pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "end": {
+            "format": "ipv4",
+            "type": "string"
+          },
+          "held_by_guards": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lan_id": {
+            "type": "string"
+          },
+          "offers": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reserved_in_pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "format": "ipv4",
+            "type": "string"
+          },
+          "unavailable_unique_ips": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lan_id",
+          "start",
+          "end",
+          "size",
+          "active_dynamic",
+          "active_static_in_pool",
+          "offers",
+          "held_by_guards",
+          "reserved_in_pool",
+          "unavailable_unique_ips"
         ],
         "type": "object"
       },
@@ -1501,6 +1624,94 @@
               }
             ]
           },
+          "lan_interfaces": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "address_owned": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "address_present": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "expected_address": {
+                  "type": "string"
+                },
+                "in_sync": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "interface": {
+                  "type": "string"
+                },
+                "link_owned": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "link_up": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "wan_overlap": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "meta": {
             "$ref": "#/components/schemas/Meta"
           },
@@ -1528,6 +1739,30 @@
         },
         "required": [
           "meta"
+        ],
+        "type": "object"
+      },
+      "LanInterface": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "interface": {
+            "type": "string"
+          },
+          "lan_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lan_id",
+          "name",
+          "interface",
+          "address"
         ],
         "type": "object"
       },
@@ -2747,6 +2982,55 @@
             "type": "string"
           },
           "interfaces": {
+            "additionalProperties": false,
+            "properties": {
+              "lan": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "address": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "address"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lans": {
+                "items": {
+                  "$ref": "#/components/schemas/LanInterface"
+                },
+                "type": "array"
+              },
+              "wan": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "lans",
+              "lan",
+              "wan"
+            ],
             "type": "object"
           },
           "kernel": {
@@ -3908,6 +4192,14 @@
           },
           {
             "in": "query",
+            "name": "lan",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "mac",
             "required": false,
             "schema": {
@@ -4085,6 +4377,15 @@
             "required": true,
             "schema": {
               "pattern": "^([0-9a-f]{2}:){5}[0-9a-f]{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lan",
+            "required": false,
+            "schema": {
+              "description": "Stable LAN name. Required when multiple LANs are configured; omitted only for a single LAN.",
               "type": "string"
             }
           },

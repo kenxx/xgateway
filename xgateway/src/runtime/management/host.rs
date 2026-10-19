@@ -15,14 +15,22 @@ impl GatewayApi {
             .as_bool()
             .context("dry_run required")?;
         let mut plan = host.plan(expected, dry).await;
-        let attachment = self
+        let metadata = self
             .bpf
             .lock()
             .map_err(|_| anyhow!("BPF lock poisoned"))?
             .host_metadata()
-            .ok()
-            .map(|metadata| (metadata.classifier_attached, metadata.protection_attached));
-        include_attachment_plan(&mut plan, &self.current().config.lan.interface, attachment);
+            .ok();
+        for lan in &self.current().config.lans {
+            let attachment = metadata.as_ref().and_then(|metadata| {
+                metadata
+                    .interfaces
+                    .iter()
+                    .find(|item| item.interface == lan.interface)
+                    .map(|item| (item.classifier_attached, item.protection_attached))
+            });
+            include_attachment_plan(&mut plan, &lan.interface, attachment);
+        }
         if dry {
             return Ok(serde_json::to_value(plan)?);
         }
@@ -54,17 +62,21 @@ impl GatewayApi {
                     .push(json!({"action":action,"error":"host repair interrupted"}));
                 break;
             }
-            let result = if matches!(action, HostAction::TcAttach { .. }) {
+            let result = if let HostAction::TcAttach { interface } = action {
                 let mut maps = self.bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
-                maps.reconcile_attachment(&self.current().config.lan.interface)
-                    .and_then(|()| {
-                        let metadata = maps.host_metadata()?;
-                        ensure!(
-                            metadata.classifier_attached && metadata.protection_attached,
-                            "tc attachment verification failed"
-                        );
-                        Ok(json!({"kind":"tc_attach","verified":true}))
-                    })
+                maps.reconcile_attachment(interface).and_then(|()| {
+                    let metadata = maps.host_metadata()?;
+                    ensure!(
+                        metadata
+                            .interfaces
+                            .iter()
+                            .any(|item| item.interface == *interface
+                                && item.classifier_attached
+                                && item.protection_attached),
+                        "tc attachment verification failed"
+                    );
+                    Ok(json!({"kind":"tc_attach","interface":interface,"verified":true}))
+                })
             } else {
                 host.apply_action(action).await
             };

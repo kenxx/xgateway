@@ -325,6 +325,7 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
     "dependency_changed": false
   },
   "interfaces": {
+    "lans": [{"lan_id": "default", "name": "default", "interface": "ens19", "address": "10.88.0.1/24"}],
     "lan": {"name": "ens19", "address": "10.88.0.1/24"},
     "wan": {"name": "ens18"}
   },
@@ -901,11 +902,14 @@ domain 参数是精确规范域名；没有 domain 表示全清，必须另带 a
 
 ### 13.1 GET /dhcp/leases
 
+新增可选过滤 `lan=<稳定LAN名称>`，例如 `?lan=office`。不传则聚合当前配置中全部 LAN，每行含 `lan_id`；同一 MAC 在不同 LAN 的记录独立。响应始终含 `pools` 数组，每项为该 LAN 的池统计并带 `lan_id`。选定一个 LAN 或只有一个 LAN 时，旧字段 `pool` 保留该对象；多个 LAN 聚合时 `pool: null`。冻结分页和 10,000 行预算覆盖所有 LAN 合计，截断仍通过 scan metadata 报告。
+
 过滤 mac、ip 精确，kind=lease|reservation|guard。缺省返回所有三类；同 IP 上配置 reservation 与实际 lease 可以并存，身份与 kind 分开。snapshot 固定持久状态，时长字段按其采集时间计算。
 
 ~~~json
 {
   "pool": {
+    "lan_id": "default",
     "start": "10.88.0.100",
     "end": "10.88.0.250",
     "size": 151,
@@ -919,6 +923,7 @@ domain 参数是精确规范域名；没有 domain 表示全清，必须另带 a
   "items": [
     {
       "kind": "lease",
+      "lan_id": "default",
       "lease_id": "lease_c23a",
       "mac": "12:22:33:44:55:66",
       "ip": "10.88.0.123",
@@ -930,6 +935,7 @@ domain 参数是精确规范域名；没有 domain 表示全清，必须另带 a
     },
     {
       "kind": "reservation",
+      "lan_id": "default",
       "mac": "aa:bb:cc:dd:ee:ff",
       "ip": "10.88.0.10",
       "lease_id": null,
@@ -949,11 +955,13 @@ lease_id 在首次 grant 时生成并持久化，同一有效租约续期保持 
 ### 13.2 DELETE /dhcp/leases/{mac}
 
 ~~~http
-DELETE /api/v1/dhcp/leases/12:22:33:44:55:66?expected_lease_id=lease_c23a
+DELETE /api/v1/dhcp/leases/12:22:33:44:55:66?lan=default&expected_lease_id=lease_c23a
 Idempotency-Key: revoke-lease-c23a
 ~~~
 
 expected_lease_id 必填。当前 MAC 对应其他 lease、IP/identity 已变则 409 lease_conflict，不能撤销新租约。静态绑定的租约返回 409 lease_static；移除静态绑定需修改文件。
+
+`lan` 为 `lans[].name`，区分大小写；多 LAN 必填，只有一个 LAN 时可以省略以兼容旧客户端。撤销、地址保护、operation intent 和恢复幂等均绑定 LAN 作用域，只影响指定 LAN。旧数据库数据统一迁移到 `default`；不会因新网段碰巧包含旧 IP 而自动认领。`GET /system` 的 `interfaces.lans` 展示全部 LAN，旧 `interfaces.lan` 仅单 LAN 时有值，多 LAN 时为 null；`GET /config` 同样提供完整 `lans`，旧 `lan`/`dhcp` 多 LAN 时为 null。
 
 撤销步骤：
 
