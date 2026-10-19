@@ -15,7 +15,28 @@ use shadowsocks::{
 };
 use tokio::{io::AsyncWriteExt, time::timeout};
 
-use crate::config::NodeConfig;
+use crate::{config::NodeConfig, group::ResolvedTarget};
+
+/// A deliberate policy rejection is terminal: callers must not retry another
+/// route or DNS server, which could turn a rejected request into an allowed one.
+#[derive(Debug)]
+pub struct RejectedTarget;
+impl std::fmt::Display for RejectedTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("proxy group selected REJECT")
+    }
+}
+impl std::error::Error for RejectedTarget {}
+pub fn is_rejected_target(error: &anyhow::Error) -> bool {
+    error.is::<RejectedTarget>()
+}
+
+pub(super) trait OutboundIo:
+    tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send
+{
+}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> OutboundIo for T {}
+pub(super) type OutboundStream = Box<dyn OutboundIo>;
 
 pub type SsStream = ProxyClientStream<TcpStream>;
 
@@ -53,6 +74,62 @@ fn server(node: &NodeConfig) -> Result<ServerConfig> {
 }
 
 impl SsClient {
+    pub(super) async fn connect_target(
+        &self,
+        target: &ResolvedTarget,
+        destination: Address,
+    ) -> Result<OutboundStream> {
+        match target {
+            ResolvedTarget::Reject => Err(RejectedTarget.into()),
+            ResolvedTarget::Proxy(node) => Ok(Box::new(self.connect(node, destination).await?)),
+            ResolvedTarget::Direct => {
+                // Local egress never traverses the LAN ingress classifier. Do
+                // not copy the transparent listener's SO_MARK to this socket:
+                // it identifies an accepted proxy flow, not an outbound one.
+                let stream = timeout(self.timeout, async {
+                    match destination {
+                        Address::SocketAddress(address) => {
+                            tokio::net::TcpStream::connect(address).await
+                        }
+                        Address::DomainNameAddress(host, port) => {
+                            tokio::net::TcpStream::connect((host.as_str(), port)).await
+                        }
+                    }
+                })
+                .await
+                .context("DIRECT TCP connection timed out")?
+                .context("connect DIRECT TCP destination")?;
+                Ok(Box::new(stream))
+            }
+        }
+    }
+
+    pub(super) async fn udp_target(
+        &self,
+        target: &ResolvedTarget,
+        destination: Address,
+    ) -> Result<OutboundUdpSession> {
+        match target {
+            ResolvedTarget::Reject => Err(RejectedTarget.into()),
+            ResolvedTarget::Proxy(node) => Ok(OutboundUdpSession::Proxy(
+                self.udp(node, destination).await?,
+            )),
+            ResolvedTarget::Direct => {
+                let Address::SocketAddress(address) = destination else {
+                    bail!("DIRECT UDP requires a numeric destination")
+                };
+                let socket = tokio::net::UdpSocket::bind(if address.is_ipv4() {
+                    "0.0.0.0:0"
+                } else {
+                    "[::]:0"
+                })
+                .await?;
+                socket.connect(address).await?;
+                Ok(OutboundUdpSession::Direct(Arc::new(socket)))
+            }
+        }
+    }
+
     pub async fn connect(&self, node: &NodeConfig, destination: Address) -> Result<SsStream> {
         let server = server(node)?;
         timeout(self.timeout, async {
@@ -90,6 +167,52 @@ impl SsClient {
             control,
             replay: HashMap::new(),
         })
+    }
+}
+
+/// A DIRECT association is a connected socket, so only the selected endpoint
+/// can send replies. SS associations additionally authenticate replay metadata.
+pub(super) enum OutboundUdpSession {
+    Proxy(SsUdpSession),
+    Direct(Arc<tokio::net::UdpSocket>),
+}
+impl OutboundUdpSession {
+    pub async fn send(&mut self, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::Proxy(session) => session.send(payload).await,
+            Self::Direct(socket) => {
+                socket.send(payload).await?;
+                Ok(())
+            }
+        }
+    }
+    pub fn receiver(&self) -> OutboundUdpReceiver {
+        match self {
+            Self::Proxy(session) => OutboundUdpReceiver::Proxy(session.receiver()),
+            Self::Direct(socket) => OutboundUdpReceiver::Direct(socket.clone()),
+        }
+    }
+    pub fn accept_response(&mut self, control: &Option<UdpSocketControlData>) -> bool {
+        match (self, control) {
+            (Self::Proxy(session), Some(control)) => session.accept_response(control),
+            (Self::Direct(_), None) => true,
+            _ => false,
+        }
+    }
+}
+pub(super) enum OutboundUdpReceiver {
+    Proxy(SsUdpReceiver),
+    Direct(Arc<tokio::net::UdpSocket>),
+}
+impl OutboundUdpReceiver {
+    pub async fn recv(&self, buffer: &mut [u8]) -> Result<(usize, Option<UdpSocketControlData>)> {
+        match self {
+            Self::Proxy(receiver) => {
+                let (length, control) = receiver.recv(buffer).await?;
+                Ok((length, Some(control)))
+            }
+            Self::Direct(socket) => Ok((socket.recv(buffer).await?, None)),
+        }
     }
 }
 

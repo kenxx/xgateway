@@ -155,7 +155,7 @@ async fn existing_tcp_retains_node_after_atomic_group_replacement() {
         .unwrap();
     let ss = SsClient::default();
     let mut connection = ss
-        .connect(&selected.node, destination.into())
+        .connect(selected.node.node().unwrap(), destination.into())
         .await
         .unwrap();
     connection.write_all(b"before").await.unwrap();
@@ -176,7 +176,7 @@ async fn existing_tcp_retains_node_after_atomic_group_replacement() {
         .select("proxy", transport_client(), destination)
         .unwrap();
     let mut connection2 = ss
-        .connect(&selected.node, destination.into())
+        .connect(selected.node.node().unwrap(), destination.into())
         .await
         .unwrap();
     connection2.write_all(b"new!!!").await.unwrap();

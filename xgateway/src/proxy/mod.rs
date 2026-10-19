@@ -6,18 +6,20 @@ mod traffic;
 mod transparent;
 mod transport;
 
-pub use client::{SsClient, SsStream, SsUdpSession};
+pub use client::{RejectedTarget, SsClient, SsStream, SsUdpSession, is_rejected_target};
 pub use sessions::{
     AttributedSessionCountersSnapshot, BatchReservation, FlowControl, FlowIdentity,
     SessionAttribution, SessionCountersSnapshot, SessionLookupError, SessionProtocol,
     SessionRegistry, SessionScan, SessionSnapshot, SessionState, TerminationResult, UnmanagedFlows,
-    node_definition_id,
+    node_definition_id, resolved_target_definition_id,
 };
 use sessions::{SessionHandle, SessionTask};
 pub use traffic::{TrafficSnapshot, traffic_snapshot};
 pub use transport::{ProxyDnsTransport, ProxyDownloader, SsHealthProbe};
 
-use crate::{config::NodeConfig, group::GroupManager};
+#[cfg(test)]
+use crate::config::NodeConfig;
+use crate::group::{GroupManager, ResolvedTarget};
 use anyhow::{Result, bail};
 use std::{
     collections::HashMap,
@@ -42,9 +44,21 @@ const MAX_TCP_CONNECTIONS: usize = 16_384;
 /// Capturing both objects keeps passive health reports attached to the same
 /// generation that selected the node, including during deleted-group draining.
 pub struct SelectedNode {
-    pub node: Arc<NodeConfig>,
+    pub node: ResolvedTarget,
     pub groups: Arc<GroupManager>,
     pub attribution: SessionAttribution,
+}
+impl SelectedNode {
+    fn passive_success(&self) {
+        if let Some(node) = self.node.node() {
+            self.groups.passive_success(&node.name);
+        }
+    }
+    fn passive_failure(&self) {
+        if let Some(node) = self.node.node() {
+            self.groups.passive_failure(&node.name);
+        }
+    }
 }
 pub trait NodeSelector: Send + Sync {
     fn udp_idle(&self) -> Option<Duration> {
@@ -106,7 +120,7 @@ pub trait NodeSelector: Send + Sync {
 }
 
 /// Convenient selector for a static group table. Runtime implementations can
-/// atomically load a replacement table and supply a DNS domain to select_node.
+/// atomically load a replacement table and supply a DNS domain to select_target.
 pub struct StaticSelector(pub Arc<GroupManager>);
 impl NodeSelector for StaticSelector {
     fn select_hostname_preview(
@@ -131,7 +145,7 @@ impl NodeSelector for StaticSelector {
             bail!("IPv4 proxy selection required")
         };
         Ok(SelectedNode {
-            node: self.0.select_node(group, client, destination, None)?,
+            node: self.0.select_target(group, client, destination, None)?,
             groups: self.0.clone(),
             attribution: SessionAttribution::default(),
         })
@@ -157,7 +171,7 @@ impl NodeSelector for StaticSelector {
         Ok(SelectedNode {
             node: self
                 .0
-                .select_node(group, client, Ipv4Addr::UNSPECIFIED, Some(hostname))?,
+                .select_target(group, client, Ipv4Addr::UNSPECIFIED, Some(hostname))?,
             groups: self.0.clone(),
             attribution: SessionAttribution::default(),
         })
@@ -270,14 +284,14 @@ impl ProxyServer {
                         Ok(selected) => selected,
                         Err(error) => {tracing::warn!(group=%self.group,%error,"cannot select TCP node"); continue}
                     };
-                    let owner = match self.registry.register(SessionProtocol::Tcp, client, destination, self.target,
+                    let owner = match self.registry.register_target(SessionProtocol::Tcp, client, destination, self.target,
                         &self.group, &selected.node, selected.attribution.clone(), self.flow_control.clone()) {
                         Ok(owner) => owner,
                         Err(error) => {tracing::warn!(%error, "cannot register TCP proxy session"); continue}
                     };
                     let handle = owner.handle();
                     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
-                    let traffic = Traffic::selected(&self.group, &selected.node.name);
+                    let traffic = Traffic::selected(&self.group, selected.node.name());
                     let ss = self.ss.clone();
                     let session=SessionTask::new(owner,tcp_session(stream, destination, selected, ss, traffic, handle));
                     tcp_tasks.spawn(async move {
@@ -316,13 +330,13 @@ async fn tcp_session(
     // Cancellation drops the downstream with linger zero, attempting an RST.
     // A normally completed relay restores the default close behavior.
     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
-    let upstream = match ss.connect(&selected.node, destination.into()).await {
+    let upstream = match ss.connect_target(&selected.node, destination.into()).await {
         Ok(upstream) => {
-            selected.groups.passive_success(&selected.node.name);
+            selected.passive_success();
             upstream
         }
         Err(error) => {
-            selected.groups.passive_failure(&selected.node.name);
+            selected.passive_failure();
             handle.begin_closing();
             return Err(error);
         }
@@ -430,7 +444,7 @@ fn dispatch_udp_managed(
         }
     };
     let owner = if let Some(registry) = registry {
-        match registry.register(
+        match registry.register_target(
             SessionProtocol::Udp,
             key.0,
             key.1,
@@ -450,7 +464,7 @@ fn dispatch_udp_managed(
         None
     };
     let handle = owner.as_ref().map(|owner| owner.handle());
-    let traffic = Traffic::selected(group, &selected.node.name);
+    let traffic = Traffic::selected(group, selected.node.name());
     let (sender, receiver) = mpsc::channel(128);
     let _ = sender.try_send(packet.packet);
     let last_client = Arc::new(Mutex::new(Instant::now()));
@@ -505,10 +519,32 @@ async fn udp_session(
     last_client: Arc<Mutex<Instant>>,
     handle: Option<SessionHandle>,
 ) -> Result<()> {
-    let mut session = match ss.udp(&selected.node, key.1.into()).await {
+    if matches!(selected.node, ResolvedTarget::Reject) {
+        // Keep the decision for this UDP flow until its normal idle deadline.
+        // Reselecting after each rejected datagram would let load balancing
+        // bypass REJECT on the following packet. No upstream socket is opened.
+        let mut config_poll = interval(Duration::from_secs(1));
+        loop {
+            let deadline = *last_client.lock().unwrap() + udp_idle(&*selector, idle);
+            if Instant::now() >= deadline {
+                break;
+            }
+            tokio::select! {
+                _ = sleep_until(deadline) => {},
+                _ = config_poll.tick() => {},
+                packet = incoming.recv() => {
+                    if packet.is_none() || handle.as_ref().is_some_and(|handle| !handle.accepting()) {
+                        break;
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+    let mut session = match ss.udp_target(&selected.node, key.1.into()).await {
         Ok(session) => session,
         Err(error) => {
-            selected.groups.passive_failure(&selected.node.name);
+            selected.passive_failure();
             return Err(error);
         }
     };
@@ -535,7 +571,7 @@ async fn udp_session(
             packet = incoming.recv() => {
                 let Some(packet) = packet else {break};
                 if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
-                if let Err(error) = session.send(&packet).await {selected.groups.passive_failure(&selected.node.name); return Err(error)}
+                if let Err(error) = session.send(&packet).await {selected.passive_failure(); return Err(error)}
                 traffic.record_upload(packet.len());
                 if let Some(handle) = &handle { handle.upload(packet.len()); }
             },
@@ -543,7 +579,7 @@ async fn udp_session(
                 let (length, control) = response?;
                 if !session.accept_response(&control) {continue}
                 if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
-                selected.groups.passive_success(&selected.node.name);
+                selected.passive_success();
                 replies.send(key.1, key.0, &buffer[..length]).await?;
                 traffic.record_download(length);
                 if let Some(handle) = &handle { handle.download(length); }

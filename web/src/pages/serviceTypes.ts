@@ -1,4 +1,4 @@
-import type { Meta } from '../api/types';
+import type { DnsDiagnostic, Meta, NodePreview } from '../api/types';
 
 export type Target = { type: string; name?: string | null };
 
@@ -97,17 +97,11 @@ export type RulePreview = {
   blocking_rules?: number[];
   effective_source?: string;
   post_decision_action?: string;
-  node_preview?: {
-    status: string;
-    node: string | null;
-    candidates: string[];
-    missing_inputs: string[];
-    reason: string | null;
-  };
+  node_preview?: NodePreview;
   trace?: { group: string; type: string; member?: string; strategy?: string }[];
   answers?: RulePreview[];
   truncated?: boolean;
-  diagnostic?: unknown;
+  diagnostic?: DnsDiagnostic;
 };
 
 export type RuleProvider = {

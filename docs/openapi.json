@@ -746,7 +746,8 @@
                 "enum": [
                   "node_selection_failed",
                   "transport_failed",
-                  "diagnostic_cancelled"
+                  "diagnostic_cancelled",
+                  "target_rejected"
                 ]
               },
               {
@@ -2049,6 +2050,16 @@
               "not_applicable"
             ]
           },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "trace": {
             "items": {
               "type": "object"
@@ -2059,6 +2070,7 @@
         "required": [
           "status",
           "node",
+          "target",
           "candidates",
           "missing_inputs",
           "reason",
@@ -2488,6 +2500,26 @@
         "required": [
           "candidate_id",
           "expected_generation"
+        ],
+        "type": "object"
+      },
+      "ResolvedTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "node",
+              "direct",
+              "reject"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "name"
         ],
         "type": "object"
       },

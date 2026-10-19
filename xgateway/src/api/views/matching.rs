@@ -156,12 +156,19 @@ impl ReadView {
                 )
         };
         let node_preview = if incomplete || post_action == "assign_dns_listener" {
-            json!({"status":"not_applicable","node":null,"candidates":[],"missing_inputs":[],"reason":null,"trace":[]})
+            json!({"status":"not_applicable","node":null,"target":null,"candidates":[],"missing_inputs":[],"reason":null,"trace":[]})
         } else if let Some(name) = self.targets.get(&decision.target) {
             let effective_domain = domain.or_else(|| mapping["domain"].as_str());
             self.preview_node(name, query.client_ip, query.ip, effective_domain)
+        } else if decision.target <= 1 {
+            let name = if decision.target == 0 {
+                "DIRECT"
+            } else {
+                "REJECT"
+            };
+            json!({"status":"not_applicable","node":null,"target":{"type":if decision.target == 0 {"direct"}else{"reject"},"name":name},"candidates":[name],"missing_inputs":[],"reason":null,"trace":[]})
         } else {
-            json!({"status":"not_applicable","node":null,"candidates":[],"missing_inputs":[],"reason":null,"trace":[]})
+            json!({"status":"not_applicable","node":null,"target":null,"candidates":[],"missing_inputs":[],"reason":null,"trace":[]})
         };
         Ok(with_meta(
             json!({"config_generation":self.meta.config_generation,"control_revision":self.meta.control_revision.to_string(),

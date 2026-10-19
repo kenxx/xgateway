@@ -210,7 +210,9 @@ impl Config {
             }
             let mut members = BTreeSet::new();
             for m in group.kind.members() {
-                if !names.contains(m) || !members.insert(m) {
+                if (!matches!(m.as_str(), "DIRECT" | "REJECT") && !names.contains(m))
+                    || !members.insert(m)
+                {
                     bail!("group {} has unknown or duplicate member {m}", group.name)
                 }
             }
@@ -241,6 +243,11 @@ impl Config {
 
     fn validate_services(&self) -> Result<()> {
         let targets: BTreeSet<_> = self.groups.iter().map(|g| g.name.as_str()).collect();
+        let groups: BTreeMap<_, _> = self
+            .groups
+            .iter()
+            .map(|group| (group.name.as_str(), group))
+            .collect();
         let valid_via = |via: &str| via == "DIRECT" || targets.contains(via);
         let mut upstreams = BTreeSet::new();
         for upstream in &self.dns.upstreams {
@@ -250,7 +257,10 @@ impl Config {
             {
                 bail!("invalid DNS upstream")
             }
-            upstream.validate_servers()?;
+            // A selectable or nested group can switch to DIRECT at runtime.
+            // Require numeric bootstrap destinations before accepting such a
+            // configuration, rather than falling back to the host resolver.
+            upstream.validate_servers_with_direct(can_resolve_direct(&upstream.via, &groups))?;
         }
         if !upstreams.contains(self.dns.default_upstream.as_str())
             || self
@@ -367,6 +377,10 @@ impl Config {
 impl DnsUpstream {
     /// Validate all configured endpoints before publishing a DNS snapshot.
     pub fn validate_servers(&self) -> Result<()> {
+        self.validate_servers_with_direct(self.via == "DIRECT")
+    }
+
+    fn validate_servers_with_direct(&self, may_use_direct: bool) -> Result<()> {
         if self.servers.is_empty() {
             bail!("DNS upstream {} has no servers", self.name);
         }
@@ -391,12 +405,12 @@ impl DnsUpstream {
                     endpoint.host
                 );
             }
-            if self.via == "DIRECT"
+            if may_use_direct
                 && endpoint.socket_addr().is_none()
                 && self.bootstrap_ips(&endpoint.host).is_none()
             {
                 bail!(
-                    "DIRECT DNS upstream {} needs bootstrap addresses for {}",
+                    "DNS upstream {} can use DIRECT and needs bootstrap addresses for {}",
                     self.name,
                     endpoint.host
                 );
@@ -412,4 +426,20 @@ impl DnsUpstream {
                 .then_some(addresses.as_slice())
         })
     }
+}
+
+fn can_resolve_direct(name: &str, groups: &BTreeMap<&str, &GroupConfig>) -> bool {
+    let mut pending = vec![name];
+    let mut visited = BTreeSet::new();
+    while let Some(member) = pending.pop() {
+        if member == "DIRECT" {
+            return true;
+        }
+        if visited.insert(member)
+            && let Some(group) = groups.get(member)
+        {
+            pending.extend(group.kind.members().iter().map(String::as_str));
+        }
+    }
+    false
 }

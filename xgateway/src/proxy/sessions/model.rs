@@ -1,5 +1,5 @@
 //! Immutable session attribution and public query/result types.
-use crate::config::NodeConfig;
+use crate::{config::NodeConfig, group::ResolvedTarget};
 use serde::Serialize;
 use std::{hash::BuildHasher, net::SocketAddr, sync::LazyLock};
 
@@ -46,6 +46,15 @@ pub fn node_definition_id(node: &NodeConfig) -> String {
         &node.password,
     );
     format!("ndef_{:016x}", KEY.hash_one(data))
+}
+
+/// Builtin choices have stable identities without inventing an SS definition.
+pub fn resolved_target_definition_id(target: &ResolvedTarget) -> String {
+    match target {
+        ResolvedTarget::Direct => "builtin:DIRECT".into(),
+        ResolvedTarget::Reject => "builtin:REJECT".into(),
+        ResolvedTarget::Proxy(node) => node_definition_id(node),
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]

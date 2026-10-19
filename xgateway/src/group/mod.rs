@@ -1,5 +1,5 @@
-//! Proxy group selection and shared node health. Selection is performed only
-//! when opening a connection; the returned `Arc` belongs to that connection.
+//! Proxy group selection and shared target health. Selection is performed only
+//! when opening a connection; a proxy target's `Arc` belongs to that connection.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,14 +21,69 @@ use crate::{
 
 const RING_REPLICAS: usize = 128;
 
-/// The transport supplies SS2022 HTTP first-byte measurements. Nodes shared by
-/// multiple groups are probed once, at the shortest configured interval.
+/// The terminal result of resolving a group, including its nested groups.
+/// Builtins are decisions, rather than synthetic Shadowsocks node definitions.
+#[derive(Clone, Debug)]
+pub enum ResolvedTarget {
+    Direct,
+    Reject,
+    Proxy(Arc<NodeConfig>),
+}
+
+impl ResolvedTarget {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Direct => "DIRECT",
+            Self::Reject => "REJECT",
+            Self::Proxy(node) => &node.name,
+        }
+    }
+
+    pub fn node(&self) -> Option<&Arc<NodeConfig>> {
+        match self {
+            Self::Proxy(node) => Some(node),
+            Self::Direct | Self::Reject => None,
+        }
+    }
+
+    /// Probe results belong to the captured immutable node definition. Builtin
+    /// definitions never change, while replacing an SS node invalidates it.
+    pub fn same_definition(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Direct, Self::Direct) | (Self::Reject, Self::Reject) => true,
+            (Self::Proxy(left), Self::Proxy(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+}
+
+/// The transport supplies HTTP first-byte measurements over SS2022 or a direct
+/// connection. Shared targets are probed once, at the shortest interval.
 pub trait HealthProbe: Send + Sync {
     fn probe<'a>(
         &'a self,
         node: Arc<NodeConfig>,
         url: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>>;
+
+    fn probe_direct<'a>(
+        &'a self,
+        _url: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
+        Box::pin(async { bail!("direct health probes are unsupported by this transport") })
+    }
+
+    fn probe_target<'a>(
+        &'a self,
+        target: ResolvedTarget,
+        url: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
+        match target {
+            ResolvedTarget::Direct => self.probe_direct(url),
+            ResolvedTarget::Reject => Box::pin(async { bail!("REJECT has no health probe") }),
+            ResolvedTarget::Proxy(node) => self.probe(node, url),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -184,9 +239,23 @@ impl GroupManager {
         destination: Ipv4Addr,
         domain: Option<&str>,
     ) -> Result<Arc<NodeConfig>> {
-        self.select_node_at(group, client, destination, domain, Instant::now())
+        match self.select_target(group, client, destination, domain)? {
+            ResolvedTarget::Proxy(node) => Ok(node),
+            target => bail!("group resolved to builtin target {}", target.name()),
+        }
     }
 
+    pub fn select_target(
+        &self,
+        group: &str,
+        client: Ipv4Addr,
+        destination: Ipv4Addr,
+        domain: Option<&str>,
+    ) -> Result<ResolvedTarget> {
+        self.select_target_at(group, client, destination, domain, Instant::now())
+    }
+
+    #[cfg(test)]
     fn select_node_at(
         &self,
         group: &str,
@@ -195,13 +264,27 @@ impl GroupManager {
         domain: Option<&str>,
         now: Instant,
     ) -> Result<Arc<NodeConfig>> {
+        match self.select_target_at(group, client, destination, domain, now)? {
+            ResolvedTarget::Proxy(node) => Ok(node),
+            target => bail!("group resolved to builtin target {}", target.name()),
+        }
+    }
+
+    fn select_target_at(
+        &self,
+        group: &str,
+        client: Ipv4Addr,
+        destination: Ipv4Addr,
+        domain: Option<&str>,
+        now: Instant,
+    ) -> Result<ResolvedTarget> {
         let mut inner = self.inner.lock().expect("group state mutex poisoned");
         if !inner.groups.contains_key(group) {
             bail!("unknown proxy group {group:?}");
         }
         let key = connection_hash(client, destination, domain);
         resolve(&mut inner, group, key, now, true, &self.options)
-            .with_context(|| format!("no usable node in proxy group {group:?}"))
+            .with_context(|| format!("no usable target in proxy group {group:?}"))
     }
 
     /// A valid explicit API override survives changes to the YAML default.
@@ -231,6 +314,7 @@ impl GroupManager {
                 }
             }
         }
+        preserve_direct_health(&current, &mut replacement, false);
         // Preserve counters and auto decisions made during the SQLite await.
         preserve_group_state(&current, &mut replacement);
         *current = replacement;
@@ -258,6 +342,7 @@ impl GroupManager {
                 }
             }
         }
+        preserve_direct_health(&current, &mut replacement, true);
         Ok(Self {
             inner: Mutex::new(replacement),
             reload_lock: tokio::sync::Mutex::new(()),
@@ -362,11 +447,21 @@ impl GroupManager {
 
     /// Capture probe definitions without advancing any load-balancer cursor.
     pub fn probe_nodes(&self, group: &str) -> Result<Vec<(Arc<NodeConfig>, String)>> {
+        Ok(self
+            .probe_targets(group)?
+            .into_iter()
+            .filter_map(|(target, url)| target.node().cloned().map(|node| (node, url)))
+            .collect())
+    }
+
+    /// REJECT is a successful terminal policy decision and has no transport to
+    /// measure. DIRECT participates in the same shared probe state as nodes.
+    pub fn probe_targets(&self, group: &str) -> Result<Vec<(ResolvedTarget, String)>> {
         let inner = self.inner.lock().expect("group state mutex poisoned");
         if !inner.groups.contains_key(group) {
             bail!("unknown proxy group");
         }
-        let mut names: Vec<_> = leaf_nodes(group, &inner.groups, &inner.nodes)
+        let mut names: Vec<_> = leaf_targets(group, &inner.groups, &inner.nodes)
             .into_iter()
             .collect();
         names.sort();
@@ -377,19 +472,30 @@ impl GroupManager {
                     || "http://www.gstatic.com/generate_204".to_owned(),
                     |schedule| schedule.url.clone(),
                 );
-                (inner.nodes[&name].clone(), url)
+                (
+                    probe_target(&inner, &name).expect("validated probe target"),
+                    url,
+                )
             })
             .collect())
     }
 
     pub fn node_for_probe(&self, name: &str) -> Result<(Arc<NodeConfig>, String)> {
+        let (target, url) = self.target_for_probe(name)?;
+        match target {
+            ResolvedTarget::Proxy(node) => Ok((node, url)),
+            target => bail!("{} is a builtin, rather than a proxy node", target.name()),
+        }
+    }
+
+    pub fn target_for_probe(&self, name: &str) -> Result<(ResolvedTarget, String)> {
         let inner = self.inner.lock().expect("group state mutex poisoned");
-        let node = inner.nodes.get(name).context("unknown proxy node")?.clone();
+        let target = probe_target(&inner, name).context("unknown or unprobeable target")?;
         let url = inner.schedules.get(name).map_or_else(
             || "http://www.gstatic.com/generate_204".to_owned(),
             |schedule| schedule.url.clone(),
         );
-        Ok((node, url))
+        Ok((target, url))
     }
 
     pub fn node_health(&self) -> HashMap<String, NodeHealth> {
@@ -442,7 +548,7 @@ impl GroupManager {
         self.probe_result_at(&mut inner, node, result, Instant::now());
     }
 
-    /// One shared scheduler measures each physical node once. Shutdown cancels
+    /// One shared scheduler measures each transport target once. Shutdown cancels
     /// pending measurements and clears their in-flight flags for later restart.
     pub async fn run_health_checks(
         self: Arc<Self>,
@@ -461,20 +567,20 @@ impl GroupManager {
                     if changed.is_err() || *shutdown.borrow() { break; }
                 }
                 _ = tick.tick() => {
-                    for (node, url) in self.due_probes(Instant::now()) {
+                    for (target, url) in self.due_targets(Instant::now()) {
                         let probe = probe.clone();
                         let timeout = self.options.probe_timeout;
                         pending.push(async move {
-                            let result = tokio::time::timeout(timeout, probe.probe(node.clone(), &url))
-                                .await.context("node health probe timed out").and_then(|result| result);
-                            (node, result)
+                            let result = tokio::time::timeout(timeout, probe.probe_target(target.clone(), &url))
+                                .await.context("target health probe timed out").and_then(|result| result);
+                            (target, result)
                         });
                     }
                 }
-                Some((node, result)) = pending.next(), if !pending.is_empty() => {
+                Some((target, result)) = pending.next(), if !pending.is_empty() => {
                     let mut inner = self.inner.lock().expect("group state mutex poisoned");
-                    if inner.nodes.get(&node.name).is_some_and(|live| Arc::ptr_eq(live, &node)) {
-                        self.probe_result_at(&mut inner, &node.name, result, Instant::now());
+                    if probe_target(&inner, target.name()).is_some_and(|live| live.same_definition(&target)) {
+                        self.probe_result_at(&mut inner, target.name(), result, Instant::now());
                     }
                 }
             }
@@ -487,7 +593,15 @@ impl GroupManager {
         }
     }
 
+    #[cfg(test)]
     fn due_probes(&self, now: Instant) -> Vec<(Arc<NodeConfig>, String)> {
+        self.due_targets(now)
+            .into_iter()
+            .filter_map(|(target, url)| target.node().cloned().map(|node| (node, url)))
+            .collect()
+    }
+
+    fn due_targets(&self, now: Instant) -> Vec<(ResolvedTarget, String)> {
         let mut inner = self.inner.lock().expect("group state mutex poisoned");
         let mut due = Vec::new();
         let schedules = inner.schedules.clone();
@@ -497,7 +611,10 @@ impl GroupManager {
                 && health.next_probe <= now
             {
                 health.in_flight = true;
-                due.push((inner.nodes[&name].clone(), schedule.url));
+                due.push((
+                    probe_target(&inner, &name).expect("validated probe target"),
+                    schedule.url,
+                ));
             }
         }
         due
@@ -576,6 +693,7 @@ fn build_inner(
     let mut node_map = HashMap::new();
     for node in nodes {
         if node.name.is_empty()
+            || matches!(node.name.as_str(), "DIRECT" | "REJECT")
             || node_map
                 .insert(node.name.clone(), Arc::new(node.clone()))
                 .is_some()
@@ -586,6 +704,7 @@ fn build_inner(
     let mut group_map = HashMap::new();
     for group in groups {
         if group.name.is_empty()
+            || matches!(group.name.as_str(), "DIRECT" | "REJECT")
             || node_map.contains_key(&group.name)
             || group_map
                 .insert(group.name.clone(), group.clone())
@@ -622,7 +741,10 @@ fn build_inner(
     }
     for group in groups {
         for member in members(&group.kind) {
-            if !node_map.contains_key(member) && !group_map.contains_key(member) {
+            if !matches!(member.as_str(), "DIRECT" | "REJECT")
+                && !node_map.contains_key(member)
+                && !group_map.contains_key(member)
+            {
                 bail!("unknown member {member:?} in group {:?}", group.name);
             }
         }
@@ -631,10 +753,16 @@ fn build_inner(
     for group in groups {
         check_cycle(&group.name, &group_map, &mut Vec::new(), &mut complete)?;
     }
-    let health = node_map
+    let mut health: HashMap<_, _> = node_map
         .keys()
         .map(|name| (name.clone(), HealthState::new(now)))
         .collect();
+    if groups
+        .iter()
+        .any(|group| members(&group.kind).iter().any(|member| member == "DIRECT"))
+    {
+        health.insert("DIRECT".to_owned(), HealthState::new(now));
+    }
     let mut group_states = HashMap::new();
     let mut schedules = HashMap::<String, ProbeSchedule>::new();
     for group in groups {
@@ -660,8 +788,8 @@ fn build_inner(
             },
         );
         if let Some(schedule) = schedule(&group.kind) {
-            for node in leaf_nodes(&group.name, &group_map, &node_map) {
-                let entry = schedules.entry(node).or_insert_with(|| schedule.clone());
+            for target in leaf_targets(&group.name, &group_map, &node_map) {
+                let entry = schedules.entry(target).or_insert_with(|| schedule.clone());
                 if schedule.interval < entry.interval {
                     *entry = schedule.clone();
                 }
@@ -675,6 +803,26 @@ fn build_inner(
         health,
         schedules,
     })
+}
+
+fn preserve_direct_health(current: &Inner, replacement: &mut Inner, clear_in_flight: bool) {
+    if replacement.health.contains_key("DIRECT")
+        && let Some(health) = current.health.get("DIRECT")
+    {
+        let mut health = health.clone();
+        if clear_in_flight {
+            health.in_flight = false;
+        }
+        replacement.health.insert("DIRECT".to_owned(), health);
+    }
+}
+
+fn probe_target(inner: &Inner, name: &str) -> Option<ResolvedTarget> {
+    if name == "DIRECT" && inner.health.contains_key("DIRECT") {
+        Some(ResolvedTarget::Direct)
+    } else {
+        inner.nodes.get(name).cloned().map(ResolvedTarget::Proxy)
+    }
 }
 
 fn preserve_group_state(current: &Inner, replacement: &mut Inner) {
@@ -803,7 +951,7 @@ fn check_cycle(
     Ok(())
 }
 
-fn leaf_nodes(
+fn leaf_targets(
     name: &str,
     groups: &HashMap<String, GroupConfig>,
     nodes: &HashMap<String, Arc<NodeConfig>>,
@@ -815,7 +963,7 @@ fn leaf_nodes(
         if !visited.insert(member) {
             continue;
         }
-        if nodes.contains_key(member) {
+        if member == "DIRECT" || nodes.contains_key(member) {
             result.insert(member.to_owned());
         } else if let Some(group) = groups.get(member) {
             stack.extend(members(&group.kind).iter().map(String::as_str));
@@ -831,10 +979,67 @@ fn resolve(
     now: Instant,
     consume: bool,
     options: &HealthOptions,
-) -> Result<Arc<NodeConfig>> {
+) -> Result<ResolvedTarget> {
+    // Health and definitions remain fixed under the manager mutex. Cache both
+    // available and unavailable pure resolutions so shared subgroups in a DAG
+    // are visited once. Committing visits only the selected acyclic path; its
+    // ancestor state changes cannot invalidate a descendant's cached peek.
+    let mut peeks = HashMap::new();
+    resolve_with_peeks(inner, name, key, now, consume, options, &mut peeks)
+}
+
+type PeekCache = HashMap<String, std::result::Result<ResolvedTarget, String>>;
+
+fn resolve_with_peeks(
+    inner: &mut Inner,
+    name: &str,
+    key: u64,
+    now: Instant,
+    consume: bool,
+    options: &HealthOptions,
+    peeks: &mut PeekCache,
+) -> Result<ResolvedTarget> {
+    if !consume && let Some(result) = peeks.get(name) {
+        return result.clone().map_err(anyhow::Error::msg);
+    }
+    let result = resolve_uncached(inner, name, key, now, consume, options, peeks);
+    if !consume {
+        peeks.insert(
+            name.to_owned(),
+            result
+                .as_ref()
+                .cloned()
+                .map_err(|error| format!("{error:#}")),
+        );
+    }
+    result
+}
+
+fn resolve_uncached(
+    inner: &mut Inner,
+    name: &str,
+    key: u64,
+    now: Instant,
+    consume: bool,
+    options: &HealthOptions,
+    peeks: &mut PeekCache,
+) -> Result<ResolvedTarget> {
+    if name == "REJECT" {
+        return Ok(ResolvedTarget::Reject);
+    }
+    if name == "DIRECT" {
+        if inner
+            .health
+            .get(name)
+            .is_some_and(|health| health.value.available)
+        {
+            return Ok(ResolvedTarget::Direct);
+        }
+        bail!("DIRECT is unavailable");
+    }
     if let Some(node) = inner.nodes.get(name) {
         if inner.health[name].value.available {
-            return Ok(node.clone());
+            return Ok(ResolvedTarget::Proxy(node.clone()));
         }
         bail!("node {name:?} is unavailable");
     }
@@ -850,20 +1055,22 @@ fn resolve(
                 .selected
                 .clone()
                 .expect("validated select default");
-            resolve(inner, &selected, key, now, consume, options)
+            resolve_with_peeks(inner, &selected, key, now, consume, options, peeks)
         }
         GroupKind::Fallback { members, .. } => {
             for member in members {
-                if let Ok(node) = resolve(inner, &member, key, now, false, options) {
+                if let Ok(target) =
+                    resolve_with_peeks(inner, &member, key, now, false, options, peeks)
+                {
                     if consume {
                         inner
                             .group_states
                             .get_mut(name)
                             .expect("group state")
                             .selected = Some(member.clone());
-                        return resolve(inner, &member, key, now, true, options);
+                        return resolve_with_peeks(inner, &member, key, now, true, options, peeks);
                     }
-                    return Ok(node);
+                    return Ok(target);
                 }
             }
             bail!("all fallback members are unavailable");
@@ -873,43 +1080,55 @@ fn resolve(
         } => {
             let mut candidates = Vec::new();
             for member in members {
-                if let Ok(node) = resolve(inner, &member, key, now, false, options) {
-                    let latency = inner.health[&node.name]
-                        .value
-                        .latency
+                if let Ok(target) =
+                    resolve_with_peeks(inner, &member, key, now, false, options, peeks)
+                {
+                    let rejected = matches!(target, ResolvedTarget::Reject);
+                    let latency = inner
+                        .health
+                        .get(target.name())
+                        .and_then(|health| health.value.latency)
                         .unwrap_or(Duration::MAX);
-                    candidates.push((member, latency));
+                    candidates.push((member, rejected, latency, target));
                 }
             }
-            let (best, best_latency) = candidates
+            let best = candidates
                 .iter()
-                .min_by_key(|(_, latency)| *latency)
+                .min_by_key(|(_, rejected, latency, _)| (*rejected, *latency))
                 .context("all auto members are unavailable")?;
             let state = &inner.group_states[name];
-            let current = state
-                .selected
-                .as_ref()
-                .and_then(|selected| candidates.iter().find(|(member, _)| member == selected));
+            let current = state.selected.as_ref().and_then(|selected| {
+                candidates
+                    .iter()
+                    .find(|(member, _, _, _)| member == selected)
+            });
             let selected = match current {
-                None => best.clone(),
-                Some((current, _)) if current == best => current.clone(),
-                Some((_, latency))
-                    if now.saturating_duration_since(state.switched_at)
-                        >= options.minimum_dwell
-                        && latency.saturating_sub(*best_latency) > tolerance =>
+                None => best,
+                Some(current) if current.0 == best.0 => current,
+                // REJECT is a last resort, rather than a failed node or an
+                // unmeasured low-latency transport. Recover immediately when
+                // any real transport becomes available again.
+                Some(current) if current.1 && !best.1 => best,
+                Some(current)
+                    if current.1 == best.1
+                        && now.saturating_duration_since(state.switched_at)
+                            >= options.minimum_dwell
+                        && current.2.saturating_sub(best.2) > tolerance =>
                 {
-                    best.clone()
+                    best
                 }
-                Some((current, _)) => current.clone(),
+                Some(current) => current,
             };
-            if consume {
-                let state = inner.group_states.get_mut(name).expect("group state");
-                if state.selected.as_ref() != Some(&selected) {
-                    state.selected = Some(selected.clone());
-                    state.switched_at = now;
-                }
+            if !consume {
+                return Ok(selected.3.clone());
             }
-            resolve(inner, &selected, key, now, consume, options)
+            let selected = selected.0.clone();
+            let state = inner.group_states.get_mut(name).expect("group state");
+            if state.selected.as_ref() != Some(&selected) {
+                state.selected = Some(selected.clone());
+                state.switched_at = now;
+            }
+            resolve_with_peeks(inner, &selected, key, now, true, options, peeks)
         }
         GroupKind::Lb {
             members,
@@ -920,13 +1139,16 @@ fn resolve(
             for offset in 0..members.len() {
                 let index = (counter as usize % members.len() + offset) % members.len();
                 let member = &members[index];
-                if resolve(inner, member, key, now, false, options).is_ok() {
-                    if consume {
-                        let state = inner.group_states.get_mut(name).expect("group state");
-                        state.round_robin = counter.wrapping_add(offset as u64).wrapping_add(1);
-                        state.selected = Some(member.clone());
+                if let Ok(target) =
+                    resolve_with_peeks(inner, member, key, now, false, options, peeks)
+                {
+                    if !consume {
+                        return Ok(target);
                     }
-                    return resolve(inner, member, key, now, consume, options);
+                    let state = inner.group_states.get_mut(name).expect("group state");
+                    state.round_robin = counter.wrapping_add(offset as u64).wrapping_add(1);
+                    state.selected = Some(member.clone());
+                    return resolve_with_peeks(inner, member, key, now, true, options, peeks);
                 }
             }
             bail!("all round-robin members are unavailable");
@@ -941,16 +1163,18 @@ fn resolve(
             for offset in 0..ring.len() {
                 let member = &ring[(start + offset) % ring.len()].1;
                 if attempted.insert(member.clone())
-                    && resolve(inner, member, key, now, false, options).is_ok()
+                    && let Ok(target) =
+                        resolve_with_peeks(inner, member, key, now, false, options, peeks)
                 {
-                    if consume {
-                        inner
-                            .group_states
-                            .get_mut(name)
-                            .expect("group state")
-                            .selected = Some(member.clone());
+                    if !consume {
+                        return Ok(target);
                     }
-                    return resolve(inner, member, key, now, consume, options);
+                    inner
+                        .group_states
+                        .get_mut(name)
+                        .expect("group state")
+                        .selected = Some(member.clone());
+                    return resolve_with_peeks(inner, member, key, now, true, options, peeks);
                 }
             }
             bail!("all consistent-hashing members are unavailable");

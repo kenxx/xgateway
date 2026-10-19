@@ -11,7 +11,7 @@ pub use flow_control::{FlowControl, FlowIdentity, UnmanagedFlows};
 pub use model::{
     AttributedSessionCountersSnapshot, SessionAttribution, SessionCountersSnapshot,
     SessionLookupError, SessionProtocol, SessionScan, SessionSnapshot, SessionState,
-    TerminationResult, node_definition_id,
+    TerminationResult, node_definition_id, resolved_target_definition_id,
 };
 pub(super) use owner::{SessionHandle, SessionOwner, SessionTask};
 pub use termination::BatchReservation;

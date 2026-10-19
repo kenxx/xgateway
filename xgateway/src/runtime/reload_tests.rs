@@ -174,7 +174,7 @@ fn staging_serves_new_groups_before_publication_and_clears_on_rollback() {
             .select("added", client, destination)
             .unwrap()
             .node
-            .name,
+            .name(),
         "jp1"
     );
     assert!(Arc::ptr_eq(&selector.snapshot.load_full(), &live));
@@ -189,7 +189,7 @@ fn staging_serves_new_groups_before_publication_and_clears_on_rollback() {
             .select("added", client, destination)
             .unwrap()
             .node
-            .name,
+            .name(),
         "jp1"
     );
     assert!(selector.staging.load_full().is_none());
@@ -215,8 +215,8 @@ fn hostname_selector_uses_domain_hash_and_preserves_ipv4_scope() {
         let actual = selector
             .select_hostname("lb", client, &domain, 443)
             .unwrap();
-        assert_eq!(actual.node.name, expected.name);
-        chosen.insert(actual.node.name.clone());
+        assert_eq!(actual.node.name(), expected.name);
+        chosen.insert(actual.node.name().to_owned());
     }
     assert_eq!(chosen.len(), 2);
     assert!(

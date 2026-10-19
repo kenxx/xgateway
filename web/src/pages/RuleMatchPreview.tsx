@@ -269,14 +269,18 @@ function PreviewResult({ result }: { result: RulePreview }) {
       )}
       {result.node_preview && (
         <p className="break-words text-xs text-slate-500">
-          节点预览：
-          {result.node_preview.status === 'determined'
-            ? (result.node_preview.node ?? '未知')
-            : result.node_preview.status === 'indeterminate'
-              ? `${result.node_preview.reason === 'round_robin_depends_on_future_sessions' ? '由后续新连接的轮询结果决定' : `需要补充 ${result.node_preview.missing_inputs.map((input) => inputLabels[input] ?? input).join('、') || '连接信息'}`}；候选 ${result.node_preview.candidates.join('、') || '无'}`
-              : result.node_preview.status === 'unavailable'
-                ? '当前没有可用节点'
-                : '无需代理节点'}
+          出口预览：
+          {result.node_preview.target?.type === 'direct'
+            ? 'DIRECT · 直连'
+            : result.node_preview.target?.type === 'reject'
+              ? 'REJECT · 拒绝'
+              : result.node_preview.status === 'determined'
+                ? (result.node_preview.node ?? '未知')
+                : result.node_preview.status === 'indeterminate'
+                  ? `${result.node_preview.reason === 'round_robin_depends_on_future_sessions' || result.node_preview.reason === 'nested_group_depends_on_future_sessions' ? '由后续新连接的分配结果决定' : `需要补充 ${result.node_preview.missing_inputs.map((input) => inputLabels[input] ?? input).join('、') || '连接信息'}`}；候选 ${result.node_preview.candidates.join('、') || '无'}`
+                  : result.node_preview.status === 'unavailable'
+                    ? '当前没有可用出口'
+                    : '无需代理节点'}
         </p>
       )}
       {Boolean(result.trace?.length) && (

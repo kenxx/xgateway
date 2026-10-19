@@ -67,6 +67,23 @@ pub(super) fn populate(view: &mut ReadView, observations: &Observations) {
             );
         }
     }
+    // DIRECT has transport health, but is not a configured SS node and must
+    // never appear in /nodes or receive a synthetic node definition.
+    if let Some((state, next_probe)) = health.get("DIRECT") {
+        view.node_health.insert(
+            "DIRECT".into(),
+            NodeHealthSnapshot {
+                up: state.last_checked_at.map(|_| state.available),
+                latency_ms: state
+                    .latency
+                    .map(|value| value.as_millis().min(u128::from(u64::MAX)) as u64),
+                consecutive_failures: state.consecutive_failures,
+                last_checked_at: state.last_checked_at.map(system_time),
+                next_check_at: Some(system_time(*next_probe)),
+                error: state.last_error.clone(),
+            },
+        );
+    }
     for entry in attributed {
         let node = view
             .node_counters

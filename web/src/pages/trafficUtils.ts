@@ -38,7 +38,8 @@ export const unavailableTermination: Record<string, string> = {
 export interface HealthcheckResult {
   config_generation: number;
   checks: Array<{
-    node: string;
+    node: string | null;
+    target?: { type: 'node' | 'direct' | 'reject'; name: string };
     definition_id: string;
     up: boolean;
     latency_ms: number | null;

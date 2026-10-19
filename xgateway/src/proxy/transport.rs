@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,
 };
 use tokio_rustls::{
@@ -21,7 +21,9 @@ use tokio_rustls::{
     rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
 };
 
-use super::{NodeSelector, SsClient, node_definition_id, transport_client};
+use super::{
+    NodeSelector, RejectedTarget, SsClient, resolved_target_definition_id, transport_client,
+};
 use crate::{
     config::{DnsUpstream, NodeConfig},
     dns::{
@@ -30,7 +32,7 @@ use crate::{
         stream::{BoxDnsIo, DnsStreamPool},
         transport::{DnsDestination, destinations, effective_endpoint, legacy_upstream},
     },
-    group::HealthProbe,
+    group::{HealthProbe, ResolvedTarget},
     providers::{DirectDownloader, DownloadFuture, ProviderDownloader},
 };
 
@@ -82,7 +84,7 @@ impl ProxyDnsTransport {
         server: &str,
         via: &str,
         protocol: &'static str,
-        node: Option<&NodeConfig>,
+        node: Option<&ResolvedTarget>,
         error_code: Option<&'static str>,
     ) -> Option<usize> {
         let trace = self.preview_trace.as_ref()?;
@@ -96,8 +98,8 @@ impl ProxyDnsTransport {
             server: server.into(),
             protocol,
             via: via.into(),
-            node: node.map(|node| node.name.clone()),
-            node_definition_id: node.map(node_definition_id),
+            node: node.map(|node| node.name().to_owned()),
+            node_definition_id: node.map(resolved_target_definition_id),
             status: "failed",
             error_code,
         });
@@ -212,6 +214,32 @@ impl ProxyDnsTransport {
                 } else {
                     None
                 };
+                if matches!(selected.node, ResolvedTarget::Reject) {
+                    if let (Some(trace), Some(index)) = (&self.preview_trace, attempt)
+                        && let Some(attempt) = trace
+                            .lock()
+                            .expect("diagnostic trace lock poisoned")
+                            .attempts
+                            .get_mut(index)
+                    {
+                        attempt.error_code = Some("target_rejected");
+                    }
+                    return Err(RejectedTarget.into());
+                }
+                // A group can resolve to DIRECT, but DNS hostnames still need
+                // explicit bootstrap IPs. Never call the host resolver, which
+                // may point back to this same DNS listener.
+                if matches!(selected.node, ResolvedTarget::Direct)
+                    && matches!(target, DnsDestination::Hostname(..))
+                {
+                    if preview {
+                        self.finish_preview(attempt, false);
+                    }
+                    bail!(
+                        "DIRECT DNS hostname {} requires bootstrap IP addresses",
+                        endpoint.host
+                    );
+                }
                 let destination = match &target {
                     DnsDestination::Socket(address) => Address::SocketAddress(*address),
                     DnsDestination::Hostname(host, port) => {
@@ -220,7 +248,7 @@ impl ProxyDnsTransport {
                 };
                 let result = timeout(self.timeout, async {
                     if endpoint.protocol == DnsProtocol::Udp {
-                        let mut session = self.ss.udp(&selected.node, destination).await?;
+                        let mut session = self.ss.udp_target(&selected.node, destination).await?;
                         session.send(&request).await?;
                         let receiver = session.receiver();
                         let mut answer = vec![0; 65_536];
@@ -240,14 +268,13 @@ impl ProxyDnsTransport {
                         // Group switches/key rotation can never reuse another node's stream.
                         let key = format!(
                             "{via}|{}|{endpoint:?}|{target:?}",
-                            node_definition_id(&selected.node)
+                            resolved_target_definition_id(&selected.node)
                         );
                         self.streams
                             .exchange(key, &endpoint, request.clone(), async {
-                                Ok(
-                                    Box::new(self.ss.connect(&selected.node, destination).await?)
-                                        as BoxDnsIo,
-                                )
+                                Ok(Box::new(
+                                    self.ss.connect_target(&selected.node, destination).await?,
+                                ) as BoxDnsIo)
                             })
                             .await
                     }
@@ -259,8 +286,8 @@ impl ProxyDnsTransport {
                     self.finish_preview(attempt, result.is_ok());
                 } else {
                     match &result {
-                        Ok(_) => selected.groups.passive_success(&selected.node.name),
-                        Err(_) => selected.groups.passive_failure(&selected.node.name),
+                        Ok(_) => selected.passive_success(),
+                        Err(_) => selected.passive_failure(),
                     }
                 }
                 match result {
@@ -349,6 +376,9 @@ impl ProviderDownloader for ProxyDownloader {
             if via == "DIRECT" {
                 return self.direct.download(url, via).await;
             }
+            if via == "REJECT" {
+                return Err(RejectedTarget.into());
+            }
             let mut url = reqwest::Url::parse(url)?;
             timeout(Duration::from_secs(30), async {
                 for _ in 0..10 {
@@ -364,11 +394,11 @@ impl ProviderDownloader for ProxyDownloader {
                     };
                     let io = match http_stream(&self.ss, &selected.node, &url).await {
                         Ok(io) => {
-                            selected.groups.passive_success(&selected.node.name);
+                            selected.passive_success();
                             io
                         }
                         Err(error) => {
-                            selected.groups.passive_failure(&selected.node.name);
+                            selected.passive_failure();
                             return Err(error);
                         }
                     };
@@ -444,12 +474,27 @@ impl HealthProbe for SsHealthProbe {
         node: Arc<NodeConfig>,
         url: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
+        self.probe_route(ResolvedTarget::Proxy(node), url)
+    }
+    fn probe_direct<'a>(
+        &'a self,
+        url: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
+        self.probe_route(ResolvedTarget::Direct, url)
+    }
+}
+impl SsHealthProbe {
+    fn probe_route<'a>(
+        &'a self,
+        target: ResolvedTarget,
+        url: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
         Box::pin(async move {
             let url = reqwest::Url::parse(url)?;
             validate_http_url(&url)?;
             timeout(Duration::from_secs(10), async {
                 let start = Instant::now();
-                let mut stream = http_stream(&self.ss, &node, &url).await?;
+                let mut stream = http_stream(&self.ss, &target, &url).await?;
                 let request = format!(
                     "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
                     request_path(&url),
@@ -485,22 +530,36 @@ impl HealthProbe for SsHealthProbe {
                 Ok(first_byte)
             })
             .await
-            .context("Shadowsocks health probe timed out")?
+            .context("route health probe timed out")?
         })
     }
 }
 
-pub(super) trait HttpIo: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> HttpIo for T {}
-type BoxIo = Box<dyn HttpIo>;
+type BoxIo = super::client::OutboundStream;
 
-async fn http_stream(ss: &SsClient, node: &NodeConfig, url: &reqwest::Url) -> Result<BoxIo> {
-    http_stream_with_roots(ss, node, url, None).await
+async fn http_stream(ss: &SsClient, target: &ResolvedTarget, url: &reqwest::Url) -> Result<BoxIo> {
+    http_target_stream_with_roots(ss, target, url, None).await
 }
 
+#[cfg(test)]
 pub(super) async fn http_stream_with_roots(
     ss: &SsClient,
     node: &NodeConfig,
+    url: &reqwest::Url,
+    roots: Option<RootCertStore>,
+) -> Result<BoxIo> {
+    http_target_stream_with_roots(
+        ss,
+        &ResolvedTarget::Proxy(Arc::new(node.clone())),
+        url,
+        roots,
+    )
+    .await
+}
+
+async fn http_target_stream_with_roots(
+    ss: &SsClient,
+    target: &ResolvedTarget,
     url: &reqwest::Url,
     roots: Option<RootCertStore>,
 ) -> Result<BoxIo> {
@@ -513,7 +572,7 @@ pub(super) async fn http_stream_with_roots(
         Ok(ip) => Address::SocketAddress(SocketAddr::new(ip, port)),
         Err(_) => Address::DomainNameAddress(host.to_owned(), port),
     };
-    let stream = ss.connect(node, destination).await?;
+    let stream = ss.connect_target(target, destination).await?;
     if url.scheme() == "https" {
         let roots = roots.unwrap_or_else(|| {
             RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
@@ -529,10 +588,10 @@ pub(super) async fn http_stream_with_roots(
             connector
                 .connect(name, stream)
                 .await
-                .context("TLS over Shadowsocks")?,
+                .context("TLS to HTTP destination")?,
         ))
     } else {
-        Ok(Box::new(stream))
+        Ok(stream)
     }
 }
 fn validate_http_url(url: &reqwest::Url) -> Result<()> {

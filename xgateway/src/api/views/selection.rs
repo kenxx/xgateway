@@ -2,7 +2,12 @@
 use super::{ReadView, rendering::strategy_name};
 use crate::config::{GroupKind, LbStrategy};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
+};
+
+type PreviewInputs<'a> = (Option<Ipv4Addr>, Option<Ipv4Addr>, Option<&'a str>);
 
 impl ReadView {
     pub fn preview_node(
@@ -15,82 +20,80 @@ impl ReadView {
         let mut trace = vec![];
         let result = self.resolve_preview(
             name,
-            client,
-            destination,
-            domain,
+            (client, destination, domain),
             &mut trace,
             &mut BTreeSet::new(),
+            &mut BTreeMap::new(),
         );
-        json!({"status":result.status,"node":result.node,"candidates":result.candidates,
+        json!({"status":result.status,"node":result.node,"target":result.target,"candidates":result.candidates,
             "missing_inputs":result.missing,"reason":result.reason,"trace":trace})
     }
     pub(super) fn usable(&self, name: &str, seen: &mut BTreeSet<String>) -> bool {
+        self.usable_cached(name, seen, &mut BTreeMap::new())
+    }
+    fn usable_cached(
+        &self,
+        name: &str,
+        seen: &mut BTreeSet<String>,
+        cache: &mut BTreeMap<String, bool>,
+    ) -> bool {
+        if let Some(result) = cache.get(name) {
+            return *result;
+        }
         if !seen.insert(name.to_owned()) {
             return false;
         }
-        let result = if self.config.nodes.iter().any(|node| node.name == name) {
+        let result = if name == "REJECT" {
+            true
+        } else if name == "DIRECT" || self.config.nodes.iter().any(|node| node.name == name) {
             self.node_health.get(name).and_then(|health| health.up) != Some(false)
         } else if let Some(group) = self.config.groups.iter().find(|group| group.name == name) {
             match &group.kind {
-                GroupKind::Select { default, .. } => self.usable(
+                GroupKind::Select { default, .. } => self.usable_cached(
                     self.groups
                         .get(name)
                         .and_then(|state| state.selected.as_deref())
                         .unwrap_or(default),
                     seen,
+                    cache,
                 ),
                 _ => group
                     .kind
                     .members()
                     .iter()
-                    .any(|member| self.usable(member, seen)),
+                    .any(|member| self.usable_cached(member, seen, cache)),
             }
         } else {
             false
         };
         seen.remove(name);
+        cache.insert(name.to_owned(), result);
         result
-    }
-    fn leaves(&self, name: &str, result: &mut BTreeSet<String>, seen: &mut BTreeSet<String>) {
-        if !seen.insert(name.to_owned()) {
-            return;
-        }
-        if self.config.nodes.iter().any(|node| node.name == name)
-            && self.usable(name, &mut BTreeSet::new())
-        {
-            result.insert(name.to_owned());
-        } else if let Some(group) = self.config.groups.iter().find(|group| group.name == name) {
-            match &group.kind {
-                GroupKind::Select { default, .. } => self.leaves(
-                    self.groups
-                        .get(name)
-                        .and_then(|state| state.selected.as_deref())
-                        .unwrap_or(default),
-                    result,
-                    seen,
-                ),
-                _ => {
-                    for member in group.kind.members() {
-                        self.leaves(member, result, seen);
-                    }
-                }
-            }
-        }
-        seen.remove(name);
     }
     fn resolve_preview(
         &self,
         name: &str,
-        client: Option<Ipv4Addr>,
-        destination: Option<Ipv4Addr>,
-        domain: Option<&str>,
+        input: PreviewInputs<'_>,
         trace: &mut Vec<Value>,
         seen: &mut BTreeSet<String>,
+        cache: &mut BTreeMap<String, (Preview, Vec<Value>)>,
     ) -> Preview {
+        if let Some((preview, captured_trace)) = cache.get(name) {
+            trace.extend(captured_trace.iter().cloned());
+            return preview.clone();
+        }
         if !seen.insert(name.to_owned()) {
             return Preview::unavailable("group_cycle");
         }
-        let result = if self.config.nodes.iter().any(|node| node.name == name) {
+        let (client, destination, domain) = input;
+        let trace_start = trace.len();
+        let result = if matches!(name, "DIRECT" | "REJECT") {
+            if self.usable(name, &mut BTreeSet::new()) {
+                Preview::builtin(name)
+            } else {
+                Preview::unavailable("direct_unavailable")
+            }
+        } else if self.config.nodes.iter().any(|node| node.name == name) {
             if self.usable(name, &mut BTreeSet::new()) {
                 Preview::determined(name)
             } else {
@@ -111,33 +114,77 @@ impl ReadView {
                         .and_then(|state| state.selected.as_deref())
                         .unwrap_or(default);
                     trace.push(json!({"group":name,"type":"select","member":member}));
-                    self.resolve_preview(member, client, destination, domain, trace, seen)
+                    self.resolve_preview(member, input, trace, seen, cache)
                 }
                 GroupKind::Fallback { .. } => {
                     if let Some(member) = available.first() {
                         trace.push(json!({"group":name,"type":"fallback","member":member}));
-                        self.resolve_preview(member, client, destination, domain, trace, seen)
+                        self.resolve_preview(member, input, trace, seen, cache)
                     } else {
                         Preview::unavailable("no_available_members")
                     }
                 }
                 GroupKind::Auto { .. } => {
-                    let selected = self
-                        .groups
-                        .get(name)
-                        .and_then(|state| state.selected.as_ref())
-                        .filter(|selected| available.contains(selected));
-                    let member = selected.or_else(|| {
-                        available
+                    let candidates = available
+                        .iter()
+                        .filter_map(|member| {
+                            let mut member_trace = Vec::new();
+                            let preview =
+                                self.resolve_preview(member, input, &mut member_trace, seen, cache);
+                            (preview.status != "unavailable").then_some((
+                                *member,
+                                preview,
+                                member_trace,
+                            ))
+                        })
+                        .collect::<Vec<_>>();
+                    // A nested round-robin choice can alter both the rejection
+                    // rank and latency. Do not pick a fictitious terminal target
+                    // without consuming the live selector's cursor.
+                    if candidates
+                        .iter()
+                        .any(|(_, preview, _)| preview.status == "indeterminate")
+                    {
+                        trace.push(json!({"group":name,"type":"auto"}));
+                        let missing = candidates
                             .iter()
-                            .min_by_key(|member| self.member_latency(member))
-                            .copied()
-                    });
-                    if let Some(member) = member {
-                        trace.push(json!({"group":name,"type":"auto","member":member}));
-                        self.resolve_preview(member, client, destination, domain, trace, seen)
+                            .flat_map(|(_, preview, _)| preview.missing.iter().copied())
+                            .collect::<BTreeSet<_>>();
+                        let leaves = candidates
+                            .iter()
+                            .flat_map(|(_, preview, _)| preview.candidates.iter().cloned())
+                            .collect::<BTreeSet<_>>();
+                        Preview {
+                            status: "indeterminate",
+                            node: None,
+                            target: None,
+                            candidates: leaves.into_iter().collect(),
+                            missing: missing.into_iter().collect(),
+                            reason: Some("nested_group_depends_on_future_sessions"),
+                        }
                     } else {
-                        Preview::unavailable("no_available_members")
+                        let best = candidates
+                            .iter()
+                            .min_by_key(|(_, preview, _)| self.preview_rank(preview));
+                        let selected = self
+                            .groups
+                            .get(name)
+                            .and_then(|state| state.selected.as_ref())
+                            .and_then(|selected| {
+                                candidates.iter().find(|(member, _, _)| *member == selected)
+                            })
+                            .filter(|(_, preview, _)| {
+                                !self.preview_rank(preview).0
+                                    || best.is_none_or(|(_, best, _)| self.preview_rank(best).0)
+                            });
+                        let member = selected.or(best);
+                        if let Some((member, preview, member_trace)) = member {
+                            trace.push(json!({"group":name,"type":"auto","member":member}));
+                            trace.extend(member_trace.iter().cloned());
+                            preview.clone()
+                        } else {
+                            Preview::unavailable("no_available_members")
+                        }
                     }
                 }
                 GroupKind::Lb { strategy, .. } => {
@@ -151,10 +198,15 @@ impl ReadView {
                         || (domain.is_none() && destination.is_none())
                     {
                         let mut candidates = BTreeSet::new();
-                        self.leaves(name, &mut candidates, &mut BTreeSet::new());
+                        for member in &available {
+                            let preview =
+                                self.resolve_preview(member, input, &mut Vec::new(), seen, cache);
+                            candidates.extend(preview.candidates);
+                        }
                         Preview {
                             status: "indeterminate",
                             node: None,
+                            target: None,
                             candidates: candidates.into_iter().collect(),
                             missing: if *strategy == LbStrategy::ConsistentHashing {
                                 let mut fields = vec![];
@@ -186,7 +238,7 @@ impl ReadView {
                             .map(|offset| &ring[(start + offset) % ring.len()].1)
                             .find(|member| available.contains(member))
                             .expect("nonempty available ring");
-                        self.resolve_preview(member, client, destination, domain, trace, seen)
+                        self.resolve_preview(member, input, trace, seen, cache)
                     }
                 }
             }
@@ -194,25 +246,28 @@ impl ReadView {
             Preview::unavailable("unknown_member")
         };
         seen.remove(name);
+        cache.insert(
+            name.to_owned(),
+            (result.clone(), trace[trace_start..].to_vec()),
+        );
         result
     }
-    fn member_latency(&self, member: &str) -> u64 {
-        let mut leaves = BTreeSet::new();
-        self.leaves(member, &mut leaves, &mut BTreeSet::new());
-        leaves
-            .iter()
-            .filter_map(|node| {
-                self.node_health
-                    .get(node)
-                    .and_then(|health| health.latency_ms)
-            })
-            .min()
-            .unwrap_or(u64::MAX)
+    fn preview_rank(&self, preview: &Preview) -> (bool, u64) {
+        let target = preview.target.as_ref();
+        let rejected = target.is_some_and(|target| target["type"] == "reject");
+        let latency = target
+            .and_then(|target| target["name"].as_str())
+            .and_then(|name| self.node_health.get(name))
+            .and_then(|health| health.latency_ms)
+            .unwrap_or(u64::MAX);
+        (rejected, latency)
     }
 }
+#[derive(Clone)]
 struct Preview {
     status: &'static str,
     node: Option<String>,
+    target: Option<Value>,
     candidates: Vec<String>,
     missing: Vec<&'static str>,
     reason: Option<&'static str>,
@@ -222,7 +277,20 @@ impl Preview {
         Self {
             status: "determined",
             node: Some(node.to_owned()),
+            target: Some(json!({"type":"node","name":node})),
             candidates: vec![node.to_owned()],
+            missing: vec![],
+            reason: None,
+        }
+    }
+    fn builtin(name: &str) -> Self {
+        Self {
+            status: "not_applicable",
+            node: None,
+            target: Some(
+                json!({"type":if name == "DIRECT" {"direct"} else {"reject"},"name":name}),
+            ),
+            candidates: vec![name.to_owned()],
             missing: vec![],
             reason: None,
         }
@@ -231,6 +299,7 @@ impl Preview {
         Self {
             status: "unavailable",
             node: None,
+            target: None,
             candidates: vec![],
             missing: vec![],
             reason: Some(reason),

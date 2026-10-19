@@ -198,12 +198,13 @@ dns:
       via: DIRECT
 
     - name: global
-      # 即使客户端用 UDP 查询 xgateway，此处也通过 SS TCP 向上游查询。
+      # 即使客户端用 UDP 查询 xgateway，此处也使用 TCP 向上游查询。
       servers: [tcp://1.1.1.1:53, tcp://8.8.8.8:53]
 
       # 只接受 DIRECT 或现有代理组名称；不能填节点 hk1、REJECT 或组类型 ss2022。
-      # DIRECT 使用宿主出网；proxy 先选该组的实际节点，再经 SS 发出。
-      # UDP DNS 使用 SS UDP；TCP、DoT、DoH 使用 SS TCP，先经 SS 封装发送到节点。
+      # DIRECT 使用宿主出网；proxy 递归选择成员：SS 节点走 SS，DIRECT 直接出网，
+      # REJECT 则终止本次查询，不再尝试其他服务器或转为直连。组名本身不保证始终使用 SS。
+      # 选中 SS 时：UDP DNS 使用 SS UDP；TCP、DoT、DoH 使用 SS TCP。
       # SS 保护 xgateway -> 节点这一段；UDP/TCP DNS 在 SS 出口 -> DNS 上游一段
       # 仍是明文，DoH/DoT 则另外保留 xgateway 到 DNS 上游的 TLS 加密。
       via: proxy
@@ -219,12 +220,17 @@ dns:
     #     cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
     #     dns.google: [8.8.8.8, 8.8.4.4]
     #
-    # 可选：DoH 经 SS TCP；不配 bootstrap 时，SS 服务端解析 DNS 上游的域名。
+    # 可选：DoH 按 proxy 当前成员出网；本例 proxy 可选 DIRECT，因此必须配 bootstrap。
+    # 只有整个 via 组及其所有嵌套成员都不含 DIRECT 时，TCP/DoT/DoH 域名上游
+    # 才可省略 bootstrap，交给所选 SS 服务端解析。
     # - name: encrypted-proxy
     #   servers:
     #     - https://cloudflare-dns.com/dns-query
     #     - tls://dns.google:853
     #   via: proxy
+    #   bootstrap:
+    #     cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
+    #     dns.google: [8.8.8.8, 8.8.4.4]
     #
     # 可选：UDP 域名上游也必须提供 bootstrap，即使 via 是 proxy。
     # - name: udp-hostname
@@ -234,9 +240,12 @@ dns:
     #     dns.google: [8.8.8.8, 8.8.4.4]
     #
     # bootstrap 是每个 upstream 内的“域名 -> 实际连接 IP 列表”，不是 DNS 服务器表。
-    # - DIRECT 的所有域名上游必须配置 bootstrap，避免依赖本机 DNS 形成解析循环。
+    # - via 为 DIRECT，或 via 组的任何嵌套成员包含 DIRECT 时，所有域名上游
+    #   都必须配置 bootstrap；校验覆盖可选成员，不只看当前 default/API 选择。
+    #   这样切到直连时不会依赖本机 DNS 形成解析循环。
     # - udp://域名 无论 via 是什么都必须配置 bootstrap，以固定 UDP 回包来源。
-    # - 代理 TCP/DoT/DoH 域名可省略，由 SS 远端解析；配置后仍经同一 via 连接 IP。
+    # - 只有不含 DIRECT 的代理组，TCP/DoT/DoH 域名才可省略，由 SS 远端解析。
+    #   配置后仍按同一 via 的实际选择连接映射 IP，不会绕过所选出口。
     # - 拨号使用映射 IP，TLS SNI/证书和 DoH Host 仍使用 URL 中的原域名。
     # - key 不区分大小写，按域名规范化；不能重复定义规范化后相同的 key。
     # - value 必须是非空 IP 列表，可为 IPv4/IPv6，不能填 udp://、域名或 IP:端口。
@@ -322,19 +331,24 @@ nodes:
 # 6. 代理组：select / auto / fallback / lb
 # =============================================================================
 # groups 可省略，默认 []。每组 name/type/members 必填；name 与节点名不能重名。
-# members 必须非空且无重复，只能引用已定义节点或组；允许嵌套，不允许循环。
-# DIRECT、REJECT 不是可加入 members 的节点；要直连/拒绝应在 rules 中选择。
-# 最多 64 个活动组。规则与 DNS/provider 的 via 引用组名，组再选择实际节点。
+# members 必须非空且无重复，可引用已定义节点、组或内置 DIRECT/REJECT。
+# 内置名称区分大小写；不得另行定义同名 nodes/groups。允许嵌套，不允许循环。
+# DIRECT：不使用 SS，通过宿主网络直接连接目标；REJECT：阻断，不发起上游连接。
+# 组内 DIRECT 经用户态受管连接转发，进程重启会中断；rules 直接选择 DIRECT
+# 仍由内核转发，不需要建立用户态代理会话。
+# 最多 64 个活动组。规则与 DNS/provider 的 via 引用组名，组再递归选择出口。
 # 仍在 draining 的旧组也占用有限组 ID，新建组时可能需等待旧组安全退出后释放容量。
 # 新 TCP 连接/新 UDP 会话才重新选择；不是每个包都切节点，已有会话通常保持原节点。
 groups:
   - name: auto
-    # 自动选择健康节点中探测延迟最低的候选，可包含子组。
+    # 自动选择健康候选中探测延迟最低的出口，可包含子组和 DIRECT/REJECT。
+    # DIRECT 会按真实直连路径探测；REJECT 不探测，仅在没有可用非拒绝候选时选用。
     type: auto
     members: [hk1, jp1]
 
     # auto/fallback/lb 可省略 url，默认 http://www.gstatic.com/generate_204。
-    # 支持 HTTP(S)，通过实际 SS 节点的 TCP 出口探测，不是 DIRECT 下载或 ICMP ping。
+    # 支持 HTTP(S)，经候选实际出口发送 HTTP 请求：SS 节点经 SS TCP，DIRECT 直连。
+    # REJECT 不发送探测请求；这些不是 ICMP ping。
     # 记录 HTTP 首字节延迟并检查 200..399 状态；这是 TCP 健康，不验证 SS UDP。
     # 若此 URL 在某出口被阻断，会影响健康判断，可换为出口均能访问的地址。
     url: http://www.gstatic.com/generate_204
@@ -352,7 +366,8 @@ groups:
   - name: proxy
     # 手动选择组；每次使用当前选择，不会因为某成员健康变化自行改选其他成员。
     type: select
-    members: [auto, hk1, jp1]
+    # 可在后台/API 手动切换代理、直连或阻断；默认仍选择 auto。
+    members: [auto, hk1, jp1, DIRECT, REJECT]
 
     # select 必填，必须是本组 members 的一项；不能给 select 配 url/interval/tolerance。
     # API 手动选择会持久化，并优先于此 default；保留原成员时修改 YAML default
@@ -366,12 +381,16 @@ groups:
     # consistent-hashing：按客户端 IPv4 + 域名（若已知，否则目标 IPv4）稳定选节点；
     # 不包含源/目标端口，不能理解为每个请求都轮换，也不保证固定比例的出口流量。
     # round-robin：新选择按健康候选轮询；已有 TCP/UDP 会话仍保持原节点。
+    # DIRECT 参与正常负载分配。若加入 REJECT，它也占一个分配位置，会主动拒绝
+    # 分配到它的流量；REJECT 不是“全部节点失败后才启用”的兜底选项。
     strategy: consistent-hashing
     members: [hk1, jp1]
     # 未写 url 时使用与 auto 相同的默认探测 URL。
     interval: 300s
 
   # 可选：按成员顺序选择第一个健康候选，首选恢复后，新选择可回到首选。
+  # 可用 members: [hk1, DIRECT, REJECT] 明确允许直连兜底，再全部失败时阻断。
+  # REJECT 是其所在位置的终止选择；写在最前面会直接阻断，不再尝试后续成员。
   # fallback 不比较延迟，也不支持 tolerance/strategy/default。
   # - name: failover
   #   type: fallback
@@ -387,9 +406,9 @@ groups:
   #   url: https://www.gstatic.com/generate_204
   #   interval: 300s
   #
-  # 健康状态按实际节点共享：初始尚未探测时视为可用，连续失败约 3 次标为不可用；
+  # 健康状态按实际出口共享：初始尚未探测时视为可用，连续失败约 3 次标为不可用；
   # 不可用节点使用恢复探测/退避。单独一个 select 组本身不建立周期探测调度。
-  # 没有可用节点或选择失败时返回失败，不会自动降级为 DIRECT。
+  # 只有明确配置并选中 DIRECT 才会直连；选择失败不会隐式降级为 DIRECT。
 
 # =============================================================================
 # 7. 连接状态、组退场与透明代理监听
@@ -416,9 +435,11 @@ proxy:
   # 这些不是给终端手动填写的 HTTP/SOCKS 代理端口，也没有 SOCKS 认证配置。
   port-base: 7890
 
-  # 默认 true：丢弃“最终选择代理”的目标 UDP/443，常用于促使应用尝试 TCP。
+  # 默认 true：丢弃规则目标为代理组的 UDP/443，常用于促使应用尝试 TCP。
   # 判断基于 UDP 目的端口，不做 QUIC 内容识别；同端口的其他 UDP 也可能受影响。
-  # DIRECT 流量不受本开关影响；false 仅解除这项阻断，不保证 SS UDP 本身可用。
+  # rules 直接选择 DIRECT 的流量不受本开关影响；组内选择 DIRECT 也会被阻断，
+  # 因为内核在解析组内成员之前已经按规则目标执行此检查。
+  # false 仅解除这项阻断，不保证 SS UDP 本身可用。
   block-quic: true
 
 # =============================================================================
@@ -489,6 +510,7 @@ proxy:
 #   path/url  恰好提供一个：本地文件 path，或 HTTP(S) 下载 url，不能同时提供。
 #   interval  可省略，默认 24h，必须为正时长；远程刷新调度，不是本地文件轮询。
 #   via       可省略，默认 DIRECT；也可为现有代理组名，不能是单节点或 REJECT。
+#             组内选中 DIRECT 时直连下载，选中 REJECT 时下载失败并保留旧缓存。
 # 名称不能空，不能是 . / .. 或包含 /、反斜线；建议使用简短英文名称。
 # 相对 path 基于本 YAML 的目录，不是 daemon 工作目录；绝对 path 也可以。
 # 单份本地或远程 provider 最大 64 MiB，先解析验证再使用，不接受损坏内容的部分结果。

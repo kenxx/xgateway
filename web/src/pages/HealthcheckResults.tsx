@@ -23,7 +23,9 @@ export default function HealthcheckResults({
       <div className="divide-y divide-slate-100">
         {result.checks.map((check) => (
           <div key={check.definition_id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
-            <span className="min-w-28 font-medium text-slate-900">{check.node}</span>
+            <span className="min-w-28 font-medium text-slate-900">
+              {check.target?.type === 'direct' ? 'DIRECT · 直连' : (check.node ?? check.target?.name ?? '未知出口')}
+            </span>
             <Badge tone={check.up ? 'success' : 'danger'}>{check.up ? '可用' : '不可达'}</Badge>
             <span className="text-slate-500">
               {check.latency_ms == null ? '延迟未知' : `${check.latency_ms} ms`}
@@ -39,7 +41,7 @@ export default function HealthcheckResults({
           </div>
         ))}
         {result.checks.length === 0 && (
-          <p className="py-3 text-sm text-slate-500">没有需要探测的叶节点。</p>
+          <p className="py-3 text-sm text-slate-500">没有需要探测的出口；REJECT 是拒绝动作，不进行测速。</p>
         )}
       </div>
     </Card>
