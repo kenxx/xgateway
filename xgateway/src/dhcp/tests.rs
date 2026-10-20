@@ -68,9 +68,8 @@ async fn acknowledge(manager: &mut LeaseManager, client: u8, now: i64) -> Ipv4Ad
 async fn handshake_encodes_config_and_persists_before_ack() {
     let (config, lan) = configuration();
     let store = Store::open(":memory:").await.unwrap();
-    let mut manager = LeaseManager::new_at(&config, &lan, store.clone(), 100)
-        .await
-        .unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
     let discovery =
         decode_packet(&encode_packet(&request(1, MessageType::Discover)).unwrap()).unwrap();
     let offer = manager.handle(&discovery, 100).await.unwrap().unwrap();
@@ -111,6 +110,7 @@ async fn handshake_encodes_config_and_persists_before_ack() {
         Some("laptop")
     );
     assert_eq!(manager.active_leases(101), 1);
+    clock.update(3701, 3_701_000);
     assert_eq!(manager.active_leases(3701), 0);
 }
 
@@ -200,15 +200,13 @@ async fn restart_restores_reboot_and_renewal_but_not_expired_leases() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("dhcp.db");
     let store = Store::open(&path).await.unwrap();
-    let mut manager = LeaseManager::new_at(&config, &lan, store, 100)
-        .await
-        .unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store, &clock).await;
     let ip = acknowledge(&mut manager, 1, 100).await;
     drop(manager);
     let reopened = Store::open(&path).await.unwrap();
-    let mut manager = LeaseManager::new_at(&config, &lan, reopened.clone(), 200)
-        .await
-        .unwrap();
+    clock.update(200, 200_000);
+    let mut manager = controlled(&config, &lan, reopened.clone(), &clock).await;
     let mut reboot = request(1, MessageType::Request);
     reboot.opts_mut().insert(DhcpOption::RequestedIpAddress(ip));
     assert_eq!(
@@ -217,6 +215,7 @@ async fn restart_restores_reboot_and_renewal_but_not_expired_leases() {
     );
     let mut renew = request(1, MessageType::Request);
     renew.set_ciaddr(ip);
+    clock.update(300, 300_000);
     let response = manager.handle(&renew, 300).await.unwrap().unwrap();
     assert_eq!(message_type(&response), MessageType::Ack);
     assert_eq!(
@@ -225,9 +224,8 @@ async fn restart_restores_reboot_and_renewal_but_not_expired_leases() {
     );
     assert_eq!(reopened.load_leases(300).await.unwrap()[0].expires_at, 3900);
     drop(manager);
-    let mut manager = LeaseManager::new_at(&config, &lan, reopened, 4000)
-        .await
-        .unwrap();
+    clock.update(4000, 4_000_000);
+    let mut manager = controlled(&config, &lan, reopened, &clock).await;
     assert_eq!(manager.active_leases(4000), 0);
     assert_eq!(acknowledge(&mut manager, 2, 4000).await, ip);
     let wrong_renewal = manager.handle(&renew, 4005).await.unwrap().unwrap();
@@ -239,23 +237,29 @@ async fn restart_restores_reboot_and_renewal_but_not_expired_leases() {
 }
 
 #[tokio::test]
-async fn changed_reservations_drop_incompatible_restored_leases() {
+async fn changed_reservations_preserve_incompatible_restored_ack_promises() {
     let (mut config, lan) = configuration();
     let store = Store::open(":memory:").await.unwrap();
-    let mut manager = LeaseManager::new_at(&config, &lan, store.clone(), 100)
-        .await
-        .unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
     let ip = acknowledge(&mut manager, 1, 100).await;
     drop(manager);
     config.static_leases.push(StaticLease {
         mac: "02:00:00:00:00:02".into(),
         ip,
     });
-    let mut manager = LeaseManager::new_at(&config, &lan, store.clone(), 200)
-        .await
-        .unwrap();
-    assert!(store.load_leases(200).await.unwrap().is_empty());
-    assert_eq!(acknowledge(&mut manager, 2, 200).await, ip);
+    clock.update(200, 200_000);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    assert_eq!(store.load_leases(200).await.unwrap()[0].ip, ip);
+    assert!(
+        manager
+            .handle(&request(2, MessageType::Discover), 200)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    clock.update(3701, 3_701_000);
+    assert_eq!(acknowledge(&mut manager, 2, 3701).await, ip);
 }
 
 #[tokio::test]
@@ -1172,6 +1176,250 @@ async fn shorter_renewal_preserves_the_longest_already_committed_ack_promise() {
     let result = manager.revoke("02:00:00:00:00:01", &id).await.unwrap();
     assert_eq!(result.revoked.hold_until, 3761);
     assert_eq!(result.revoked.deadline_ms, 3_760_000);
+}
+
+#[tokio::test]
+async fn lost_short_ack_keeps_address_occupied_in_memory_sql_and_views_until_long_deadline() {
+    let (mut config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    config.lease = Duration::from_secs(60);
+    clock.update(110, 110_000);
+    let mut manager = manager.refresh(&config, &lan, 110).await.unwrap();
+    let mut renew = request(1, MessageType::Request);
+    renew.set_ciaddr(ip);
+    // Persist ACK intent, then lose the response: the client still holds its hour lease.
+    let lost_ack = manager.handle(&renew, 110).await.unwrap().unwrap();
+    assert!(matches!(
+        lost_ack.opts().get(OptionCode::AddressLeaseTime),
+        Some(DhcpOption::AddressLeaseTime(60))
+    ));
+    drop(lost_ack);
+    clock.update(171, 171_000);
+    manager.cleanup(171);
+    assert_eq!(manager.active_leases(171), 1);
+    let view = manager.view(10).unwrap();
+    assert_eq!(view.pool.active_dynamic, 1);
+    assert_eq!(view.pool.unavailable_unique_ips, 1);
+    assert_eq!(view.items[0].expires_at, Some(170));
+    assert_eq!(view.items[0].hold_until, Some(3700));
+    assert!(view.items[0].can_revoke);
+    assert_eq!(current_id(&manager, 1), id);
+    assert_eq!(
+        store
+            .load_dhcp_leases(&clock.sample().unwrap())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    // The legacy persistence helper must not purge ACK-backed occupancy by UTC.
+    assert!(
+        store
+            .upsert_lease(&Lease {
+                lan_id: DEFAULT_LAN_ID.into(),
+                mac: "02:00:00:00:00:03".into(),
+                ip,
+                hostname: None,
+                updated_at: 171,
+                expires_at: 231,
+            })
+            .await
+            .is_err()
+    );
+
+    let mut thief = request(2, MessageType::Request);
+    thief.set_ciaddr(ip);
+    assert_eq!(
+        message_type(&manager.handle(&thief, 171).await.unwrap().unwrap()),
+        MessageType::Nak
+    );
+    // Committing an unrelated client's ACK must not SQL-delete the older long promise.
+    assert_ne!(acknowledge(&mut manager, 2, 171).await, ip);
+    assert_eq!(store.all_lan_leases(DEFAULT_LAN_ID).await.unwrap().len(), 2);
+    assert_eq!(
+        store.dhcp_identities(DEFAULT_LAN_ID).await.unwrap().len(),
+        2
+    );
+    drop(manager);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    assert_eq!(current_id(&manager, 1), id);
+    assert!(!manager.available("02:00:00:00:00:03", ip));
+
+    // At the monotonic boundary, a backward UTC jump must not delay SQL reuse.
+    clock.update(0, 3_700_000);
+    assert_eq!(manager.view(10).unwrap().pool.active_dynamic, 0);
+    assert!(
+        store
+            .load_dhcp_leases(&clock.sample().unwrap())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(acknowledge(&mut manager, 3, 0).await, ip);
+    assert_eq!(store.all_lan_leases(DEFAULT_LAN_ID).await.unwrap().len(), 1);
+    assert_eq!(
+        store.dhcp_identities(DEFAULT_LAN_ID).await.unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn ack_occupancy_ignores_utc_jumps_and_survives_same_boot_database_reopen() {
+    let (config, lan) = configuration();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("lease-clock.db");
+    let store = Store::open(&path).await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    for (wall, monotonic) in [(99_999_999, 101_000), (0, 102_000)] {
+        clock.update(wall, monotonic);
+        manager.cleanup(wall);
+        assert_eq!(manager.active_leases(wall), 1);
+        assert_eq!(manager.view(10).unwrap().pool.active_dynamic, 1);
+        assert_eq!(
+            store
+                .load_dhcp_leases(&clock.sample().unwrap())
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(!manager.available("02:00:00:00:00:02", ip));
+    }
+    drop(manager);
+    drop(store);
+    clock.update(99_999_999, 3_699_999);
+    let store = Store::open(&path).await.unwrap();
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    assert_eq!(current_id(&manager, 1), id);
+    assert!(!manager.available("02:00:00:00:00:02", ip));
+    clock.update(0, 3_700_000);
+    assert_eq!(acknowledge(&mut manager, 2, 0).await, ip);
+    assert_eq!(store.all_lan_leases(DEFAULT_LAN_ID).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cross_boot_ack_recovery_uses_trusted_utc_or_one_conservative_full_duration() {
+    for trusted in [true, false] {
+        let (mut config, lan) = configuration();
+        let store = Store::open(":memory:").await.unwrap();
+        let clock = FakeClock::new(100);
+        let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+        let ip = acknowledge(&mut manager, 1, 100).await;
+        let id = current_id(&manager, 1);
+        // A short persisted lease must not truncate the conservative duration either.
+        config.lease = Duration::from_secs(60);
+        clock.update(110, 110_000);
+        let mut manager = manager.refresh(&config, &lan, 110).await.unwrap();
+        let mut renew = request(1, MessageType::Request);
+        renew.set_ciaddr(ip);
+        drop(manager.handle(&renew, 110).await.unwrap());
+        drop(manager);
+        clock.update(if trusted { 200 } else { 99_999_999 }, 200_000);
+        clock.reboot(trusted);
+        assert_eq!(
+            store
+                .load_dhcp_leases(&clock.sample().unwrap())
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let manager = controlled(&config, &lan, store.clone(), &clock).await;
+        let deadline = if trusted { 3_501_000 } else { 3_660_000 };
+        assert_eq!(
+            manager.identities["02:00:00:00:00:01"].ack_deadline_ms,
+            deadline
+        );
+        assert_eq!(current_id(&manager, 1), id);
+        assert!(!manager.available("02:00:00:00:00:02", ip));
+        drop(manager);
+        // A daemon restart in the recovered boot must keep the persisted deadline.
+        clock.update(0, deadline - 1);
+        let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+        assert_eq!(
+            manager.identities["02:00:00:00:00:01"].ack_deadline_ms,
+            deadline
+        );
+        assert_eq!(manager.view(10).unwrap().pool.active_dynamic, 1);
+        assert_eq!(
+            store
+                .load_dhcp_leases(&clock.sample().unwrap())
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(!manager.available("02:00:00:00:00:02", ip));
+        clock.update(0, deadline);
+        assert_eq!(acknowledge(&mut manager, 2, 0).await, ip);
+        assert_eq!(
+            store.dhcp_identities(DEFAULT_LAN_ID).await.unwrap().len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn trusted_cross_boot_recovery_reclaims_an_expired_longest_ack() {
+    let (config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    drop(manager);
+    clock.update(3701, 3_701_000);
+    clock.reboot(true);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    assert_eq!(manager.view(10).unwrap().pool.active_dynamic, 0);
+    assert!(
+        store
+            .all_lan_leases(DEFAULT_LAN_ID)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .dhcp_identities(DEFAULT_LAN_ID)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(acknowledge(&mut manager, 2, 3701).await, ip);
+}
+
+#[tokio::test]
+async fn occupied_shortened_lease_can_still_be_revoked_after_its_latest_utc_expiry() {
+    let (mut config, lan) = configuration();
+    let store = Store::open(":memory:").await.unwrap();
+    let clock = FakeClock::new(100);
+    let mut manager = controlled(&config, &lan, store.clone(), &clock).await;
+    let ip = acknowledge(&mut manager, 1, 100).await;
+    let id = current_id(&manager, 1);
+    config.lease = Duration::from_secs(60);
+    clock.update(110, 110_000);
+    let mut manager = manager.refresh(&config, &lan, 110).await.unwrap();
+    let mut renew = request(1, MessageType::Request);
+    renew.set_ciaddr(ip);
+    manager.handle(&renew, 110).await.unwrap();
+    clock.update(171, 171_000);
+    let result = manager.revoke("02:00:00:00:00:01", &id).await.unwrap();
+    assert_eq!(result.revoked.deadline_ms, 3_760_000);
+    assert_eq!(manager.view(10).unwrap().pool.held_by_guards, 1);
+    assert!(
+        store
+            .all_lan_leases(DEFAULT_LAN_ID)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

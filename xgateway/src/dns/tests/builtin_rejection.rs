@@ -50,7 +50,10 @@ async fn builtin_dns_reject_is_terminal_across_business_server_fallback() {
     )
     .unwrap();
     let request = query("rejected.example.", RecordType::A, 70);
-    let error = state.resolve(&request, false).await.unwrap_err();
+    let error = state
+        .resolve(&request, false, tokio::time::Instant::now() + QUERY_BUDGET)
+        .await
+        .unwrap_err();
     assert!(is_rejected_target(&error), "{error:#}");
     assert_eq!(manager.selected_member("exit").as_deref(), Some("REJECT"));
     assert!(matches!(
@@ -136,7 +139,11 @@ async fn builtin_dns_tcp_retry_reject_does_not_continue_to_another_server() {
     )
     .unwrap();
     let error = state
-        .resolve(&query("truncated.example.", RecordType::A, 71), false)
+        .resolve(
+            &query("truncated.example.", RecordType::A, 71),
+            false,
+            tokio::time::Instant::now() + QUERY_BUDGET,
+        )
         .await
         .unwrap_err();
     assert!(is_rejected_target(&error), "{error:#}");
@@ -205,7 +212,11 @@ async fn builtin_dns_ordinary_decode_failure_still_tries_next_direct_server() {
     .unwrap();
     let answer = tokio::time::timeout(
         Duration::from_secs(3),
-        state.resolve(&query("ordinary.example.", RecordType::A, 72), false),
+        state.resolve(
+            &query("ordinary.example.", RecordType::A, 72),
+            false,
+            tokio::time::Instant::now() + QUERY_BUDGET,
+        ),
     )
     .await
     .unwrap()

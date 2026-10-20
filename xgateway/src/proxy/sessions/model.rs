@@ -91,6 +91,12 @@ pub struct SessionCountersSnapshot {
     pub payload_from_client_total: u64,
     pub payload_to_client_total: u64,
 }
+#[derive(Clone, Debug)]
+pub struct NamedSessionCountersSnapshot {
+    pub kind: &'static str,
+    pub name: String,
+    pub counters: SessionCountersSnapshot,
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct AttributedSessionCountersSnapshot {
     pub config_generation: Option<u32>,

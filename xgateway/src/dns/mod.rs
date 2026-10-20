@@ -1,5 +1,6 @@
 //! DNS forwarding and routing. Cached answers contain DNS data only; every reply
 //! recomputes routing using the current rules and writes the map before release.
+pub(crate) mod failure;
 mod management;
 pub use management::*;
 mod server;
@@ -86,20 +87,27 @@ impl DnsDecisionResolver for RulesResolver {
         })
     }
     fn matches_policy(&self, pattern: &str, domain: &str) -> Result<bool> {
-        let mut selectors = self
+        let cached = self
             .selectors
             .lock()
-            .map_err(|_| anyhow!("DNS policy selector lock poisoned"))?;
-        if let Some(selector) = selectors.get(pattern) {
-            return Ok(selector.matches(domain));
-        }
-        let selector = Arc::new(crate::rules::DomainSelector::compile(
-            pattern,
-            &self.providers,
-        )?);
-        let result = selector.matches(domain);
-        selectors.insert(pattern.to_string(), selector);
-        Ok(result)
+            .map_err(|_| anyhow!("DNS policy selector lock poisoned"))?
+            .get(pattern)
+            .cloned();
+        let selector = if let Some(selector) = cached {
+            selector
+        } else {
+            let compiled = Arc::new(crate::rules::DomainSelector::compile(
+                pattern,
+                &self.providers,
+            )?);
+            self.selectors
+                .lock()
+                .map_err(|_| anyhow!("DNS policy selector lock poisoned"))?
+                .entry(pattern.to_owned())
+                .or_insert(compiled)
+                .clone()
+        };
+        Ok(selector.matches(domain))
     }
 }
 
@@ -152,6 +160,9 @@ pub struct DnsState {
 }
 
 const DECISION_COUNT_LIMIT: usize = 8192;
+/// One business query shares this budget across servers, bootstrap addresses,
+/// UDP-to-TCP fallback and stale connection redial.
+const QUERY_BUDGET: Duration = Duration::from_secs(10);
 pub type DnsDecisionKey = (u32, u16, Target);
 #[derive(Default)]
 struct DecisionCounts {
@@ -371,6 +382,7 @@ impl DnsState {
     /// Decodes one query and returns a response. Malformed wire data is rejected;
     /// valid requests with unsupported question counts receive FORMERR.
     pub async fn query(&self, packet: &[u8], tcp: bool) -> Result<Vec<u8>> {
+        let deadline = tokio::time::Instant::now() + QUERY_BUDGET;
         let request = Message::from_vec(packet).context("decode DNS request")?;
         if request.metadata.message_type != MessageType::Query {
             bail!("DNS packet is not a query");
@@ -394,7 +406,7 @@ impl DnsState {
                 .to_vec()
                 .context("encode empty AAAA response");
         }
-        match self.resolve(&request, tcp).await {
+        match self.resolve(&request, tcp, deadline).await {
             Ok((message, upstream)) => {
                 self.count_query(&upstream, message.metadata.response_code);
                 message.to_vec().context("encode DNS answer")
@@ -413,7 +425,12 @@ impl DnsState {
         }
     }
 
-    async fn resolve(&self, request: &Message, tcp: bool) -> Result<(Message, String)> {
+    async fn resolve(
+        &self,
+        request: &Message,
+        tcp: bool,
+        deadline: tokio::time::Instant,
+    ) -> Result<(Message, String)> {
         let query = request.queries.first().context("DNS question missing")?;
         let domain = query
             .name()
@@ -472,6 +489,7 @@ impl DnsState {
             let mut last_error = anyhow!("DNS upstream has no servers");
             let mut received = None;
             for address in &upstream.servers {
+                failure::ensure_budget(deadline)?;
                 let server = match DnsEndpoint::parse(address) {
                     Ok(server) => server,
                     Err(error) => {
@@ -487,6 +505,7 @@ impl DnsState {
                         bytes.clone(),
                         tcp,
                         &upstream_request,
+                        deadline,
                     )
                     .await
                 {
@@ -506,6 +525,7 @@ impl DnsState {
                             bytes.clone(),
                             true,
                             &upstream_request,
+                            deadline,
                         )
                         .await
                     {
@@ -708,14 +728,17 @@ pub fn parse_server(address: &str) -> Result<SocketAddr> {
     bail!("DNS server must be an IP address or IP:port: {address}")
 }
 
-fn decode_upstream(bytes: &[u8], request: &Message) -> Result<Message> {
-    let answer = Message::from_vec(bytes).context("decode upstream DNS answer")?;
+pub(crate) fn decode_upstream(bytes: &[u8], request: &Message) -> Result<Message> {
+    let answer = Message::from_vec(bytes)
+        .context("decode upstream DNS answer")
+        .context(failure::DnsFailure::Dns)?;
     if answer.metadata.message_type != MessageType::Response
         || answer.metadata.id != request.metadata.id
         || answer.metadata.op_code != request.metadata.op_code
         || answer.queries != request.queries
     {
-        bail!("upstream DNS response does not match request");
+        return Err(anyhow!("upstream DNS response does not match request")
+            .context(failure::DnsFailure::Dns));
     }
     Ok(answer)
 }

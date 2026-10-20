@@ -77,6 +77,9 @@ impl Bpf {
             guard_links: BTreeMap::new(),
             attached_interfaces: BTreeSet::new(),
             owner: 0,
+            flow_cleanup_cursor: Default::default(),
+            guard_reclaim_cursor: Default::default(),
+            session_reclaim_cursor: Default::default(),
             _owner_lock: owner_lock,
         };
         let control: &mut SocketFilter = result

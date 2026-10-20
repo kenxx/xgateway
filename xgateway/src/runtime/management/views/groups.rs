@@ -18,8 +18,9 @@ pub(super) fn populate(view: &mut ReadView, observations: &Observations) {
         view.groups.insert(
             group.name.clone(),
             GroupSnapshot {
-                selected: choice.and_then(|choice| choice.0.clone()),
-                selected_source: choice.map_or("default", |choice| choice.1).into(),
+                selected: choice.and_then(|choice| choice.selected.clone()),
+                auto_timing: choice.map(|choice| choice.timing),
+                selected_source: choice.map_or("default", |choice| choice.source).into(),
                 selection_revision: selection.map_or(0, |selection| selection.revision),
                 listen_port: target
                     .and_then(xgateway_common::target_group)
@@ -59,6 +60,7 @@ pub(super) fn populate(view: &mut ReadView, observations: &Observations) {
                     latency_ms: state
                         .latency
                         .map(|value| value.as_millis().min(u128::from(u64::MAX)) as u64),
+                    latency: state.latency,
                     consecutive_failures: state.consecutive_failures,
                     last_checked_at: state.last_checked_at.map(system_time),
                     next_check_at: Some(system_time(*next_probe)),
@@ -77,6 +79,7 @@ pub(super) fn populate(view: &mut ReadView, observations: &Observations) {
                 latency_ms: state
                     .latency
                     .map(|value| value.as_millis().min(u128::from(u64::MAX)) as u64),
+                latency: state.latency,
                 consecutive_failures: state.consecutive_failures,
                 last_checked_at: state.last_checked_at.map(system_time),
                 next_check_at: Some(system_time(*next_probe)),
@@ -110,6 +113,13 @@ pub(super) fn populate(view: &mut ReadView, observations: &Observations) {
     }
     if needs_proxy {
         add_draining(view, snapshot, history, attributed, flow_sample.as_ref());
+        for row in &mut view.draining_nodes {
+            row["proxy_counters_complete"] = json!(view.proxy_counters_complete);
+            if !view.proxy_counters_complete {
+                row["payload_from_client_sample"] = row["payload_from_client_total"].take();
+                row["payload_to_client_sample"] = row["payload_to_client_total"].take();
+            }
+        }
     }
 }
 
@@ -158,14 +168,16 @@ pub(super) fn add_draining(
             old.rules.clone(),
             target_names(old),
         );
-        let choices = old.groups.selection_snapshot();
+        let observations = old.groups.observation_snapshot();
+        let choices = observations.selections;
         for definition in &old.config.groups {
             let choice = choices.get(&definition.name);
             captured.groups.insert(
                 definition.name.clone(),
                 GroupSnapshot {
-                    selected: choice.and_then(|choice| choice.0.clone()),
-                    selected_source: choice.map_or("default", |choice| choice.1).into(),
+                    selected: choice.and_then(|choice| choice.selected.clone()),
+                    auto_timing: choice.map(|choice| choice.timing),
+                    selected_source: choice.map_or("default", |choice| choice.source).into(),
                     proxy_sessions_open: attributed
                         .iter()
                         .filter(|entry| {
@@ -179,7 +191,7 @@ pub(super) fn add_draining(
                 },
             );
         }
-        for (node, (health, next)) in old.groups.health_snapshot() {
+        for (node, (health, next)) in observations.health {
             captured.node_health.insert(
                 node,
                 NodeHealthSnapshot {
@@ -187,6 +199,7 @@ pub(super) fn add_draining(
                     latency_ms: health
                         .latency
                         .map(|value| value.as_millis().min(u128::from(u64::MAX)) as u64),
+                    latency: health.latency,
                     consecutive_failures: health.consecutive_failures,
                     last_checked_at: health.last_checked_at.map(system_time),
                     next_check_at: Some(system_time(next)),

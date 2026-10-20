@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, LoaderCircle } from 'lucide-react';
-import { ApiError, OperationFailure, requestKey, uncertainResult } from '../api/client';
+import { ApiError, OperationFailure, uncertainResult } from '../api/client';
 import { formatCounter, formatDate, formatDuration } from '../api/format';
 import type { Meta, Operation, Page, Query } from '../api/types';
 import { Badge, ErrorState, JsonView, MetaLine, Pagination } from '../components';
@@ -122,7 +122,6 @@ export function useServiceMutation() {
   const mounted = useRef(false);
   const ticket = useRef(0);
   const busyRef = useRef(false);
-  const recoveryKeys = useRef(new Map<string, string>());
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -133,7 +132,6 @@ export function useServiceMutation() {
   useEffect(() => {
     ticket.current += 1;
     busyRef.current = false;
-    recoveryKeys.current.clear();
     setBusy(false);
     setError(undefined);
     setOperation(undefined);
@@ -148,37 +146,22 @@ export function useServiceMutation() {
     const sequence = ++ticket.current;
     const isCurrent = () =>
       mounted.current && clientRef.current === origin && ticket.current === sequence;
-    const signature = JSON.stringify([
-      request.method,
-      request.path,
-      request.query ?? {},
-      request.body ?? null,
-    ]);
-    const idempotencyKey = recoveryKeys.current.get(signature) ?? requestKey();
-    recoveryKeys.current.set(signature, idempotencyKey);
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
     setOperation(undefined);
     setUncertain(false);
     try {
-      const result = await execute({ ...request, idempotencyKey });
+      const result = await execute(request);
       if (!isCurrent()) return undefined;
-      recoveryKeys.current.delete(signature);
       setOperation(result);
       after?.();
       return result;
     } catch (cause) {
       if (!isCurrent()) return undefined;
       if (cause instanceof OperationFailure) {
-        recoveryKeys.current.delete(signature);
         setOperation(cause.operation);
-      } else if (
-        cause instanceof ApiError &&
-        !uncertainResult(cause) && cause.status !== 202
-      ) {
-        recoveryKeys.current.delete(signature);
-      } else {
+      } else if (!(cause instanceof ApiError) || uncertainResult(cause) || cause.status === 202) {
         // A repeated request keeps its original key until a final result is known.
         setUncertain(true);
       }

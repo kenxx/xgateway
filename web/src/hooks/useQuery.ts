@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, aborted } from '../api/client';
-import type { GatewayEvent, Page, Query } from '../api/types';
+import type { Page, Query } from '../api/types';
 import { useGateway } from './useGateway';
+import { invalidationRevision } from '../api/invalidations';
+import { refreshQueue } from './refreshQueue';
+import { pageValue } from '../api/contract';
 
 interface QueryOptions {
   enabled?: boolean;
@@ -14,70 +17,47 @@ function queryKey(query?: Query): string {
       .sort(([a], [b]) => a.localeCompare(b)),
   );
 }
-function inferredFamily(path: string): string {
-  if (path.startsWith('/groups')) return 'selection';
-  if (path.startsWith('/rule-providers')) return 'provider';
-  if (path.startsWith('/nodes')) return 'node';
-  if (path.startsWith('/rules')) return 'config';
-  if (path.startsWith('/system/host')) return 'host';
-  if (path.startsWith('/flows')) return 'flow';
-  if (path.startsWith('/operations')) return 'operation';
-  return path.split('/')[1] ?? '';
-}
-function relevant(type: string, path: string, families?: string[]): boolean {
-  if (['snapshot_required', 'stream.ready', 'operation.completed'].includes(type)) return true;
-  // Event names do not always begin with their subscription family.
-  const actualFamily =
-    type === 'group.switched'
-      ? 'selection'
-      : type.startsWith('rule_provider.')
-        ? 'provider'
-        : type.split('.')[0];
-  return (families ?? [inferredFamily(path), 'config']).some(
-    (family) => type === family || type.startsWith(`${family}.`) || actualFamily === family,
-  );
-}
-
 function useEventRefresh(
-  latest: GatewayEvent | undefined,
-  path: string,
-  families: string[] | undefined,
+  revision: string,
   refresh: () => void,
 ): void {
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previous = useRef(revision);
   useEffect(() => {
-    if (!latest || !relevant(latest.type, path, families) || pending.current !== null) return;
+    if (previous.current === revision) return;
+    previous.current = revision;
+    if (pending.current !== null) return;
     // Coalesce a burst without cancelling an already relevant invalidation
     // when unrelated events arrive or a busy stream never becomes quiet.
     pending.current = setTimeout(() => {
       pending.current = null;
       refresh();
     }, 500);
-  }, [latest, path, families, refresh]);
+  }, [revision, refresh]);
   useEffect(
     () => () => {
       if (pending.current !== null) clearTimeout(pending.current);
       pending.current = null;
     },
-    [path, families, refresh],
+    [refresh],
   );
 }
 
 export function useQuery<T>(path: string, query?: Query, options: QueryOptions = {}) {
-  const { client, events } = useGateway();
+  const { client, invalidations } = useGateway();
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [revision, setRevision] = useState(0);
+  const refreshRequest = useRef<() => void>(() => undefined);
   const source = useRef<{ client: object; path: string; key: string } | null>(null);
   const key = queryKey(query);
   const stableQuery = useMemo(() => Object.fromEntries(JSON.parse(key)) as Query, [key]);
   const enabled = options.enabled !== false;
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const refresh = useCallback(() => refreshRequest.current(), []);
   const familyKey = JSON.stringify(options.eventFamilies ?? null);
   const families = useMemo(() => JSON.parse(familyKey) as string[] | undefined, [familyKey]);
-  const latest = events.at(-1);
-  useEventRefresh(latest, path, families, refresh);
+  const eventRevision = invalidationRevision(invalidations, path, families);
+  useEventRefresh(eventRevision, refresh);
   useEffect(() => {
     setData(undefined);
     setError(null);
@@ -89,21 +69,26 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
     }
     source.current = { client, path, key };
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    void client
-      .get<T>(path, stableQuery, { signal: controller.signal })
-      .then((value) => {
+    const queue = refreshQueue(async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const value = await client.get<T>(path, stableQuery, { signal: controller.signal });
         if (!controller.signal.aborted) setData(value);
-      })
-      .catch((failure) => {
+      } catch (failure) {
         if (!controller.signal.aborted && !aborted(failure)) setError(failure);
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [client, enabled, path, key, stableQuery, revision]);
+      }
+    });
+    refreshRequest.current = () => { void queue.refresh(); };
+    void queue.refresh();
+    return () => {
+      queue.stop();
+      controller.abort();
+      refreshRequest.current = () => undefined;
+    };
+  }, [client, enabled, path, key, stableQuery]);
   const current =
     source.current !== null &&
     source.current.client === client &&
@@ -118,13 +103,14 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
 }
 
 export function useCollection<T>(path: string, query?: Query, options: QueryOptions = {}) {
-  const { client, events } = useGateway();
+  const { client, invalidations } = useGateway();
   const [data, setData] = useState<Page<T>>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [pages, setPages] = useState<Array<Page<T>>>([]);
   const [pageIndex, setPageIndex] = useState(0);
-  const [revision, setRevision] = useState(0);
+  const dirty = useRef(false);
+  const loadRef = useRef<() => void>(() => undefined);
   const [stale, setStale] = useState(false);
   const [snapshotExpired, setSnapshotExpired] = useState(false);
   const source = useRef<{ client: object; path: string; key: string } | null>(null);
@@ -138,13 +124,17 @@ export function useCollection<T>(path: string, query?: Query, options: QueryOpti
   const pageIndexRef = useRef(pageIndex);
   pageIndexRef.current = pageIndex;
   const refresh = useCallback(() => {
+    if (request.current) { dirty.current = true; return; }
     setPages([]);
     setPageIndex(0);
-    setRevision((value) => value + 1);
+    loadRef.current();
   }, []);
   const familyKey = JSON.stringify(options.eventFamilies ?? null);
   const families = useMemo(() => JSON.parse(familyKey) as string[] | undefined, [familyKey]);
-  const latest = events.at(-1);
+  const eventRevision = invalidationRevision(invalidations, path, families);
+  const eventRevisionRef = useRef(eventRevision);
+  eventRevisionRef.current = eventRevision;
+  const consumed = useRef({ revision: eventRevision, resync: invalidations.resync });
 
   const load = useCallback(
     async (cursor?: string, index = 0) => {
@@ -157,14 +147,15 @@ export function useCollection<T>(path: string, query?: Query, options: QueryOpti
       const controller = new AbortController();
       request.current = controller;
       const ticket = ++generation.current;
+      const startedRevision = eventRevisionRef.current;
       setLoading(true);
       setError(null);
       try {
-        const value = await client.get<Page<T>>(
+        const value = pageValue<T>(await client.get<unknown>(
           path,
           { limit: 50, ...stableQuery, ...(cursor ? { cursor } : {}) },
           { signal: controller.signal },
-        );
+        ), path);
         if (ticket !== generation.current || controller.signal.aborted) return;
         const original = pagesRef.current[0];
         if (cursor && original && value.snapshot.id !== original.snapshot.id)
@@ -175,7 +166,7 @@ export function useCollection<T>(path: string, query?: Query, options: QueryOpti
         setData(value);
         setPageIndex(index);
         setSnapshotExpired(false);
-        setStale(false);
+        setStale((previous) => (cursor ? previous : false) || startedRevision !== eventRevisionRef.current);
         setPages((previous) => (cursor ? [...previous.slice(0, index), value] : [value]));
       } catch (failure) {
         if (ticket !== generation.current || controller.signal.aborted || aborted(failure)) return;
@@ -185,13 +176,22 @@ export function useCollection<T>(path: string, query?: Query, options: QueryOpti
           setPages([]);
         }
       } finally {
-        if (ticket === generation.current && !controller.signal.aborted) setLoading(false);
+        if (ticket === generation.current && !controller.signal.aborted) {
+          request.current = null;
+          setLoading(false);
+          if (dirty.current) {
+            dirty.current = false;
+            refresh();
+          }
+        }
       }
     },
-    [client, enabled, path, key, stableQuery],
+    [client, enabled, path, key, stableQuery, refresh],
   );
 
+  loadRef.current = () => { void load(); };
   useEffect(() => {
+    dirty.current = false;
     setData(undefined);
     setPages([]);
     setPageIndex(0);
@@ -201,15 +201,19 @@ export function useCollection<T>(path: string, query?: Query, options: QueryOpti
     void load();
     return () => {
       request.current?.abort();
+      request.current = null;
+      dirty.current = false;
       generation.current++;
     };
-  }, [load, revision]);
+  }, [load]);
   useEffect(() => {
-    if (!latest || !relevant(latest.type, path, families)) return;
-    // Preserve cursor pages and avoid exhausting the server's four-snapshot quota.
-    if (latest.type === 'snapshot_required') refresh();
+    const previous = consumed.current;
+    consumed.current = { revision: eventRevision, resync: invalidations.resync };
+    if (previous.revision === eventRevision) return;
+    // A resync cannot be hidden by later unrelated events in the same chunk.
+    if (previous.resync !== invalidations.resync) refresh();
     else setStale(true);
-  }, [latest, path, families, refresh]);
+  }, [eventRevision, invalidations.resync, refresh]);
   useEffect(() => {
     if (!data) return;
     const remaining = Date.parse(data.snapshot.expires_at) - Date.now();

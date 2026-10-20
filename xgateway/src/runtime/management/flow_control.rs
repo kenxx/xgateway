@@ -116,6 +116,45 @@ impl FlowControl for KernelFlowControl {
             }
         })
     }
+    fn prepare_tcp_termination_batch_owned(
+        &self,
+        identities: &[FlowIdentity],
+    ) -> Result<Vec<Result<bool>>> {
+        let keys = identities
+            .iter()
+            .map(|identity| flow_key(identity.protocol, identity.client, identity.destination))
+            .collect::<Result<Vec<_>>>()?;
+        self.with(|maps| {
+            maps.prepare_tcp_guard_batch()?;
+            let mut reserved = Vec::with_capacity(identities.len());
+            for (identity, key) in identities.iter().zip(keys) {
+                let result = maps
+                    .reserve_tcp_guard_new_prepared(key, identity.cookie)
+                    .map_err(|error| {
+                        if error.to_string().contains("capacity") {
+                            anyhow!("termination_guard_full")
+                        } else {
+                            error
+                        }
+                    });
+                let failed = result.is_err();
+                reserved.push(result);
+                if failed {
+                    break;
+                }
+            }
+            // The registry records successful reservations before handling the
+            // first failure, so its owner retains failed rollback protection.
+            Ok(reserved)
+        })
+        .map_err(|error| {
+            if error.to_string().contains("capacity") {
+                anyhow!("termination_guard_full")
+            } else {
+                error
+            }
+        })
+    }
     fn cancel_tcp_reservation(&self, identity: &FlowIdentity) -> Result<bool> {
         self.with(|maps| {
             maps.cancel_tcp_guard(

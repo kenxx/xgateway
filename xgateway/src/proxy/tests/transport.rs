@@ -78,6 +78,7 @@ async fn plaintext_node_group_counters_include_live_tcp_and_udp() {
         .unwrap();
     assert_eq!(response, payload);
     let counters = traffic_snapshot()
+        .items
         .into_iter()
         .find(|row| row.group == group)
         .unwrap();
@@ -123,6 +124,7 @@ async fn plaintext_node_group_counters_include_live_tcp_and_udp() {
         b"metric-udp"
     );
     let counters = traffic_snapshot()
+        .items
         .into_iter()
         .find(|row| row.group == group)
         .unwrap();

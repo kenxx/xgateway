@@ -1,34 +1,9 @@
 /** API v1 wire types. Counters and revisions remain decimal strings. */
-export type Decimal = string;
+import type { Meta, Decimal, RuleCounters } from './contractTypes';
+export type { Meta, Decimal, Snapshot, Page, RuleCounters, DnsCache } from './contractTypes';
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Query = Record<string, string | number | boolean | null | undefined>;
 export type Role = 'read' | 'admin';
-export interface Meta {
-  instance_id: string;
-  config_generation: number;
-  control_revision: Decimal;
-  observed_at: string;
-  updating: boolean;
-}
-export interface Snapshot {
-  id: string;
-  started_at: string;
-  completed_at: string;
-  expires_at: string;
-  complete: boolean;
-  consistency: 'config_snapshot' | 'database_snapshot' | 'bounded_scan';
-  captured_count: number;
-  truncation_reason: string | null;
-}
-export interface Page<T> {
-  items: T[];
-  next_cursor: string | null;
-  total: number | null;
-  snapshot: Snapshot;
-  meta: Meta;
-  pool?: Record<string, Json> | null;
-  pools?: Array<Record<string, Json>>;
-}
 export interface ErrorBody {
   code: string;
   message: string;
@@ -155,6 +130,9 @@ export interface Node {
   proxy_sessions_open: number | null;
   payload_from_client_total: Decimal | null;
   payload_to_client_total: Decimal | null;
+  payload_from_client_sample?: Decimal | null;
+  payload_to_client_sample?: Decimal | null;
+  proxy_counters_complete?: boolean;
   meta?: Meta;
 }
 export type Target =
@@ -185,42 +163,45 @@ export interface Flow {
   payload_to_client_total: Decimal | null;
   rule: { index: number; text: string } | null;
 }
-export interface DhcpLease {
+export type DhcpLease = {
   lan_id?: string;
+  kind: 'lease' | 'reservation' | 'guard';
+  lease_id: string | null;
   mac: string;
   ip: string;
-  kind: 'lease' | 'reservation' | 'guard';
   hostname: string | null;
-  lease_id: string | null;
+  static_binding: boolean;
+  can_revoke: boolean;
+  degraded: boolean;
   granted_at: string | null;
   expires_at: string | null;
   hold_until: string | null;
-  static_binding: boolean;
-  can_revoke: boolean;
-}
+  client_id_fingerprint: string | null;
+};
 export interface Rule {
   index: number;
   text: string;
   kind: string;
   config_generation: number;
   target: Target;
-  counters: Record<string, Decimal | boolean | null>;
+  counters: RuleCounters;
 }
-export interface Provider {
+export type Provider = {
   name: string;
   type: string;
   behavior: string | null;
   source: { kind: 'file' | 'url'; path?: string | null; url?: string | null };
-  via: string;
-  status: 'ok' | 'stale' | 'failed';
-  entries: number | null;
-  size_bytes: Decimal | null;
-  interval_ms: number;
+  via: string | null;
+  loaded_sha256: string | null;
   loaded_at: string | null;
   last_attempt_at: string | null;
   next_update_at: string | null;
-  last_error: string | null;
-}
+  interval_ms: number | null;
+  entries: number | null;
+  size_bytes: string | null;
+  status: string;
+  last_error: unknown;
+};
 export interface Config {
   config: Record<string, Json>;
   config_generation: number;
@@ -262,6 +243,8 @@ export interface Stats {
   proxy: {
     payload_from_client_total: Decimal;
     payload_to_client_total: Decimal;
+    attribution_complete?: boolean;
+    retired_detail_evictions_total?: Decimal;
     sessions_created_total: Decimal;
     sessions_closed_total: Decimal;
     stale_generation_sessions_open: number;
@@ -290,37 +273,33 @@ export interface Stats {
   flow_observations: Record<string, Json>;
   termination_guards: Record<string, Json>;
 }
-export interface DnsMapping {
+export type DnsMapping = {
   ip: string;
   domain: string | null;
-  target: Target;
-  conflict: boolean;
-  ttl_remaining_ms: number;
-  expires_at: string | null;
-  config_generation: number | null;
+  target: Target | null;
+  config_generation: number;
+  rule: { index: number; text: string } | null;
   published_at: string | null;
-}
-export interface DnsCache {
-  domain: string;
-  type: string;
-  upstream: string;
-  answers: Json[];
-  ttl_remaining_ms: number;
-  expires_at?: string | null;
-}
-export interface DnsUpstream {
+  expires_at: string | null;
+  ttl_remaining_ms: number | null;
+  conflict: boolean;
+  previous: { domain: string; target: Target | null; observed_at: string } | null;
+  attribution: string;
+};
+export type DnsUpstream = {
   name: string;
   via: string;
-  servers: Array<{
+  servers: {
     address: string;
     up: boolean | null;
-    latency_ms: number | null;
-    queries_total: Decimal;
-    failures_total: Decimal;
-    timeouts_total: Decimal;
     last_response_at: string | null;
-  }>;
-}
+    latency_ms: number | null;
+    queries_total: string | null;
+    timeouts_total: string | null;
+    failures_total: string | null;
+    counter_epoch: string;
+  }[];
+};
 export interface Change {
   id: Decimal;
   time: string;
@@ -377,3 +356,36 @@ export interface DnsDiagnostic {
   transport_attempts: DnsTransportAttempt[];
   transport_attempts_truncated: boolean;
 }
+
+export type DhcpPool = {
+  lan_id?: string;
+  start: string;
+  end: string;
+  size: number;
+  active_dynamic: number;
+  active_static_in_pool: number;
+  offers: number;
+  held_by_guards: number;
+  reserved_in_pool: number;
+  unavailable_unique_ips: number;
+};
+
+export type RulePreview = {
+  meta: Meta;
+  input: { domain?: string | null; ip?: string | null };
+  config_generation: number;
+  control_revision: string;
+  match_status?: 'determined' | 'incomplete';
+  scope: string;
+  matched?: { index: number; text: string } | null;
+  target?: Target | null;
+  missing_inputs?: string[];
+  blocking_rules?: number[];
+  effective_source?: string;
+  post_decision_action?: string;
+  node_preview?: NodePreview;
+  trace?: { group: string; type: string; member?: string; strategy?: string }[];
+  answers?: RulePreview[];
+  truncated?: boolean;
+  diagnostic?: DnsDiagnostic;
+};

@@ -2,12 +2,12 @@
 import ipaddress
 import os
 import secrets
+from copy import deepcopy
 from pathlib import Path
-
-import yaml
 
 from .common import DeploymentError, private_directory, private_file
 from .lans import configuration_lans
+from .yaml_config import load_config, replace_api
 
 UI_DIRECTORY = "/usr/share/xgateway/ui"
 WEB_TOKEN = Path("/etc/xgateway/tokens/web-admin")
@@ -66,12 +66,16 @@ def apply_web_config(config, args):
 
 
 def existing_web_config(encoded, args):
-    try:
-        config = yaml.safe_load(encoded)
-    except (yaml.YAMLError, UnicodeError):
-        raise DeploymentError("existing configuration could not be parsed; its contents were not printed") from None
+    config = load_config(encoded)
+    # YAML aliases may share an API mapping/token list with another field.
+    # API edits must never mutate those business fields through shared objects.
+    if "api" in config:
+        config["api"] = deepcopy(config["api"])
     config = apply_web_config(config, args)
-    return config, yaml.safe_dump(config, sort_keys=False).encode()
+    updated = replace_api(encoded, config["api"])
+    # Reject unresolved aliases before creating credentials or stopping service.
+    load_config(updated)
+    return config, updated
 
 
 def ensure_web_token():

@@ -8,12 +8,18 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use shadowsocks::relay::socks5::Address;
 use std::{
+    io,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context as TaskContext, Poll},
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     time::timeout,
 };
 use tokio_rustls::{
@@ -29,6 +35,7 @@ use crate::{
     dns::{
         DirectDnsTransport, DnsEndpoint, DnsPreviewAttempt, DnsProtocol, DnsTransport,
         ExchangeFuture,
+        failure::{DnsFailure, category, ensure_budget, is_timeout, within_deadline},
         stream::{BoxDnsIo, DnsStreamPool},
         transport::{DnsDestination, destinations, effective_endpoint, legacy_upstream},
     },
@@ -45,6 +52,63 @@ pub struct ProxyDnsTransport {
     pub(super) streams: DnsStreamPool,
 }
 const PREVIEW_TRACE_LIMIT: usize = 64;
+
+/// Record failures at the SS socket boundary before TLS/hyper wraps them.
+/// A valid TLS alert, HTTP error or DNS mismatch never crosses this boundary
+/// as an I/O error and therefore cannot penalize the shared proxy node.
+#[derive(Debug)]
+struct ProxyDnsIoFailure(io::Error);
+impl std::fmt::Display for ProxyDnsIoFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", DnsFailure::ProxyIo, self.0)
+    }
+}
+impl std::error::Error for ProxyDnsIoFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+struct ProxyDnsIo(BoxDnsIo);
+fn proxy_io_result<T>(result: io::Result<T>) -> io::Result<T> {
+    result.map_err(|error| io::Error::new(error.kind(), ProxyDnsIoFailure(error)))
+}
+impl AsyncRead for ProxyDnsIo {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0)
+            .poll_read(cx, buffer)
+            .map(proxy_io_result)
+    }
+}
+impl AsyncWrite for ProxyDnsIo {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0)
+            .poll_write(cx, bytes)
+            .map(proxy_io_result)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx).map(proxy_io_result)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx).map(proxy_io_result)
+    }
+}
+fn proxy_io_failed(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<ProxyDnsIoFailure>()
+            || cause
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::get_ref)
+                .is_some_and(|inner| inner.is::<ProxyDnsIoFailure>())
+    })
+}
 #[derive(Default)]
 struct PreviewTrace {
     attempts: Vec<DnsPreviewAttempt>,
@@ -129,6 +193,7 @@ impl ProxyDnsTransport {
         request: Vec<u8>,
         tcp: bool,
         preview: bool,
+        deadline: tokio::time::Instant,
     ) -> ExchangeFuture<'a> {
         Box::pin(async move {
             let endpoint = effective_endpoint(endpoint, tcp);
@@ -152,7 +217,7 @@ impl ProxyDnsTransport {
                 };
                 let result = self
                     .direct
-                    .exchange_endpoint(&endpoint, upstream, request, false, self.timeout)
+                    .exchange_endpoint(&endpoint, upstream, request, false, deadline)
                     .await;
                 if preview {
                     self.finish_preview(attempt, result.is_ok());
@@ -161,6 +226,7 @@ impl ProxyDnsTransport {
             }
             let mut last = anyhow::anyhow!("DNS upstream has no addresses");
             for target in destinations(&endpoint, upstream)? {
+                ensure_budget(deadline)?;
                 let selection = match &target {
                     DnsDestination::Socket(address) if address.is_ipv4() => {
                         if preview {
@@ -250,20 +316,44 @@ impl ProxyDnsTransport {
                         Address::DomainNameAddress(host.clone(), *port)
                     }
                 };
-                let result = timeout(self.timeout, async {
+                let proxy = selected.node.node().is_some();
+                let connecting = AtomicBool::new(false);
+                let attempt_deadline = deadline.min(tokio::time::Instant::now() + self.timeout);
+                let result = within_deadline(attempt_deadline, async {
                     if endpoint.protocol == DnsProtocol::Udp {
-                        let mut session = self.ss.udp_target(&selected.node, destination).await?;
-                        session.send(&request).await?;
+                        connecting.store(true, Ordering::Relaxed);
+                        let mut session = self
+                            .ss
+                            .udp_target(&selected.node, destination)
+                            .await
+                            .context(if proxy {
+                                DnsFailure::ProxyConnect
+                            } else {
+                                DnsFailure::UpstreamIo
+                            })?;
+                        connecting.store(false, Ordering::Relaxed);
+                        session.send(&request).await.context(if proxy {
+                            DnsFailure::ProxyIo
+                        } else {
+                            DnsFailure::UpstreamIo
+                        })?;
                         let receiver = session.receiver();
                         let mut answer = vec![0; 65_536];
                         loop {
-                            let (length, control) = receiver.recv(&mut answer).await?;
+                            let (length, control) =
+                                receiver.recv(&mut answer).await.context(if proxy {
+                                    DnsFailure::ProxyIo
+                                } else {
+                                    DnsFailure::UpstreamIo
+                                })?;
                             if session.accept_response(&control)
                                 && length >= 12
                                 && request.len() >= 2
                                 && answer[..2] == request[..2]
                             {
                                 answer.truncate(length);
+                                let expected = hickory_proto::op::Message::from_vec(&request)?;
+                                crate::dns::decode_upstream(&answer, &expected)?;
                                 break Ok(answer);
                             }
                         }
@@ -276,22 +366,52 @@ impl ProxyDnsTransport {
                         );
                         self.streams
                             .exchange(key, &endpoint, request.clone(), async {
-                                Ok(Box::new(
-                                    self.ss.connect_target(&selected.node, destination).await?,
-                                ) as BoxDnsIo)
+                                connecting.store(true, Ordering::Relaxed);
+                                let stream = self
+                                    .ss
+                                    .connect_target(&selected.node, destination)
+                                    .await
+                                    .context(if proxy {
+                                        DnsFailure::ProxyConnect
+                                    } else {
+                                        DnsFailure::UpstreamIo
+                                    })?;
+                                connecting.store(false, Ordering::Relaxed);
+                                let stream = Box::new(stream) as BoxDnsIo;
+                                Ok(if proxy {
+                                    Box::new(ProxyDnsIo(stream)) as BoxDnsIo
+                                } else {
+                                    stream
+                                })
                             })
                             .await
                     }
                 })
                 .await
-                .context("proxied DNS request timed out")
-                .and_then(|r: Result<Vec<u8>>| r);
+                .map_err(|error| {
+                    if proxy_io_failed(&error) {
+                        error.context(DnsFailure::ProxyIo)
+                    } else {
+                        error
+                    }
+                });
                 if preview {
                     self.finish_preview(attempt, result.is_ok());
                 } else {
                     match &result {
                         Ok(_) => selected.passive_success(),
-                        Err(_) => selected.passive_failure(),
+                        Err(error)
+                            if proxy
+                                && (matches!(
+                                    category(error),
+                                    Some(DnsFailure::ProxyConnect | DnsFailure::ProxyIo)
+                                ) || proxy_io_failed(error)
+                                    || (is_timeout(error)
+                                        && connecting.load(Ordering::Relaxed))) =>
+                        {
+                            selected.passive_failure()
+                        }
+                        Err(_) => {}
                     }
                 }
                 match result {
@@ -318,6 +438,7 @@ impl DnsTransport for ProxyDnsTransport {
                 request,
                 tcp,
                 false,
+                tokio::time::Instant::now() + self.timeout,
             )
             .await
         })
@@ -336,6 +457,7 @@ impl DnsTransport for ProxyDnsTransport {
                 request,
                 tcp,
                 true,
+                tokio::time::Instant::now() + self.timeout,
             )
             .await
         })
@@ -347,7 +469,14 @@ impl DnsTransport for ProxyDnsTransport {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a> {
-        self.exchange_with(server, upstream, request, tcp, false)
+        self.exchange_with(
+            server,
+            upstream,
+            request,
+            tcp,
+            false,
+            tokio::time::Instant::now() + self.timeout,
+        )
     }
     fn exchange_server_preview<'a>(
         &'a self,
@@ -356,7 +485,34 @@ impl DnsTransport for ProxyDnsTransport {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a> {
-        self.exchange_with(server, upstream, request, tcp, true)
+        self.exchange_with(
+            server,
+            upstream,
+            request,
+            tcp,
+            true,
+            tokio::time::Instant::now() + self.timeout,
+        )
+    }
+    fn exchange_server_until<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+        deadline: tokio::time::Instant,
+    ) -> ExchangeFuture<'a> {
+        self.exchange_with(server, upstream, request, tcp, false, deadline)
+    }
+    fn exchange_server_preview_until<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+        deadline: tokio::time::Instant,
+    ) -> ExchangeFuture<'a> {
+        self.exchange_with(server, upstream, request, tcp, true, deadline)
     }
 }
 

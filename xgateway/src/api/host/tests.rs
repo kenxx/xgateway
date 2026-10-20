@@ -93,6 +93,41 @@ async fn host_baselines_survive_reopen_and_never_cross_hosts() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn clean_release_starts_a_new_baseline_but_crash_reopen_keeps_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let key = "net.ipv4.conf.lan.rp_filter";
+    let owner = HostOwnership::open_with_id(&path, "host-a".into())
+        .await
+        .unwrap();
+    owner.record_sysctl(key, "2", "0").await.unwrap();
+    owner.claim("lan-link:lan", false).await.unwrap();
+    // Failed/stale cleanup cannot release another applied value.
+    owner.release_sysctl(key, "2", "1").await.unwrap();
+    assert_eq!(owner.original(key).await.unwrap().as_deref(), Some("2"));
+    drop(owner);
+    let owner = HostOwnership::open_with_id(&path, "host-a".into())
+        .await
+        .unwrap();
+    owner.record_sysctl(key, "0", "0").await.unwrap();
+    assert_eq!(owner.original(key).await.unwrap().as_deref(), Some("2"));
+    owner.release_sysctl(key, "2", "0").await.unwrap();
+    owner.release("lan-link:lan").await.unwrap();
+    assert!(owner.original(key).await.unwrap().is_none());
+    assert!(!owner.owns("lan-link:lan").await.unwrap());
+    drop(owner);
+    // An administrator changes the value while the daemon is stopped.
+    let owner = HostOwnership::open_with_id(&path, "host-a".into())
+        .await
+        .unwrap();
+    owner.record_sysctl(key, "1", "0").await.unwrap();
+    assert_eq!(owner.original(key).await.unwrap().as_deref(), Some("1"));
+    assert!(owner.claim("lan-link:lan", true).await.is_err());
+    owner.claim("lan-link:lan", false).await.unwrap();
+    assert!(owner.owns("lan-link:lan").await.unwrap());
+}
 struct MockExecutor {
     files: Mutex<HashMap<String, String>>,
     nft: Value,

@@ -1,5 +1,6 @@
 //! Durable DHCP leases and select-group choices. SQLite never runs on Tokio workers.
 
+use crate::dhcp::ClockSample;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -11,6 +12,12 @@ use std::{
 
 const SCHEMA_VERSION: i64 = 2;
 pub const DEFAULT_LAN_ID: &str = "default";
+
+// Keep reads and transactional deletion identical. A foreign boot remains occupied
+// until LeaseManager has persisted its trusted-UTC or conservative recovery.
+pub(crate) const DHCP_LEASE_OCCUPIED_SQL: &str =
+    "CASE WHEN i.mac IS NULL THEN (?5 = 0 OR l.expires_at > ?1)
+     ELSE i.boot_id != ?3 OR i.ack_deadline_ms > ?4 END";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
@@ -140,7 +147,9 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction = connection.transaction()?;
             transaction.execute(
-                "DELETE FROM dhcp_lease WHERE lan_id = ?1 AND expires_at <= ?2",
+                "DELETE FROM dhcp_lease WHERE lan_id = ?1 AND expires_at <= ?2
+                 AND NOT EXISTS(SELECT 1 FROM dhcp_identity i
+                   WHERE i.lan_id = dhcp_lease.lan_id AND i.mac = dhcp_lease.mac)",
                 params![lease.lan_id, lease.updated_at],
             )?;
             transaction
@@ -165,22 +174,47 @@ impl Store {
         .await
     }
 
+    /// Latest advertised lease expiry in UTC; allocation must use `load_dhcp_leases`.
     pub async fn load_leases(&self, now: i64) -> Result<Vec<Lease>> {
-        self.query_leases(None, now).await
+        self.query_leases(None, Some(now), None).await
     }
 
     pub async fn load_lan_leases(&self, lan_id: &str, now: i64) -> Result<Vec<Lease>> {
         validate_lan_id(lan_id)?;
-        self.query_leases(Some(lan_id.to_owned()), now).await
+        self.query_leases(Some(lan_id.to_owned()), Some(now), None)
+            .await
     }
 
-    async fn query_leases(&self, lan_id: Option<String>, now: i64) -> Result<Vec<Lease>> {
+    /// Addresses still occupied by the longest persisted ACK promise.
+    pub async fn load_dhcp_leases(&self, clock: &ClockSample) -> Result<Vec<Lease>> {
+        self.query_leases(None, Some(clock.unix_seconds), Some(clock.clone()))
+            .await
+    }
+
+    pub(crate) async fn all_lan_leases(&self, lan_id: &str) -> Result<Vec<Lease>> {
+        validate_lan_id(lan_id)?;
+        self.query_leases(Some(lan_id.to_owned()), None, None).await
+    }
+
+    async fn query_leases(
+        &self,
+        lan_id: Option<String>,
+        now: Option<i64>,
+        clock: Option<ClockSample>,
+    ) -> Result<Vec<Lease>> {
         self.with_connection(move |connection| {
-            let mut statement = connection.prepare(
-                "SELECT lan_id, mac, ip, hostname, expires_at, updated_at FROM dhcp_lease
-                 WHERE expires_at > ?1 AND (?2 IS NULL OR lan_id = ?2) ORDER BY lan_id, mac",
-            )?;
-            let rows = statement.query_map(params![now, lan_id], |row| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT l.lan_id, l.mac, l.ip, l.hostname, l.expires_at, l.updated_at
+                 FROM dhcp_lease l LEFT JOIN dhcp_identity i ON i.lan_id = l.lan_id AND i.mac = l.mac
+                 WHERE (?1 IS NULL OR CASE WHEN ?3 IS NULL THEN l.expires_at > ?1
+                   ELSE {DHCP_LEASE_OCCUPIED_SQL} END)
+                 AND (?2 IS NULL OR l.lan_id = ?2) ORDER BY l.lan_id, l.mac",
+            ))?;
+            let rows = statement.query_map(params![
+                now, lan_id, clock.as_ref().map(|v| &v.boot_id),
+                clock.as_ref().map(|v| v.boottime_ms),
+                clock.as_ref().map(|v| v.utc_trusted),
+            ], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,

@@ -113,6 +113,14 @@ impl SessionHandle {
             &self.entry.attributed_counters.download
         };
         counter.fetch_add(length as u64, Ordering::Relaxed);
+        for counters in &self.entry.named_counters {
+            let counter = if upload {
+                &counters.upload
+            } else {
+                &counters.download
+            };
+            counter.fetch_add(length as u64, Ordering::Relaxed);
+        }
         if let Some(registry) = self.entry.registry.upgrade() {
             let counter = if upload {
                 &registry.counters.upload
@@ -154,6 +162,9 @@ impl Drop for SessionOwner {
             .attributed_counters
             .closed
             .fetch_add(1, Ordering::Relaxed);
+        for counters in &self.entry.named_counters {
+            counters.closed.fetch_add(1, Ordering::Relaxed);
+        }
         if let Some(registry) = self.entry.registry.upgrade() {
             registry.counters.closed.fetch_add(1, Ordering::Relaxed);
             match self.entry.tuple.protocol {

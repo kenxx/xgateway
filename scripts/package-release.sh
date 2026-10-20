@@ -14,6 +14,7 @@ esac
 
 version=$(python3 scripts/release_artifacts.py "$target" --field version)
 epoch=$(python3 scripts/release_artifacts.py "$target" --field epoch)
+provenance=$(python3 scripts/release_artifacts.py "$target" --field provenance)
 target_dir="${CARGO_TARGET_DIR:-target}"
 daemon="$target_dir/$target/release/xgatewayd"
 client="$target_dir/$target/release/xgatewayctl"
@@ -28,8 +29,12 @@ install -d -m 0755 "$package" "$package/bin" "$package/lib" "$package/deploy" "$
 install -m 0755 "$daemon" "$package/bin/xgatewayd"
 install -m 0755 "$client" "$package/bin/xgatewayctl"
 install -m 0644 "$bpf" "$package/lib/xgateway-ebpf"
+install -m 0644 "$provenance" "$package/build-provenance.json"
 install -d -m 0755 "$package/share/xgateway"
 python3 scripts/web_assets.py "$package/share/xgateway/ui"
+python3 scripts/release_artifacts.py "$target" --verify-payload \
+  "$package/bin/xgatewayd" "$package/bin/xgatewayctl" \
+  "$package/lib/xgateway-ebpf" "$package/share/xgateway/ui"
 install -m 0644 config.example.yaml README.md "$package/"
 python3 - "$package/deploy" <<'PY'
 from pathlib import Path

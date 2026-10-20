@@ -3,15 +3,10 @@
 use super::*;
 
 impl GatewayApi {
-    pub(super) async fn select(&self, command: &Command) -> Result<Value> {
+    pub(super) async fn select(&self, command: &Command, name: &str) -> Result<Value> {
         let _commit = self.commit_gate.lock().await;
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
         let current = self.current();
-        let name = command
-            .path
-            .strip_prefix("/groups/")
-            .and_then(|p| p.strip_suffix("/selection"))
-            .context("invalid group route")?;
         self.control
             .ensure_domain_ready(&format!("selection:{name}"))
             .await?;
@@ -78,24 +73,20 @@ impl GatewayApi {
             .await?;
         Ok(result)
     }
-    pub(super) async fn healthcheck(&self, command: &Command) -> Result<Value> {
+    pub(super) async fn healthcheck(
+        &self,
+        command: &Command,
+        name: &str,
+        group: bool,
+    ) -> Result<Value> {
         let current = self.current();
         ensure!(
             body_u32(&command.body, "expected_generation")? == current.generation,
             "generation_conflict"
         );
-        let checks = if let Some(name) = command
-            .path
-            .strip_prefix("/groups/")
-            .and_then(|p| p.strip_suffix("/healthcheck"))
-        {
+        let checks = if group {
             current.groups.probe_targets(name)?
         } else {
-            let name = command
-                .path
-                .strip_prefix("/nodes/")
-                .and_then(|p| p.strip_suffix("/healthcheck"))
-                .context("invalid health route")?;
             let (node, url) = current.groups.node_for_probe(name)?;
             vec![(crate::group::ResolvedTarget::Proxy(node), url)]
         };

@@ -8,56 +8,48 @@ pub(super) async fn automatic_command(
     path: &str,
     body: Value,
 ) -> api::ApiResult<Value> {
+    let typed = api::commands::ControlCommand::parse("POST", path, &BTreeMap::new(), &body)?;
     let generation = api.selector.snapshot.load_full().generation;
     let request_id = candidates::opaque_id("req");
+    let path = path.to_owned();
     let accepted = api
-        .control
-        .accept_operation(NewOperation {
-            operation_type: if path.contains("providers") {
-                "provider.update"
-            } else if path.contains("reload") {
-                "config.reload"
-            } else {
-                "config.validate"
-            }
-            .into(),
-            actor: actor.clone(),
-            credential_revision: None,
-            request_id: request_id.clone(),
-            base_generation: generation,
-            idempotency_key: None,
-            signature: candidates::sha256(
-                &serde_json::to_vec(&(path, &body))
-                    .map_err(|error| api::map_error(error.into()))?,
-            ),
-            now: api::now(),
-        })
-        .await
-        .map_err(api::map_error)?;
-    let operation = api
-        .control
-        .start_operation(&accepted.operation.id, "preparing", api::now())
-        .await
-        .map_err(api::map_error)?;
-    let result = api
-        .execute(Command {
-            method: "POST".into(),
-            path: path.into(),
-            query: BTreeMap::new(),
-            body,
-            identity: Identity {
-                actor,
-                role: crate::config::ApiRole::Admin,
-                credential_revision: "system".into(),
+        .runner
+        .accept_and_submit(
+            api.clone(),
+            api.control.clone(),
+            NewOperation {
+                operation_type: typed.operation_type().into(),
+                actor: actor.clone(),
+                credential_revision: None,
+                request_id,
+                base_generation: generation,
+                idempotency_key: None,
+                signature: api::persistence::canonical_request_signature("POST", &path, &[], &body),
+                now: api::now(),
             },
-            operation: operation.clone(),
-        })
-        .await;
-    let _ = api
-        .control
-        .finish_operation(&operation.id, result.clone(), api::now())
-        .await;
-    result
+            move |operation| Command {
+                control: typed,
+                method: "POST".into(),
+                path,
+                query: BTreeMap::new(),
+                body,
+                identity: Identity {
+                    actor,
+                    role: crate::config::ApiRole::Admin,
+                    credential_revision: "system".into(),
+                },
+                operation,
+            },
+            None,
+        )
+        .await
+        .map_err(|_| ApiError::new("interrupted", "operation acceptance owner stopped", 503))??;
+    let completion = accepted.completion.ok_or_else(|| {
+        ApiError::new("internal", "automatic operation unexpectedly replayed", 500)
+    })?;
+    completion
+        .await
+        .map_err(|_| ApiError::new("interrupted", "operation runner stopped", 503))?
 }
 
 pub(super) async fn automatic_reload(

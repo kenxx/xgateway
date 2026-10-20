@@ -57,6 +57,24 @@ pub trait FlowControl: Send + Sync {
         self.prepare_tcp_termination(identity)?;
         Ok(true)
     }
+    /// Preflight failure must have no reservation side effects. Per-item
+    /// results preserve successful ownership before a later failure so the
+    /// caller can roll back, including retaining failed rollback guards.
+    fn prepare_tcp_termination_batch_owned(
+        &self,
+        identities: &[FlowIdentity],
+    ) -> Result<Vec<Result<bool>>> {
+        let mut results = Vec::with_capacity(identities.len());
+        for identity in identities {
+            let result = self.prepare_tcp_termination_owned(identity);
+            let failed = result.is_err();
+            results.push(result);
+            if failed {
+                break;
+            }
+        }
+        Ok(results)
+    }
     /// Roll back only a TERMINATING reservation, comparing owner and cookie.
     /// A CLOSED guard must never be released by this method.
     fn cancel_tcp_reservation(&self, _identity: &FlowIdentity) -> Result<bool> {

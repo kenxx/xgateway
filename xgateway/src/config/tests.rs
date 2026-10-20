@@ -1,5 +1,32 @@
 use super::*;
 use std::{path::PathBuf, time::Duration};
+#[test]
+fn python_and_rust_share_strict_yaml_contract_fixtures() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../deploy/tests/fixtures/yaml_contract.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let options = serde_saphyr::options! {
+            strict_booleans: true,
+            duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
+        };
+        let result = serde_saphyr::from_str_with_options::<serde_json::Value>(
+            case["yaml"].as_str().unwrap(),
+            options,
+        );
+        if case["error"] == true {
+            assert!(result.is_err(), "fixture {}", case["name"]);
+        } else {
+            assert_eq!(
+                result.unwrap(),
+                case["expected"],
+                "fixture {}",
+                case["name"]
+            );
+        }
+    }
+}
 fn sample() -> String {
     std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),

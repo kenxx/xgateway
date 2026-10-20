@@ -41,6 +41,7 @@ struct MockBackend {
     executions: AtomicUsize,
     prepared: AtomicUsize,
     prepare_fail: AtomicBool,
+    read_fail: AtomicBool,
     delay_ms: AtomicU64,
     fail: AtomicBool,
 }
@@ -56,6 +57,7 @@ impl MockBackend {
             executions: AtomicUsize::new(0),
             prepared: AtomicUsize::new(0),
             prepare_fail: AtomicBool::new(false),
+            read_fail: AtomicBool::new(false),
             delay_ms: AtomicU64::new(0),
             fail: AtomicBool::new(false),
         }
@@ -88,6 +90,7 @@ impl Backend for MockBackend {
         _query: BTreeMap<String, String>,
     ) -> BoxFuture<'_, ApiResult<ReadView>> {
         async move {
+            if self.read_fail.load(Ordering::SeqCst) { return Err(ApiError::new("not_ready", "capture unavailable", 503)); }
             let generation=self.generation.load(Ordering::SeqCst);
             let mut view=ReadView::new(ReadMeta{instance_id:"inst_test".into(),config_generation:generation,control_revision:0,observed_at:"2026-10-13T00:00:00Z".into(),updating:false},self.config.clone(),self.rules.clone(),BTreeMap::new());
             view.system=json!({"version":"test","status":"ready"});view.health=json!({"status":"ok"});
@@ -210,3 +213,52 @@ mod request_contract;
 mod snapshots_contract;
 #[path = "server/tests/transport.rs"]
 mod transport_contract;
+
+#[tokio::test]
+async fn signed_cursor_continues_without_live_capture_or_metadata_reads() {
+    let fixture = fixture().await;
+    let app = router(fixture.app.clone(), false);
+    let (status, first) = json_response(
+        app.clone(),
+        request(Method::GET, "/api/v1/flows?limit=1", Some(READ), None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    fixture.backend.read_fail.store(true, Ordering::SeqCst);
+    fixture
+        .control
+        .store()
+        .with_connection(|connection| {
+            connection.execute_batch("DROP TABLE control_metadata")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, next) = json_response(
+        app.clone(),
+        request(
+            Method::GET,
+            &format!("/api/v1/flows?limit=1&cursor={cursor}"),
+            Some(READ),
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["meta"], first["meta"]);
+    assert_eq!(next["items"][0]["id"], "session_1");
+    let (status, _) = json_response(
+        app,
+        request(
+            Method::GET,
+            &format!("/api/v1/flows?limit=1&protocol=udp&cursor={cursor}"),
+            Some(READ),
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

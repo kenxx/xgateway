@@ -1,0 +1,43 @@
+[
+  {
+    "name": "strict_boolean_names",
+    "yaml": "name: on\nvia: off\nyes: yes\nno: no\nenabled: TrUe\n",
+    "expected": {
+      "name": "on",
+      "via": "off",
+      "yes": "yes",
+      "no": "no",
+      "enabled": true
+    }
+  },
+  {
+    "name": "duplicate_top_level",
+    "yaml": "name: first\nname: second\n",
+    "error": true
+  },
+  {
+    "name": "duplicate_nested",
+    "yaml": "api: {listen: first, listen: second}\n",
+    "error": true
+  },
+  {
+    "name": "alias_and_merge",
+    "yaml": "first: &defaults {one: 1}\nsecond: &merged {<<: *defaults, one: 2}\nthird: *merged\n",
+    "expected": {
+      "first": {
+        "one": 1
+      },
+      "second": {
+        "one": 2
+      },
+      "third": {
+        "one": 2
+      }
+    }
+  },
+  {
+    "name": "tagged_legacy_boolean",
+    "yaml": "enabled: !!bool on\n",
+    "error": true
+  }
+]

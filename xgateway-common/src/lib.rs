@@ -322,6 +322,7 @@ pub const CONTROL_RECLAIM_SESSION: u32 = 8;
 pub const CONTROL_UNREGISTER: u32 = 9;
 pub const CONTROL_EVICT: u32 = 10;
 pub const CONTROL_CANCEL: u32 = 11;
+pub const CONTROL_EXPIRE: u32 = 12;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlowCommand {
@@ -329,6 +330,11 @@ pub struct FlowCommand {
     pub cookie: u64,
     pub owner: u64,
     pub previous_owner: u64,
+    /// Expiry commands compare the sampled timestamp and deadline under FlowLock.
+    pub expected_last_seen_ns: u64,
+    pub now_ns: u64,
+    pub tcp_idle_ns: u64,
+    pub udp_idle_ns: u64,
     pub operation: u32,
     pub _pad: u32,
 }
@@ -400,7 +406,7 @@ mod tests {
         assert_eq!(core::mem::offset_of!(DnsEntry, expire_ns), 8);
         assert_eq!(core::mem::size_of::<StatsKey>(), 8);
         assert_eq!(core::mem::size_of::<TcpGuard>(), 32);
-        assert_eq!(core::mem::size_of::<FlowCommand>(), 48);
+        assert_eq!(core::mem::size_of::<FlowCommand>(), 80);
         assert_eq!(core::mem::offset_of!(FlowEntry, cookie), 16);
     }
     #[test]

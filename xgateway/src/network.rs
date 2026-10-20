@@ -13,7 +13,7 @@ use rtnetlink::{
     },
 };
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddrV4},
     process::Stdio,
 };
@@ -203,10 +203,12 @@ pub struct NetworkState {
     connection: tokio::task::JoinHandle<()>,
     rule: Option<RuleMessage>,
     route: Option<RouteMessage>,
-    addresses: Vec<AddressMessage>,
+    addresses: Vec<(String, AddressMessage)>,
+    lan_instances: BTreeMap<String, u32>,
     nft_owned: bool,
     ownership: HostOwnership,
-    sysctl: Vec<(String, String, String)>,
+    owned_resources: Vec<String>,
+    sysctl: Vec<(String, String, String, String)>,
 }
 impl NetworkState {
     /// Must be called only after configuration, provider and socket preflight.
@@ -235,8 +237,10 @@ impl NetworkState {
             rule: None,
             route: None,
             addresses: Vec::new(),
+            lan_instances: BTreeMap::new(),
             nft_owned: false,
             ownership,
+            owned_resources: Vec::new(),
             sysctl: Vec::new(),
         };
         if let Err(error) = state.install(config, metrics).await {
@@ -261,7 +265,9 @@ impl NetworkState {
     async fn install(&mut self, config: &Config, metrics: Option<SocketAddrV4>) -> Result<()> {
         let mut lans = Vec::with_capacity(config.lans.len());
         for lan in &config.lans {
-            lans.push((lan, self.link(&lan.interface).await?));
+            let index = self.link(&lan.interface).await?;
+            self.lan_instances.insert(lan.interface.clone(), index);
+            lans.push((lan, index));
         }
         let wan = self.link(&config.wan.interface).await?;
         let mut wan_addresses = self
@@ -333,7 +339,8 @@ impl NetworkState {
                 .await?
                 .context("persisted sysctl baseline is missing")?;
             // Register rollback before the write so failed verification also restores.
-            self.sysctl.push((path.clone(), original, value.clone()));
+            self.sysctl
+                .push((key, path.clone(), original, value.clone()));
             tokio::fs::write(&path, &value)
                 .await
                 .with_context(|| format!("write {path}"))?;
@@ -360,10 +367,12 @@ impl NetworkState {
             let resource = lan_address_resource(&lan.interface, lan.address);
             if let Some(address) = existing {
                 if self.ownership.owns(&resource).await? {
-                    self.addresses.push(address);
+                    self.addresses.push((lan.interface.clone(), address));
+                    self.owned_resources.push(resource);
                 }
             } else {
                 self.ownership.claim(&resource, false).await?;
+                self.owned_resources.push(resource);
                 let mut add = self.handle.address().add(
                     index,
                     IpAddr::V4(lan.address.addr()),
@@ -371,11 +380,12 @@ impl NetworkState {
                 );
                 let message = add.message_mut().clone();
                 add.execute().await?;
-                self.addresses.push(message);
+                self.addresses.push((lan.interface.clone(), message));
             }
             self.ownership
                 .claim(&lan_link_resource(&lan.interface), false)
                 .await?;
+            self.owned_resources.push(lan_link_resource(&lan.interface));
             self.handle
                 .link()
                 .set(rtnetlink::LinkUnspec::new_with_index(index).up().build())
@@ -384,6 +394,7 @@ impl NetworkState {
         }
         nft_apply(&nft_rules_with_metrics(config, replace, metrics)?).await?;
         self.nft_owned = true;
+        self.owned_resources.push("inet xgateway".into());
         let mut rules = self.handle.rule().get(IpVersion::V4).execute();
         let mut found = None;
         while let Some(rule) = rules.try_next().await? {
@@ -408,6 +419,10 @@ impl NetworkState {
                 found.is_some(),
             )
             .await?;
+        self.owned_resources.push(format!(
+            "policy-rule:{}:{}:100",
+            config.routing.fwmark, config.routing.table
+        ));
         if found.is_none() {
             let mut add = self
                 .handle
@@ -464,6 +479,8 @@ impl NetworkState {
                 found.is_some(),
             )
             .await?;
+        self.owned_resources
+            .push(format!("local-route:{}:0.0.0.0/0:lo", config.routing.table));
         if found.is_none() {
             self.handle.route().add(requested.clone()).execute().await?;
             found = Some(requested)
@@ -473,38 +490,117 @@ impl NetworkState {
     }
     pub async fn cleanup(&mut self) -> Result<()> {
         let mut failures = Vec::new();
+        let mut changed_interfaces = HashSet::new();
+        let mut unknown_interfaces = HashSet::new();
+        for (interface, expected) in &self.lan_instances {
+            match self
+                .handle
+                .link()
+                .get()
+                .match_name(interface.clone())
+                .execute()
+                .try_next()
+                .await
+            {
+                Ok(actual)
+                    if actual
+                        .as_ref()
+                        .is_some_and(|link| link.header.index == *expected) => {}
+                Ok(_) => {
+                    changed_interfaces.insert(interface.clone());
+                }
+                Err(error) => {
+                    unknown_interfaces.insert(interface.clone());
+                    failures.push(error.to_string());
+                }
+            }
+        }
         if let Some(rule) = self.rule.take()
-            && let Err(e) = self.handle.rule().del(rule).execute().await
+            && let Err(e) = self.handle.rule().del(rule.clone()).execute().await
         {
-            failures.push(e.to_string())
+            self.rule = Some(rule);
+            failures.push(e.to_string());
         }
         if let Some(route) = self.route.take()
-            && let Err(e) = self.handle.route().del(route).execute().await
+            && let Err(e) = self.handle.route().del(route.clone()).execute().await
         {
-            failures.push(e.to_string())
+            self.route = Some(route);
+            failures.push(e.to_string());
         }
         if self.nft_owned {
             if let Err(e) = nft_apply("delete table inet xgateway\n").await {
                 failures.push(e.to_string())
+            } else {
+                self.nft_owned = false;
             }
-            self.nft_owned = false;
         }
-        for address in self.addresses.drain(..).rev() {
-            if let Err(e) = self.handle.address().del(address).execute().await {
+        for (interface, address) in std::mem::take(&mut self.addresses).into_iter().rev() {
+            if changed_interfaces.contains(&interface) {
+                continue;
+            }
+            if unknown_interfaces.contains(&interface) {
+                self.addresses.push((interface, address));
+                continue;
+            }
+            if let Err(e) = self.handle.address().del(address.clone()).execute().await {
+                self.addresses.push((interface, address));
                 failures.push(e.to_string())
             }
         }
-        for (path, original, applied) in self.sysctl.drain(..).rev() {
-            match tokio::fs::read_to_string(&path).await {
-                Ok(actual) if actual.trim() == applied => {
-                    if let Err(error) = tokio::fs::write(&path, original).await {
+        for (key, path, original, applied) in std::mem::take(&mut self.sysctl).into_iter().rev() {
+            let interface = self
+                .lan_instances
+                .keys()
+                .find(|interface| path == format!("/proc/sys/net/ipv4/conf/{interface}/rp_filter"));
+            if interface.is_some_and(|interface| unknown_interfaces.contains(interface)) {
+                self.sysctl.push((key, path, original, applied));
+                continue;
+            }
+            let released = if interface
+                .is_some_and(|interface| changed_interfaces.contains(interface))
+            {
+                // The old interface no longer exists. Its baseline must not be
+                // restored into the new device merely because its name matches.
+                true
+            } else {
+                match tokio::fs::read_to_string(&path).await {
+                    Ok(actual) if actual.trim() == applied => {
+                        if let Err(error) = tokio::fs::write(&path, &original).await {
+                            failures.push(error.to_string());
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    Ok(_) => {
+                        tracing::warn!(%path, "sysctl changed by another owner; preserving its value");
+                        true
+                    }
+                    Err(error) => {
                         failures.push(error.to_string());
+                        false
                     }
                 }
-                Ok(_) => {
-                    tracing::warn!(%path, "sysctl changed by another owner; preserving its value")
+            };
+            if released {
+                if let Err(error) = self
+                    .ownership
+                    .release_sysctl(&key, &original, &applied)
+                    .await
+                {
+                    failures.push(error.to_string());
+                    self.sysctl.push((key, path, original, applied));
                 }
-                Err(error) => failures.push(error.to_string()),
+            } else {
+                self.sysctl.push((key, path, original, applied));
+            }
+        }
+        if failures.is_empty() {
+            for resource in std::mem::take(&mut self.owned_resources) {
+                if let Err(error) = self.ownership.release(&resource).await {
+                    failures.push(error.to_string());
+                    self.owned_resources.push(resource);
+                }
             }
         }
         if failures.is_empty() {

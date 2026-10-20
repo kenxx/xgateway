@@ -30,6 +30,8 @@ fn bpf_kernel_verifier() {
     bpf.set_group_port(0, 7890).unwrap();
     bpf.attach("lo")
         .expect("kernel verifier accepts classifier and pinned protection hook");
+    verify_expiry_race_and_guard_fragments(&mut bpf);
+    verify_reclamation_budget(&mut bpf);
     use xgateway_common::{GUARD_CAPACITY, GUARD_CLOSED, ipv4_key};
     let target = FlowKey {
         saddr: ipv4_key([203, 0, 113, 9]),
@@ -381,6 +383,380 @@ fn bpf_kernel_verifier() {
     thread.join().unwrap();
     assert!(begin.elapsed() < Duration::from_secs(2));
     assert!(scan.scanned <= 50_000 && scan.items.len() <= 10_000);
+    verify_interface_recreation_requires_restart(&mut recovered);
+}
+
+fn verify_expiry_race_and_guard_fragments(bpf: &mut Bpf) {
+    use xgateway_common::{FIN_TIMEOUT_NS, GUARD_CLOSED, ipv4_key};
+    let key = FlowKey {
+        saddr: ipv4_key([203, 0, 113, 40]),
+        daddr: ipv4_key([203, 0, 113, 41]),
+        sport: 49001,
+        dport: 4433,
+        proto: 6,
+        _pad: [0; 3],
+    };
+    let mut old = FlowEntry::new(DIRECT, 1, 1, 1);
+    old.cookie = 900;
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap())
+        .unwrap()
+        .insert(key, old, 0)
+        .unwrap();
+    let mut packet = [0u8; 54];
+    packet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+    packet[14] = 0x45;
+    packet[16..18].copy_from_slice(&40u16.to_be_bytes());
+    packet[22] = 64;
+    packet[23] = key.proto;
+    packet[26..30].copy_from_slice(&key.saddr.to_ne_bytes());
+    packet[30..34].copy_from_slice(&key.daddr.to_ne_bytes());
+    packet[34..36].copy_from_slice(&key.sport.to_be_bytes());
+    packet[36..38].copy_from_slice(&key.dport.to_be_bytes());
+    packet[46] = 0x50;
+    packet[47] = 0x10;
+    let ingress = bpf
+        .ebpf
+        .program("xgateway_ingress")
+        .unwrap()
+        .fd()
+        .unwrap()
+        .as_fd()
+        .as_raw_fd();
+    // The real classifier refreshes the same incarnation after userspace sampled it.
+    program_test_run(ingress, &packet).unwrap();
+    let refreshed = bpf.flow_identity(key).unwrap().unwrap();
+    assert_eq!(refreshed.cookie, old.cookie);
+    assert!(refreshed.last_seen_ns > old.last_seen_ns);
+    assert!(
+        !bpf.expire_flow_cache(key, old, refreshed.timestamp() + 1, 1, 1)
+            .unwrap()
+    );
+    assert_eq!(bpf.flow_identity(key).unwrap().unwrap(), refreshed);
+    assert!(
+        !bpf.expire_flow_cache(key, refreshed, refreshed.timestamp(), 1, 1)
+            .unwrap()
+    );
+    let mut stale_cookie = refreshed;
+    stale_cookie.cookie -= 1;
+    assert!(
+        !bpf.expire_flow_cache(key, stale_cookie, refreshed.timestamp() + 1, 1, 1)
+            .unwrap()
+    );
+    bpf.register_session(key, refreshed.cookie).unwrap();
+    assert!(
+        bpf.expire_flow_cache(key, refreshed, refreshed.timestamp() + 1, 1, 1)
+            .unwrap()
+    );
+    assert_eq!(
+        bpf.flow_identity(key).unwrap().unwrap().cookie,
+        refreshed.cookie,
+        "expiry preserves SESSION_META"
+    );
+    bpf.unregister_session(key, refreshed.cookie).unwrap();
+    let mut closing = old;
+    closing.touch(10, true);
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap())
+        .unwrap()
+        .insert(key, closing, 0)
+        .unwrap();
+    program_test_run(ingress, &packet).unwrap();
+    assert_eq!(
+        bpf.flow_identity(key).unwrap().unwrap().last_seen_ns,
+        closing.last_seen_ns
+    );
+    assert!(
+        !bpf.expire_flow_cache(key, closing, 10 + FIN_TIMEOUT_NS - 1, 1, 1)
+            .unwrap()
+    );
+    assert!(
+        bpf.expire_flow_cache(key, closing, 10 + FIN_TIMEOUT_NS, 1, 1)
+            .unwrap()
+    );
+    let guard = bpf
+        .ebpf
+        .program("xgateway_guard")
+        .unwrap()
+        .fd()
+        .unwrap()
+        .as_fd()
+        .as_raw_fd();
+    for populated in [false, true] {
+        if populated {
+            HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+                .unwrap()
+                .insert(key, TcpGuard::new(old.cookie, GUARD_CLOSED, bpf.owner), 0)
+                .unwrap();
+        }
+        for attached in [true, false] {
+            if !attached {
+                bpf.detach();
+            }
+            // Both first and subsequent fragments pass the persistent hook for UDP.
+            for fragment in [0x2000u16, 1] {
+                packet[20..22].copy_from_slice(&fragment.to_be_bytes());
+                for destination in [[0, 0, 0, 0], [10, 88, 0, 9], [203, 0, 113, 41]] {
+                    packet[30..34].copy_from_slice(&destination);
+                    packet[23] = 17;
+                    assert_eq!(program_test_run(guard, &packet).unwrap(), 0);
+                    if attached {
+                        assert_eq!(
+                            program_test_run(ingress, &packet).unwrap(),
+                            if destination == [0, 0, 0, 0] {
+                                u32::MAX
+                            } else {
+                                2
+                            },
+                            "active classifier owns local/forwarded UDP fragment policy"
+                        );
+                    }
+                    packet[23] = 6;
+                    assert_eq!(
+                        program_test_run(guard, &packet).unwrap(),
+                        2,
+                        "unidentifiable TCP fragments retain persistent protection"
+                    );
+                }
+            }
+            if !attached {
+                bpf.reconcile_attachment("lo").unwrap();
+            }
+        }
+    }
+    HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+        .unwrap()
+        .remove(&key)
+        .unwrap();
+    // Avoid influencing the later overflow-counter fixture.
+    let keys: Vec<_> = bpf
+        .stats()
+        .unwrap()
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    let mut stats =
+        PerCpuHashMap::<_, StatsKey, Stats>::try_from(bpf.ebpf.map_mut("STATS").unwrap()).unwrap();
+    for key in keys {
+        stats.remove(&key).unwrap();
+    }
+}
+
+fn verify_interface_recreation_requires_restart(bpf: &mut Bpf) {
+    let ip = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("ip")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    ip(&[
+        "link",
+        "add",
+        "xg-recreated",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "xg-recreated-p",
+    ]);
+    ip(&[
+        "link",
+        "add",
+        "xg-recreated-w",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "xg-recreated-u",
+    ]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut config =
+        crate::config::Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    config.lans[0].interface = "xg-recreated".into();
+    config.wan.interface = "xg-recreated-w".into();
+    config.storage.path = directory.path().join("host.db");
+    let sysctl = "/proc/sys/net/ipv4/conf/xg-recreated/rp_filter";
+    std::fs::write(sysctl, "2").unwrap();
+    let mut network = runtime
+        .block_on(crate::network::NetworkState::setup(&config))
+        .unwrap();
+    bpf.set_config(Config {
+        dns_port: 53,
+        fwmark: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    bpf.attach("xg-recreated").unwrap();
+    let previous = bpf.lan_interfaces["xg-recreated"];
+    ip(&["link", "del", "xg-recreated"]);
+    ip(&[
+        "link",
+        "add",
+        "xg-recreated",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "xg-recreated-p",
+    ]);
+    assert!(
+        bpf.validate_interface_instances()
+            .unwrap_err()
+            .to_string()
+            .contains("restart_required")
+    );
+    assert!(
+        bpf.reconcile_attachment("xg-recreated")
+            .unwrap_err()
+            .to_string()
+            .contains("restart_required")
+    );
+    assert_eq!(bpf.lan_interfaces["xg-recreated"], previous);
+    ip(&[
+        "address",
+        "add",
+        &config.lans[0].address.to_string(),
+        "dev",
+        "xg-recreated",
+    ]);
+    std::fs::write(sysctl, "0").unwrap();
+    runtime.block_on(network.cleanup()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(sysctl).unwrap().trim(),
+        "0",
+        "cleanup must not restore the deleted device's baseline into its replacement"
+    );
+    let addresses = std::process::Command::new("ip")
+        .args(["-4", "-j", "address", "show", "dev", "xg-recreated"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&addresses.stdout)
+            .contains(&config.lans[0].address.addr().to_string()),
+        "cleanup must leave the replacement's address intact"
+    );
+    let ownership = runtime
+        .block_on(crate::api::host::HostOwnership::open(&config.storage.path))
+        .unwrap();
+    assert!(
+        runtime
+            .block_on(ownership.original("net.ipv4.conf.xg-recreated.rp_filter"))
+            .unwrap()
+            .is_none()
+    );
+    // A subsequent clean acquisition must restore this new administrative value.
+    std::fs::write(sysctl, "1").unwrap();
+    let mut next = runtime
+        .block_on(crate::network::NetworkState::setup(&config))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(sysctl).unwrap().trim(), "0");
+    runtime.block_on(next.cleanup()).unwrap();
+    assert_eq!(std::fs::read_to_string(sysctl).unwrap().trim(), "1");
+    ip(&["link", "del", "xg-recreated"]);
+    ip(&["link", "del", "xg-recreated-w"]);
+}
+
+fn verify_reclamation_budget(bpf: &mut Bpf) {
+    use xgateway_common::{GUARD_CLOSED, GUARD_RELEASED, ipv4_key};
+    let keys: Vec<_> = (0..4096u16)
+        .map(|sport| FlowKey {
+            saddr: ipv4_key([198, 19, 0, 1]),
+            daddr: ipv4_key([198, 19, 0, 2]),
+            sport,
+            dport: 443,
+            proto: 6,
+            _pad: [0; 3],
+        })
+        .collect();
+    {
+        let mut guards =
+            HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+                .unwrap();
+        for (index, key) in keys.iter().enumerate() {
+            guards
+                .insert(
+                    *key,
+                    TcpGuard::new(
+                        index as u64 + 1,
+                        if index % 2 == 0 {
+                            GUARD_RELEASED
+                        } else {
+                            GUARD_CLOSED
+                        },
+                        bpf.owner,
+                    ),
+                    0,
+                )
+                .unwrap();
+        }
+    }
+    {
+        let mut sessions =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("SESSION_META").unwrap())
+                .unwrap();
+        for (index, key) in keys.iter().enumerate() {
+            sessions
+                .insert(
+                    *key,
+                    FlowEntry {
+                        cookie: if index % 2 == 0 { 0 } else { index as u64 + 1 },
+                        ..Default::default()
+                    },
+                    0,
+                )
+                .unwrap();
+        }
+    }
+    let mut guards_before = bpf.tcp_guards().unwrap().len();
+    let mut sessions_before =
+        HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map("SESSION_META").unwrap())
+            .unwrap()
+            .iter()
+            .count();
+    for _ in 0..64 {
+        bpf.reclaim_guards().unwrap();
+        let guards_after = bpf.tcp_guards().unwrap().len();
+        let sessions_after =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map("SESSION_META").unwrap())
+                .unwrap()
+                .iter()
+                .count();
+        assert!(guards_before - guards_after <= 128, "guard deletion budget");
+        assert!(
+            sessions_before - sessions_after <= 128,
+            "session deletion budget"
+        );
+        guards_before = guards_after;
+        sessions_before = sessions_after;
+    }
+    assert_eq!(
+        guards_before, 2048,
+        "resumed scans eventually reclaim every released guard"
+    );
+    assert_eq!(
+        sessions_before, 2048,
+        "resumed scans eventually reclaim every released session"
+    );
+    {
+        let mut guards =
+            HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+                .unwrap();
+        for key in &keys {
+            let _ = guards.remove(key);
+        }
+    }
+    {
+        let mut sessions =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("SESSION_META").unwrap())
+                .unwrap();
+        for key in &keys {
+            let _ = sessions.remove(key);
+        }
+    }
+    bpf.guard_reclaim_cursor = Default::default();
+    bpf.session_reclaim_cursor = Default::default();
 }
 
 /// Run after the eBPF build, without root or any kernel BPF capabilities:
@@ -414,7 +790,7 @@ fn bpf_object_schema() {
         ("STATS_LOST", 6, 4, 24, 1, 0),
         ("TCP_GUARD", 1, 16, 32, 65_536, 1),
         ("GUARD_META", 2, 4, 16, 1, 0),
-        ("CONTROL", 2, 4, 48, 1, 0),
+        ("CONTROL", 2, 4, 80, 1, 0),
         ("OWNER", 2, 4, 8, 1, 0),
         ("SESSION_META", 1, 16, 24, 262_144, 1),
     ];

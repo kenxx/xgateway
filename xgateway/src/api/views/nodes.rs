@@ -49,7 +49,10 @@ impl ReadView {
                 "port":address.and_then(|(_,port)|port.parse::<u16>().ok()),"cipher":node.method,"health":health,
                 "used_by":self.config.groups.iter().filter(|group|self.references_node(&group.name,&node.name,&mut BTreeSet::new())).map(|group|&group.name).collect::<Vec<_>>(),
                 "proxy_sessions_open":self.node_definition_ids.get(&node.name).and_then(|id|self.node_sessions_open.get(id)),
-                "payload_from_client_total":self.node_definition_ids.get(&node.name).and_then(|id|self.node_counters.get(id)).map(|counts|counts.0.to_string()),"payload_to_client_total":self.node_definition_ids.get(&node.name).and_then(|id|self.node_counters.get(id)).map(|counts|counts.1.to_string())})
+                "proxy_counters_complete":self.proxy_counters_complete,
+                "payload_from_client_sample":self.node_definition_ids.get(&node.name).and_then(|id|self.node_counters.get(id)).map(|counts|counts.0.to_string()),
+                "payload_to_client_sample":self.node_definition_ids.get(&node.name).and_then(|id|self.node_counters.get(id)).map(|counts|counts.1.to_string()),
+                "payload_from_client_total":self.node_definition_ids.get(&node.name).and_then(|id|self.node_counters.get(id)).filter(|_|self.proxy_counters_complete).map(|counts|counts.0.to_string()),"payload_to_client_total":self.node_definition_ids.get(&node.name).and_then(|id|self.node_counters.get(id)).filter(|_|self.proxy_counters_complete).map(|counts|counts.1.to_string())})
         }).collect()
     }
 

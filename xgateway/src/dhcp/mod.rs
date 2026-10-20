@@ -184,39 +184,41 @@ impl LeaseManager {
         store
             .expire_dhcp_guards(lan_id, current_clock.clone())
             .await?;
-        for lease in manager.store.load_lan_leases(lan_id, now).await? {
-            // During a live refresh, withdrawn leases still occupy their address until
-            // expiry/release. A newly configured reservation must not duplicate an active client.
-            let previously_active = previous.is_some_and(|previous| {
-                previous
-                    .leases
-                    .get(&lease.mac)
-                    .is_some_and(|old| old.ip == lease.ip && old.expires_at > now)
-            });
-            if manager.allowed(&lease.mac, lease.ip) || previously_active {
-                if !manager.identities.contains_key(&lease.mac) {
-                    let remaining = lease.expires_at.saturating_sub(now).max(0);
-                    let identity = LeaseIdentity {
+        // Read every persisted row before deciding whether its promise has expired.
+        // UTC filtering here would lose leases after a clock jump or a shortened ACK.
+        for lease in manager.store.all_lan_leases(lan_id).await? {
+            let identity = manager
+                .identities
+                .entry(lease.mac.clone())
+                .or_insert_with(|| {
+                    LeaseIdentity {
                         lease_id: new_lease_id(),
                         client_fingerprint: "mac-only".into(),
                         granted_at: lease.updated_at,
-                        boot_id: current_clock.boot_id.clone(),
-                        ack_deadline_ms: current_clock
-                            .boottime_ms
-                            .saturating_add(remaining.saturating_mul(1000)),
+                        // Legacy rows have no boot provenance; use cross-boot recovery.
+                        boot_id: String::new(),
+                        ack_deadline_ms: 0,
                         ack_expires_at: lease.expires_at,
-                        lease_duration: u32::try_from(remaining).unwrap_or(u32::MAX),
-                    };
-                    store
-                        .persist_dhcp_identity(lan_id, lease.mac.clone(), identity.clone())
-                        .await?;
-                    manager.identities.insert(lease.mac.clone(), identity);
-                }
+                        lease_duration: u32::try_from(
+                            lease.expires_at.saturating_sub(lease.updated_at).max(0),
+                        )
+                        .unwrap_or(u32::MAX),
+                    }
+                });
+            if identity.boot_id != current_clock.boot_id {
+                identity.recover(&current_clock)?;
+                store
+                    .persist_dhcp_identity(lan_id, lease.mac.clone(), identity.clone())
+                    .await?;
+            }
+            if identity.active(&current_clock) {
+                // Configuration changes cannot withdraw an ACK already held by a client.
                 manager.leases.insert(lease.mac.clone(), lease);
-            } else {
-                manager.store.release_dhcp_lease(lan_id, &lease.mac).await?;
             }
         }
+        store
+            .expire_dhcp_leases(lan_id, current_clock.clone())
+            .await?;
         if let Some(previous) = previous {
             manager.declined = previous
                 .declined
@@ -252,18 +254,34 @@ impl LeaseManager {
         .await
     }
 
-    pub fn active_leases(&self, now: i64) -> usize {
-        self.leases
-            .values()
-            .filter(|lease| lease.expires_at > now)
-            .count()
+    /// Count addresses occupied by ACK promises. The legacy UTC argument is not
+    /// used as an allocation clock; callers that inject time should use DhcpClock.
+    pub fn active_leases(&self, _now: i64) -> usize {
+        match self.clock.sample() {
+            Ok(clock) => self
+                .leases
+                .values()
+                .filter(|lease| self.lease_active(lease, &clock))
+                .count(),
+            Err(_) => self.leases.len(),
+        }
+    }
+
+    fn lease_active(&self, lease: &Lease, clock: &ClockSample) -> bool {
+        self.identities
+            .get(&lease.mac)
+            .is_none_or(|identity| identity.active(clock))
     }
 
     fn cleanup(&mut self, now: i64) {
-        self.leases.retain(|_, lease| lease.expires_at > now);
-        self.identities
-            .retain(|mac, _| self.leases.contains_key(mac));
         if let Ok(clock) = self.clock.sample() {
+            self.leases.retain(|mac, _| {
+                self.identities
+                    .get(mac)
+                    .is_none_or(|identity| identity.active(&clock))
+            });
+            self.identities
+                .retain(|mac, _| self.leases.contains_key(mac));
             self.guards.retain(|_, guard| guard.active(&clock));
         }
         self.offers.retain(|_, offer| offer.expires_at > now);
@@ -413,7 +431,13 @@ impl LeaseManager {
             _ => None,
         };
         let guards_before = self.guards.len();
+        let leases_before = self.leases.len();
         self.cleanup(now);
+        if self.leases.len() != leases_before {
+            self.store
+                .expire_dhcp_leases(&self.lan_id, self.clock.sample()?)
+                .await?;
+        }
         if self.guards.len() != guards_before {
             self.store
                 .expire_dhcp_guards(&self.lan_id, self.clock.sample()?)

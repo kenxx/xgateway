@@ -56,6 +56,9 @@ pub(super) fn populate_rules(view: &mut ReadView, observations: &Observations) {
             &dns.decisions,
             dns.decision_counts_complete,
         );
+        for counters in view.rule_counters.values_mut() {
+            mark_proxy_completeness(counters, view.proxy_counters_complete);
+        }
     }
 }
 
@@ -106,6 +109,8 @@ impl GatewayApi {
             view.stats = json!({"counter_epoch":format!("ctr_{}",view.meta.instance_id),"counter_since":self.started_at,
             "sample_started_at":view.meta.observed_at,"sample_completed_at":chrono::Utc::now().to_rfc3339(),
             "proxy":{"sessions_open":{"tcp":tcp,"udp":udp},"sessions_created_total":counters.created_total.to_string(),
+                "attribution_complete":view.proxy_counters_complete,
+                "retired_detail_evictions_total":self.selector.sessions.attributed_counter_evictions().to_string(),
                 "sessions_closed_total":counters.closed_total.to_string(),"stale_generation_sessions_open":stale,
                 "payload_from_client_total":counters.payload_from_client_total.to_string(),"payload_to_client_total":counters.payload_to_client_total.to_string()},
             "flow_observations":{"cached_entries":if flows.complete{Some(flows.items.len())}else{None},"captured_entries":flows.items.len(),
@@ -274,4 +279,45 @@ pub(super) fn add_decimal(value: &mut Value, key: &str, amount: u64) {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(0);
     value[key] = json!(old.saturating_add(amount).to_string());
+}
+
+fn mark_proxy_completeness(counters: &mut Value, complete: bool) {
+    counters["proxy_counters_complete"] = json!(complete);
+    if !complete {
+        for field in [
+            "proxy_sessions_created_total",
+            "proxy_sessions_closed_total",
+            "proxy_payload_from_client_total",
+            "proxy_payload_to_client_total",
+        ] {
+            let sample = format!("{}_sample", field.strip_suffix("_total").unwrap());
+            counters[&sample] = counters[field].take();
+        }
+        counters["proxy_counters_unavailable_reason"] = json!("retired_detail_compacted");
+    }
+}
+
+#[cfg(test)]
+mod completeness_tests {
+    use super::*;
+    #[test]
+    fn retained_rule_samples_follow_the_shared_wire_contract() {
+        let mut counters = measured_rule_counters(true);
+        counters["proxy_sessions_created_total"] = json!("100");
+        counters["proxy_sessions_open"] = json!(7);
+        mark_proxy_completeness(&mut counters, true);
+        assert!(crate::api::openapi::validate_fixture(
+            &counters,
+            "RuleCounters"
+        ));
+        mark_proxy_completeness(&mut counters, false);
+        assert_eq!(counters["proxy_sessions_created_total"], Value::Null);
+        assert_eq!(counters["proxy_sessions_created_sample"], "100");
+        assert_eq!(counters["proxy_sessions_open"], 7);
+        assert_eq!(counters["proxy_counters_complete"], false);
+        assert!(crate::api::openapi::validate_fixture(
+            &counters,
+            "RuleCounters"
+        ));
+    }
 }

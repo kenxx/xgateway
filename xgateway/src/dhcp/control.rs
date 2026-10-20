@@ -50,6 +50,39 @@ pub(crate) struct LeaseIdentity {
     pub ack_expires_at: i64,
     pub lease_duration: u32,
 }
+impl LeaseIdentity {
+    /// An ACK may be lost, so even a later shorter lease cannot withdraw this promise.
+    pub(crate) fn active(&self, clock: &ClockSample) -> bool {
+        self.boot_id != clock.boot_id || self.ack_deadline_ms > clock.boottime_ms
+    }
+
+    /// Persist the conversion once per boot so daemon restarts do not extend the hold.
+    pub(crate) fn recover(&mut self, clock: &ClockSample) -> Result<()> {
+        if self.boot_id == clock.boot_id {
+            return Ok(());
+        }
+        let remaining = if clock.utc_trusted {
+            self.ack_expires_at
+                .saturating_sub(clock.unix_seconds)
+                .max(0)
+        } else {
+            i64::from(self.lease_duration) + 60
+        };
+        self.ack_deadline_ms = clock
+            .boottime_ms
+            .checked_add(
+                remaining
+                    .checked_mul(1000)
+                    .context("ACK duration overflow")?,
+            )
+            .context("ACK deadline overflow")?;
+        self.boot_id = clock.boot_id.clone();
+        if !clock.utc_trusted {
+            self.ack_expires_at = clock.unix_seconds.saturating_add(remaining);
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct RevocationGuard {
     pub lan_id: String,
@@ -147,7 +180,11 @@ impl LeaseManager {
             reserved_in_pool: 0,
             unavailable_unique_ips: 0,
         };
-        for lease in self.leases.values().filter(|lease| lease.expires_at > now) {
+        for lease in self
+            .leases
+            .values()
+            .filter(|lease| self.lease_active(lease, &clock))
+        {
             let identity = self.identities.get(&lease.mac);
             let static_binding = self.reservations.get(&lease.mac) == Some(&lease.ip);
             if in_pool(lease.ip) {
@@ -169,7 +206,15 @@ impl LeaseManager {
                 static_binding,
                 granted_at: identity.map(|v| v.granted_at),
                 expires_at: Some(lease.expires_at),
-                hold_until: None,
+                hold_until: identity.map(|identity| {
+                    clock.unix_seconds.saturating_add(
+                        identity
+                            .ack_deadline_ms
+                            .saturating_sub(clock.boottime_ms)
+                            .saturating_add(999)
+                            / 1000,
+                    )
+                }),
                 can_revoke: !static_binding && identity.is_some(),
                 degraded: false,
             });
@@ -259,7 +304,7 @@ impl LeaseManager {
         if let Some(lease) = self
             .leases
             .get(&mac)
-            .filter(|v| v.expires_at > clock.unix_seconds)
+            .filter(|lease| self.lease_active(lease, &clock))
         {
             let identity = self.identities.get(&mac).context("lease_conflict")?;
             if identity.lease_id != expected {

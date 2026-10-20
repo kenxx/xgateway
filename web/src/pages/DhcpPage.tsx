@@ -253,6 +253,12 @@ export default function DhcpPage() {
                 render: (row) => (
                   <div>
                     {dateLabel(row.kind === 'guard' ? row.hold_until : row.expires_at)}
+                    {row.kind === 'lease' && row.hold_until && row.expires_at &&
+                      Date.parse(row.hold_until) > Date.parse(row.expires_at) && (
+                      <p className="mt-1 text-xs text-amber-700">
+                        地址保留至 {dateLabel(row.hold_until)}
+                      </p>
+                    )}
                     {row.kind === 'guard' && (
                       <p className="mt-1 text-xs text-slate-400">保护期间保留占用</p>
                     )}

@@ -83,8 +83,28 @@ impl SnapshotCache {
             Instant::now(),
         )
     }
+    /// Continue a signed frozen capture without consulting live runtime state.
+    pub fn continue_page(
+        &self,
+        principal: &str,
+        endpoint: &str,
+        query: &Query,
+        limit: usize,
+        cursor: &str,
+    ) -> Result<Value, ViewError> {
+        self.page_at(
+            principal,
+            endpoint,
+            query,
+            limit,
+            Some(cursor),
+            None,
+            None,
+            Instant::now(),
+        )
+    }
     #[allow(clippy::too_many_arguments)]
-    fn page_at(
+    fn page_at<'a>(
         &self,
         principal: &str,
         endpoint: &str,
@@ -92,12 +112,13 @@ impl SnapshotCache {
         limit: usize,
         cursor: Option<&str>,
         captured: Option<CapturedList>,
-        meta: &ReadMeta,
+        meta: impl Into<Option<&'a ReadMeta>>,
         now: Instant,
     ) -> Result<Value, ViewError> {
         if !(1..=1000).contains(&limit) {
             return Err(ViewError::invalid("limit must be 1..1000"));
         }
+        let meta = meta.into();
         let filters = bound_query(query);
         let decoded = cursor.map(|cursor| self.decode(cursor)).transpose()?;
         let initial_page = decoded.is_none();
@@ -138,6 +159,8 @@ impl SnapshotCache {
         let (id, position) = if let Some(cursor) = decoded {
             (cursor.snapshot, cursor.position)
         } else {
+            let meta = meta
+                .ok_or_else(|| ViewError::new(500, "internal", "initial page requires metadata"))?;
             let captured = captured.ok_or_else(|| {
                 ViewError::new(500, "internal", "initial page requires captured records")
             })?;

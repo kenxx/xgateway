@@ -63,7 +63,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck and build management UI
         working-directory: web
-        run: pnpm build
+        run: |
+          pnpm test
+          pnpm build
   core:
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.core != 'false') }}
@@ -77,8 +79,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: SS2022 header-only padding regression
-        run: cargo test -p shadowsocks --lib --locked relay::tests::header_only_padding_has_nonzero_minimum
+      - name: Vendored SS2022 regressions and test target compilation
+        run: |
+          cargo test -p shadowsocks --lib --locked
+          cargo check -p shadowsocks --tests --locked
+      - name: Deployment configuration and package provenance regressions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-yaml
+          PYTHONPATH=deploy/python python3 -m unittest discover -s deploy/tests -v
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
       - run: cargo test --workspace --all-targets --locked
       - run: cargo build -p xgateway --bins --locked
       - run: rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src

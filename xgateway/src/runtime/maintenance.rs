@@ -122,12 +122,13 @@ pub(super) async fn safely_close_target(
             tracing::warn!(target, "proxy group close delayed: incomplete FLOW scan");
             return Ok(None);
         }
+        maps.prepare_tcp_guard_batch()?;
         for (key, flow) in flows
             .items
             .into_iter()
             .filter(|(key, flow)| key.proto == 6 && flow.target == target)
         {
-            match maps.reserve_tcp_guard_new(key, flow.cookie) {
+            match maps.reserve_tcp_guard_new_prepared(key, flow.cookie) {
                 Ok(installed) => {
                     orphaned.push((key, flow.cookie, installed));
                 }

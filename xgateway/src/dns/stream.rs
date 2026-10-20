@@ -1,6 +1,9 @@
 //! Reusable stream transports. A connection is checked out for the whole query:
 //! cancellation or an invalid response drops it instead of recycling wire state.
-use super::upstream::{DnsEndpoint, DnsProtocol};
+use super::{
+    failure::{DnsFailure, category, classify},
+    upstream::{DnsEndpoint, DnsProtocol},
+};
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -128,7 +131,12 @@ impl DnsStreamPool {
                     self.recycle(key, connection)?;
                     return Ok(answer);
                 }
-                Err(error) if attempt == usize::from(reused) => return Err(error),
+                Err(error)
+                    if attempt == usize::from(reused)
+                        || category(&error) != Some(DnsFailure::UpstreamIo) =>
+                {
+                    return Err(error);
+                }
                 Err(_) => {} // Drop invalid/stale wire state before redial.
             }
         }
@@ -145,11 +153,13 @@ impl DnsStreamPool {
                     self.doh_tls.clone()
                 };
                 let name = ServerName::try_from(endpoint.host.clone())
-                    .context("invalid DNS TLS server name")?;
+                    .context("invalid DNS TLS server name")
+                    .context(DnsFailure::Tls)?;
                 let stream = TlsConnector::from(config)
                     .connect(name, io)
                     .await
-                    .context("verify DNS upstream TLS connection")?;
+                    .context("verify DNS upstream TLS connection")
+                    .context(DnsFailure::Tls)?;
                 if endpoint.protocol == DnsProtocol::Dot {
                     return Ok(Connection::Framed(Box::new(stream)));
                 }
@@ -158,7 +168,8 @@ impl DnsStreamPool {
                     let (send, connection) =
                         conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
                             .await
-                            .context("establish DoH HTTP/2 connection")?;
+                            .context("establish DoH HTTP/2 connection")
+                            .context(DnsFailure::Http)?;
                     let driver = AbortOnDrop(tokio::spawn(async move {
                         let _ = connection.await;
                     }));
@@ -166,7 +177,8 @@ impl DnsStreamPool {
                 } else {
                     let (send, connection) = conn::http1::handshake(TokioIo::new(stream))
                         .await
-                        .context("establish DoH HTTP/1.1 connection")?;
+                        .context("establish DoH HTTP/1.1 connection")
+                        .context(DnsFailure::Http)?;
                     let driver = AbortOnDrop(tokio::spawn(async move {
                         let _ = connection.await;
                     }));
@@ -225,38 +237,55 @@ async fn exchange_on(
         Connection::Framed(stream) => {
             stream
                 .write_all(&(request.len() as u16).to_be_bytes())
-                .await?;
-            stream.write_all(request).await?;
-            stream.flush().await?;
-            let length = usize::from(stream.read_u16().await?);
+                .await
+                .context(DnsFailure::UpstreamIo)?;
+            stream
+                .write_all(request)
+                .await
+                .context(DnsFailure::UpstreamIo)?;
+            stream.flush().await.context(DnsFailure::UpstreamIo)?;
+            let length = usize::from(stream.read_u16().await.context(DnsFailure::UpstreamIo)?);
             if length < 12 {
-                bail!("upstream DNS frame too short");
+                return Err(
+                    anyhow::anyhow!("upstream DNS frame too short").context(DnsFailure::Dns)
+                );
             }
             let mut answer = vec![0; length];
-            stream.read_exact(&mut answer).await?;
+            stream
+                .read_exact(&mut answer)
+                .await
+                .context(DnsFailure::UpstreamIo)?;
             answer
         }
         Connection::Http1(sender, _driver) => {
             sender
                 .ready()
                 .await
-                .context("DoH HTTP/1.1 connection closed")?;
+                .context("DoH HTTP/1.1 connection closed")
+                .context(DnsFailure::UpstreamIo)?;
             let response = sender
                 .send_request(doh_request(endpoint, request, false)?)
                 .await
-                .context("send DoH HTTP/1.1 query")?;
-            doh_answer(response).await?
+                .context("send DoH HTTP/1.1 query")
+                .context(DnsFailure::UpstreamIo)?;
+            doh_answer(response)
+                .await
+                .map_err(|error| classify(error, DnsFailure::Http))?
         }
         Connection::Http2(sender, _driver) => {
             sender
                 .ready()
                 .await
-                .context("DoH HTTP/2 connection closed")?;
+                .context("DoH HTTP/2 connection closed")
+                .context(DnsFailure::UpstreamIo)?;
             let response = sender
                 .send_request(doh_request(endpoint, request, true)?)
                 .await
-                .context("send DoH HTTP/2 query")?;
-            doh_answer(response).await?
+                .context("send DoH HTTP/2 query")
+                .context(DnsFailure::UpstreamIo)?;
+            doh_answer(response)
+                .await
+                .map_err(|error| classify(error, DnsFailure::Http))?
         }
     };
     let request =
@@ -338,8 +367,9 @@ async fn doh_answer(response: Response<Incoming>) -> Result<Vec<u8>> {
     // still describe its original lifetime. Account for Age before the DNS
     // cache or data-plane routing consumes these records. OPT flags remain
     // untouched because hickory stores EDNS outside the record sections.
-    let mut message =
-        hickory_proto::op::Message::from_vec(&bytes).context("decode aged DoH response")?;
+    let mut message = hickory_proto::op::Message::from_vec(&bytes)
+        .context("decode aged DoH response")
+        .context(DnsFailure::Dns)?;
     super::age_ttls(&mut message, age);
     let answer = message.to_vec().context("encode aged DoH response")?;
     if answer.len() > MAX_DNS_BYTES {
@@ -529,7 +559,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("does not match"));
+        assert!(format!("{error:#}").contains("does not match"));
         server.await.unwrap();
         assert!(pool.idle.lock().unwrap().is_empty());
     }
@@ -564,6 +594,31 @@ mod tests {
             .unwrap(),
             response(9)
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stale_pool_redial_cannot_extend_query_deadline() {
+        let pool = DnsStreamPool::default();
+        let endpoint = DnsEndpoint::parse("tcp://127.0.0.1").unwrap();
+        let (io, server) = echo_pair();
+        pool.exchange("deadline".into(), &endpoint, query(1), async { Ok(io) })
+            .await
+            .unwrap();
+        drop(server);
+        tokio::task::yield_now().await;
+        let started = tokio::time::Instant::now();
+        let error = super::super::failure::within_deadline(
+            started + Duration::from_secs(5),
+            pool.exchange("deadline".into(), &endpoint, query(2), async {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                bail!("fresh connection outlived the query")
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(super::super::failure::is_timeout(&error));
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        assert!(pool.idle.lock().unwrap().is_empty());
     }
 
     #[derive(Clone, Copy)]

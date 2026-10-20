@@ -1,7 +1,7 @@
 //! Validated classifier policy and transactional CIDR replacement.
 use super::{
     Bpf,
-    attachment::{interface_index, validate_interfaces},
+    attachment::{interface_index, validate_interface_instance, validate_interfaces},
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use aya::maps::{
@@ -51,6 +51,7 @@ impl Bpf {
             validate_config(config)?;
             let ifindex = interface_index(interface)?;
             ensure!(ifindex != 0, "LAN interface {interface} is unavailable");
+            validate_interface_instance(self.lan_interfaces.get(interface).copied(), ifindex)?;
             let mut config = *config;
             config._pad = 0;
             ensure!(

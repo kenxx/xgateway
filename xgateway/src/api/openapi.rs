@@ -3,13 +3,15 @@
 use serde_json::{Map, Value, json};
 
 pub fn document() -> Value {
-    let mut schemas = Map::new();
+    let mut schemas = shared_contract()
+        .as_object()
+        .expect("shared API schemas")
+        .clone();
     schemas.insert("Decimal".into(),json!({"type":"string","pattern":"^(0|[1-9][0-9]*)$","description":"Unsigned 64-bit decimal, never a JSON number","examples":["18446744073709551615"]}));
     schemas.insert(
         "Generation".into(),
         json!({"type":"integer","minimum":0,"maximum":4294967295u64}),
     );
-    schemas.insert("Meta".into(),object(&["instance_id","config_generation","control_revision","observed_at","updating"],json!({"instance_id":string(),"config_generation":reference("Generation"),"control_revision":reference("Decimal"),"observed_at":timestamp(),"updating":{"type":"boolean"}})));
     schemas.insert(
         "Auth".into(),
         object(
@@ -17,7 +19,6 @@ pub fn document() -> Value {
             json!({"actor":string(),"role":{"type":"string","enum":["read","admin"]}}),
         ),
     );
-    schemas.insert("Snapshot".into(),object(&["id","started_at","completed_at","expires_at","complete","consistency","captured_count","truncation_reason"],json!({"id":string(),"started_at":timestamp(),"completed_at":timestamp(),"expires_at":timestamp(),"complete":{"type":"boolean"},"consistency":{"enum":["config_snapshot","database_snapshot","bounded_scan"]},"captured_count":{"type":"integer","minimum":0},"truncation_reason":nullable(string())})));
     schemas.insert("Error".into(),object(&["error"],json!({"error":object(&["code","message","details","request_id"],json!({"code":error_codes(),"message":string(),"details":{},"request_id":string()}))})));
     schemas.insert("OperationError".into(),object(&["code","message","details","http_status"],json!({"code":error_codes(),"message":string(),"details":{},"http_status":{"type":"integer","minimum":400,"maximum":599}})));
     schemas.insert("Operation".into(),object(&["id","type","status","phase","actor","request_id","created_at","started_at","finished_at","base_generation","target_generation","result","error"],json!({"id":string(),"type":string(),"status":{"enum":["pending","running","succeeded","failed"]},"phase":{"enum":["queued","preparing","committing","executing","done"]},"actor":string(),"request_id":string(),"created_at":timestamp(),"started_at":nullable(timestamp()),"finished_at":nullable(timestamp()),"base_generation":nullable(reference("Generation")),"target_generation":nullable(reference("Generation")),"result":{},"error":nullable(reference("OperationError"))})));
@@ -33,51 +34,14 @@ pub fn document() -> Value {
     schemas.insert("Health".into(),object(&["up","latency_ms","consecutive_failures","last_checked_at","next_check_at","error"],json!({"up":nullable(json!({"type":"boolean"})),"latency_ms":nullable(json!({"type":"integer","minimum":0})),"consecutive_failures":{"type":"integer","minimum":0},"last_checked_at":nullable(timestamp()),"next_check_at":nullable(timestamp()),"error":nullable(string())})));
     schemas.insert("Group".into(),object(&["name","config_generation","type","members","status","selected","selected_source","selection_revision","resolution"],json!({"name":string(),"config_generation":reference("Generation"),"type":{"enum":["select","auto","fallback","lb"]},"members":array(string()),"default":string(),"selected":nullable(string()),"selected_source":{"enum":["api","default"]},"selection_revision":nullable(reference("Decimal")),"status":{"enum":["active","draining"]},"drain_deadline":nullable(timestamp()),"overdue":{"type":"boolean"},"safe_close_delayed":{"type":"boolean"},"listen_port":nullable(port()),"proxy_sessions_open":{"type":"integer","minimum":0},"flow_observations":json!({"type":"object"}),"resolution":reference("NodePreview"),"probe_url":string(),"interval_ms":{"type":"integer","minimum":0},"tolerance_ms":{"type":"integer","minimum":0},"strategy":{"enum":["consistent-hashing","round-robin"]},"available_members":array(string())})));
     schemas.insert("Node".into(),object(&["name","config_generation","status","definition_id","type","server","port","cipher","health","used_by"],json!({"name":string(),"config_generation":reference("Generation"),"status":{"enum":["active","draining"]},"definition_id":nullable(string()),"type":string(),"server":string(),"port":nullable(port()),"cipher":string(),"health":reference("Health"),"used_by":array(string()),"proxy_sessions_open":nullable(json!({"type":"integer","minimum":0})),"payload_from_client_total":nullable(reference("Decimal")),"payload_to_client_total":nullable(reference("Decimal"))})));
-    let mut counters = Map::new();
-    for key in [
-        "dataplane_packets_total",
-        "dataplane_l3_bytes_total",
-        "flow_observations_created_total",
-        "proxy_sessions_created_total",
-        "proxy_sessions_closed_total",
-        "dns_decisions_total",
-        "proxy_payload_from_client_total",
-        "proxy_payload_to_client_total",
-    ] {
-        counters.insert(key.into(), nullable(reference("Decimal")));
+    schemas["Node"]["properties"]["proxy_counters_complete"] = json!({"type":"boolean"});
+    for field in ["payload_from_client_sample", "payload_to_client_sample"] {
+        schemas["Node"]["properties"][field] = nullable(reference("Decimal"));
     }
-    counters.insert("unavailable_reason".into(), nullable(string()));
-    counters.insert(
-        "dns_decisions_complete".into(),
-        nullable(json!({"type":"boolean"})),
-    );
-    counters.insert(
-        "dns_decisions_sample".into(),
-        nullable(reference("Decimal")),
-    );
-    counters.insert(
-        "dns_decisions_unavailable_reason".into(),
-        nullable(string()),
-    );
-    counters.insert("dataplane_sample_packets".into(), reference("Decimal"));
-    counters.insert("dataplane_sample_l3_bytes".into(), reference("Decimal"));
-    counters.insert(
-        "flow_observations_sample_created".into(),
-        reference("Decimal"),
-    );
-    counters.insert(
-        "proxy_sessions_open".into(),
-        nullable(json!({"type":"integer","minimum":0})),
-    );
-    schemas.insert(
-        "RuleCounters".into(),
-        json!({"type":"object","properties":counters,"additionalProperties":false}),
-    );
     schemas.insert("Rule".into(),object(&["index","text","kind","config_generation","target","counters"],json!({"index":{"type":"integer","minimum":0,"maximum":65535},"text":string(),"kind":{"enum":["final","domain","domain_suffix","domain_keyword","domain_regex","ip_cidr","geoip","geosite","rule_set","unknown"]},"config_generation":reference("Generation"),"target":reference("Target"),"counters":reference("RuleCounters")})));
     schemas.insert("Provider".into(),loose_object(json!({"name":string(),"type":string(),"behavior":nullable(string()),"source":json!({"type":"object","properties":{"kind":{"enum":["file","url"]},"path":nullable(string()),"url":nullable(string())}}),"via":string(),"loaded_sha256":nullable(string()),"loaded_at":nullable(timestamp()),"last_attempt_at":nullable(timestamp()),"next_update_at":nullable(timestamp()),"interval_ms":{"type":"integer","minimum":0},"entries":nullable(json!({"type":"integer","minimum":0})),"size_bytes":nullable(reference("Decimal")),"status":{"enum":["ok","stale","failed"]},"last_error":nullable(string())})));
     schemas.insert("Flow".into(),loose_object(json!({"id":string(),"kind":{"enum":["proxy_session","flow_observation"]},"protocol":{"enum":["tcp","udp"]},"client":address(),"destination":address(),"state":{"enum":["connecting","active","terminating","closed","observed"]},"created_at":nullable(timestamp()),"last_activity_at":nullable(timestamp()),"config_generation":nullable(reference("Generation")),"rule":nullable(json!({"type":"object","properties":{"index":{"type":"integer","minimum":0,"maximum":65535},"text":string()}})),"target":reference("Target"),"node":nullable(string()),"node_definition_id":nullable(string()),"domain":nullable(string()),"domain_source":nullable(string()),"attribution":{"enum":["known","unattributed"]},"payload_from_client_total":nullable(reference("Decimal")),"payload_to_client_total":nullable(reference("Decimal")),"stale_generation":nullable(json!({"type":"boolean"})),"flow_cache_present":nullable(json!({"type":"boolean"})),"can_terminate":{"type":"boolean"},"termination_unavailable_reason":nullable(string()),"first_observed_at":nullable(timestamp()),"last_observed_at":nullable(timestamp()),"cache_expires_at":nullable(timestamp())})));
     schemas.insert("DnsMapping".into(),loose_object(json!({"ip":ipv4(),"domain":nullable(string()),"target":reference("Target"),"rule":nullable(json!({"type":"object"})),"config_generation":nullable(reference("Generation")),"published_at":nullable(timestamp()),"expires_at":nullable(timestamp()),"ttl_remaining_ms":{"type":"integer","minimum":0},"conflict":{"type":"boolean"},"previous":nullable(json!({"type":"object"})),"attribution":{"enum":["known","unattributed"]}})));
-    schemas.insert("DnsCache".into(),loose_object(json!({"domain":string(),"type":string(),"class":string(),"upstream":string(),"answers":array(json!({})),"cached_at":timestamp(),"expires_at":timestamp(),"ttl_remaining_ms":{"type":"integer","minimum":0},"recursion_desired":{"type":"boolean"},"checking_disabled":{"type":"boolean"},"dnssec_ok":{"type":"boolean"}})));
     schemas.insert("DnsUpstream".into(),loose_object(json!({"name":string(),"via":string(),"servers":array(loose_object(json!({"address":string(),"up":nullable(json!({"type":"boolean"})),"last_response_at":nullable(timestamp()),"latency_ms":nullable(json!({"type":"integer","minimum":0})),"queries_total":reference("Decimal"),"timeouts_total":reference("Decimal"),"failures_total":reference("Decimal"),"counter_epoch":string()})))})));
     schemas.insert("DhcpLease".into(),loose_object(json!({"kind":{"enum":["lease","reservation","guard"]},"lease_id":nullable(string()),"mac":mac(),"ip":ipv4(),"hostname":nullable(string()),"static_binding":{"type":"boolean"},"granted_at":nullable(timestamp()),"expires_at":nullable(timestamp()),"hold_until":nullable(timestamp()),"can_revoke":{"type":"boolean"},"client_id_fingerprint":nullable(string())})));
     schemas.insert("Change".into(),loose_object(json!({"id":reference("Decimal"),"time":timestamp(),"kind":{"enum":["config","selection","provider","node","host","flow","dns","dhcp","operation"]},"action":string(),"actor":string(),"credential_revision":nullable(string()),"request_id":nullable(string()),"operation_id":nullable(string()),"config_generation":reference("Generation"),"control_revision":reference("Decimal"),"target":{},"before":{},"after":{},"outcome":{"enum":["applied","failed","interrupted","noop"]},"error":nullable(reference("OperationError"))})));
@@ -496,10 +460,14 @@ fn read_object(mut properties: Value) -> Value {
 fn address() -> Value {
     object(&["ip", "port"], json!({"ip":ipv4(),"port":port()}))
 }
+fn shared_contract() -> Value {
+    serde_json::from_str(include_str!("../../../web/src/api/contract.json"))
+        .expect("valid shared API contract")
+}
 fn list_schema(item: &str) -> Value {
-    read_object(
-        json!({"items":array(reference(item)),"next_cursor":nullable(string()),"total":nullable(json!({"type":"integer","minimum":0})),"snapshot":reference("Snapshot")}),
-    )
+    let mut schema = shared_contract()["PageEnvelope"].clone();
+    schema["properties"]["items"] = array(reference(item));
+    schema
 }
 fn error_codes() -> Value {
     json!({"type":"string","enum":["invalid_argument","cursor_query_mismatch","unauthorized","forbidden","not_found","group_not_found","node_not_found","session_not_found","lease_not_found","member_not_found","generation_conflict","selection_conflict","lease_conflict","source_changed","idempotency_conflict","group_not_selectable","candidate_consumed","event_history_expired","event_epoch_mismatch","lease_static","operation_in_progress","candidate_expired","cursor_expired","session_instance_expired","config_invalid","restart_required","cannot_terminate_direct","cannot_terminate_observation","resource_limit","internal","feature_unavailable","not_ready","termination_guard_full","dependency_unavailable","interrupted"]})
@@ -582,8 +550,199 @@ fn add(paths: &mut Map<String, Value>, path: &str, method: &str, operation: Valu
 }
 
 #[cfg(test)]
+pub(crate) fn validate_fixture(value: &Value, name: &str) -> bool {
+    let schemas = document()["components"]["schemas"].clone();
+    tests::conforms(value, &schemas[name], &schemas)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) fn conforms(value: &Value, schema: &Value, schemas: &Value) -> bool {
+        if let Some(reference) = schema["$ref"].as_str() {
+            return conforms(
+                value,
+                &schemas[reference.rsplit('/').next().unwrap()],
+                schemas,
+            );
+        }
+        if let Some(variants) = schema["anyOf"].as_array() {
+            return variants
+                .iter()
+                .any(|variant| conforms(value, variant, schemas));
+        }
+        if let Some(variants) = schema["enum"].as_array()
+            && !variants.contains(value)
+        {
+            return false;
+        }
+        match schema["type"].as_str() {
+            Some("null") => value.is_null(),
+            Some("boolean") => value.is_boolean(),
+            Some("string") => value.as_str().is_some_and(|text| {
+                schema["pattern"]
+                    .as_str()
+                    .is_none_or(|pattern| regex::Regex::new(pattern).unwrap().is_match(text))
+            }),
+            Some("integer") => value.as_u64().is_some(),
+            Some("array") => value.as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .all(|item| conforms(item, &schema["items"], schemas))
+            }),
+            Some("object") => value.as_object().is_some_and(|object| {
+                (schema["additionalProperties"] != false
+                    || object
+                        .keys()
+                        .all(|key| schema["properties"].get(key).is_some()))
+                    && schema["required"].as_array().is_none_or(|required| {
+                        required
+                            .iter()
+                            .all(|key| object.contains_key(key.as_str().unwrap()))
+                    })
+                    && schema["properties"].as_object().is_none_or(|properties| {
+                        properties.iter().all(|(key, schema)| {
+                            object
+                                .get(key)
+                                .is_none_or(|value| conforms(value, schema, schemas))
+                        })
+                    })
+            }),
+            _ => true,
+        }
+    }
+
+    #[test]
+    fn rendered_list_fixture_obeys_shared_contract_and_rejects_drift() {
+        use crate::api::{
+            snapshots::SnapshotCache,
+            views::{Query, ReadMeta, ReadView},
+        };
+        use std::{collections::BTreeMap, sync::Arc};
+        let config =
+            crate::config::Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+        let rules = crate::rules::Rules::compile(
+            &["MATCH,DIRECT".into()],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let meta = ReadMeta {
+            instance_id: "fixture".into(),
+            config_generation: 1,
+            control_revision: u64::MAX,
+            observed_at: "2026-10-20T00:00:00Z".into(),
+            updating: false,
+        };
+        let view = ReadView::new(
+            meta.clone(),
+            Arc::new(config),
+            Arc::new(rules),
+            BTreeMap::new(),
+        );
+        let mut page = SnapshotCache::new("fixture")
+            .page(
+                "admin",
+                "/rules",
+                &Query::new(),
+                50,
+                None,
+                Some(view.list("/rules", &Query::new()).unwrap()),
+                &meta,
+            )
+            .unwrap();
+        let schemas = document()["components"]["schemas"].clone();
+        assert!(conforms(&page, &schemas["Rules"], &schemas));
+        page["items"][0]["counters"]["proxy_sessions_open"] = json!(2);
+        page["items"][0]["counters"]["dns_decisions_complete"] = json!(false);
+        assert!(conforms(&page, &schemas["Rules"], &schemas));
+        page["items"][0]["counters"]["proxy_sessions_open"] = json!("2");
+        assert!(!conforms(&page, &schemas["Rules"], &schemas));
+        page["items"][0]["counters"]["proxy_sessions_open"] = json!(2);
+        page["items"][0]["counters"]["dns_decisions_complete"] = json!(1);
+        assert!(!conforms(&page, &schemas["Rules"], &schemas));
+        page["items"][0]["counters"]["dns_decisions_complete"] = json!(false);
+        page.as_object_mut().unwrap().remove("snapshot");
+        assert!(!conforms(&page, &schemas["Rules"], &schemas));
+    }
+
+    #[test]
+    fn dns_cache_fixture_preserves_string_answers_and_required_query_flags() {
+        let record = crate::dns::DnsCacheView {
+            domain: "example.test".into(),
+            record_type: "A".into(),
+            class: "IN".into(),
+            upstream: "primary".into(),
+            answers: vec!["192.0.2.1".into()],
+            recursion_desired: true,
+            checking_disabled: false,
+            dnssec_ok: false,
+            edns_present: true,
+            cached_at: 1,
+            expires_at: 2,
+            ttl_remaining_ms: 1000,
+        };
+        let mut row = serde_json::to_value(record).unwrap();
+        row["type"] = row.as_object_mut().unwrap().remove("record_type").unwrap();
+        for name in ["cached_at", "expires_at"] {
+            row[name] = json!("2026-10-20T00:00:00Z");
+        }
+        let schemas = shared_contract();
+        assert!(conforms(&row, &schemas["DnsCache"], &schemas));
+        row["answers"] = json!([42]);
+        assert!(!conforms(&row, &schemas["DnsCache"], &schemas));
+        row["answers"] = json!(["192.0.2.1"]);
+        row.as_object_mut().unwrap().remove("edns_present");
+        assert!(!conforms(&row, &schemas["DnsCache"], &schemas));
+    }
+
+    #[test]
+    fn rendered_nodes_keep_sample_contract_after_detail_compaction() {
+        use crate::api::views::{Query, ReadMeta, ReadView};
+        use std::{collections::BTreeMap, sync::Arc};
+        let config =
+            crate::config::Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+        let node = config.nodes[0].name.clone();
+        let rules = crate::rules::Rules::compile(
+            &["MATCH,DIRECT".into()],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let mut view = ReadView::new(
+            ReadMeta {
+                instance_id: "fixture".into(),
+                config_generation: 1,
+                control_revision: 1,
+                observed_at: "2026-10-20T00:00:00Z".into(),
+                updating: false,
+            },
+            Arc::new(config),
+            Arc::new(rules),
+            BTreeMap::new(),
+        );
+        view.node_definition_ids
+            .insert(node.clone(), "definition".into());
+        view.node_counters.insert("definition".into(), (10, 20));
+        view.node_sessions_open.insert("definition".into(), 2);
+        for complete in [true, false] {
+            view.proxy_counters_complete = complete;
+            let rows = view.list("/nodes", &Query::new()).unwrap().items;
+            let row = rows.iter().find(|row| row["name"] == node).unwrap();
+            assert!(validate_fixture(row, "Node"));
+            assert_eq!(row["payload_from_client_sample"], "10");
+            assert_eq!(row["proxy_sessions_open"], 2);
+            assert_eq!(row["proxy_counters_complete"], complete);
+            assert_eq!(
+                row["payload_from_client_total"],
+                if complete { json!("10") } else { Value::Null }
+            );
+            let mut invalid = row.clone();
+            invalid["payload_from_client_sample"] = json!(10);
+            assert!(!validate_fixture(&invalid, "Node"));
+        }
+    }
+
     #[test]
     fn entire_contract_roles_conditions_counters_and_nullability_are_exposed() {
         let document = document();

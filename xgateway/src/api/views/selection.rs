@@ -1,10 +1,14 @@
 //! Pure group resolution and load-balancing previews over captured health.
 use super::{ReadView, rendering::strategy_name};
-use crate::config::{GroupKind, LbStrategy};
+use crate::{
+    config::{GroupKind, LbStrategy},
+    group::{AutoCandidate, AutoChoiceError, auto_choice},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::Ipv4Addr,
+    time::Duration,
 };
 
 type PreviewInputs<'a> = (Option<Ipv4Addr>, Option<Ipv4Addr>, Option<&'a str>);
@@ -124,7 +128,7 @@ impl ReadView {
                         Preview::unavailable("no_available_members")
                     }
                 }
-                GroupKind::Auto { .. } => {
+                GroupKind::Auto { tolerance, .. } => {
                     let candidates = available
                         .iter()
                         .filter_map(|member| {
@@ -163,27 +167,51 @@ impl ReadView {
                             reason: Some("nested_group_depends_on_future_sessions"),
                         }
                     } else {
-                        let best = candidates
+                        let ranks = candidates
                             .iter()
-                            .min_by_key(|(_, preview, _)| self.preview_rank(preview));
-                        let selected = self
-                            .groups
-                            .get(name)
-                            .and_then(|state| state.selected.as_ref())
-                            .and_then(|selected| {
-                                candidates.iter().find(|(member, _, _)| *member == selected)
+                            .map(|(member, preview, _)| {
+                                let (rejected, latency) = self.preview_rank(preview);
+                                AutoCandidate {
+                                    member,
+                                    rejected,
+                                    latency,
+                                }
                             })
-                            .filter(|(_, preview, _)| {
-                                !self.preview_rank(preview).0
-                                    || best.is_none_or(|(_, best, _)| self.preview_rank(best).0)
-                            });
-                        let member = selected.or(best);
-                        if let Some((member, preview, member_trace)) = member {
-                            trace.push(json!({"group":name,"type":"auto","member":member}));
-                            trace.extend(member_trace.iter().cloned());
-                            preview.clone()
-                        } else {
-                            Preview::unavailable("no_available_members")
+                            .collect::<Vec<_>>();
+                        let state = self.groups.get(name);
+                        match auto_choice(
+                            &ranks,
+                            state.and_then(|state| state.selected.as_deref()),
+                            state.and_then(|state| state.auto_timing),
+                            *tolerance,
+                        ) {
+                            Ok(index) => {
+                                let (member, preview, member_trace) = &candidates[index];
+                                trace.push(json!({"group":name,"type":"auto","member":member}));
+                                trace.extend(member_trace.iter().cloned());
+                                preview.clone()
+                            }
+                            Err(AutoChoiceError::Unavailable) => {
+                                Preview::unavailable("no_available_members")
+                            }
+                            Err(AutoChoiceError::MissingTiming) => {
+                                trace.push(json!({"group":name,"type":"auto"}));
+                                Preview {
+                                    status: "indeterminate",
+                                    node: None,
+                                    target: None,
+                                    candidates: candidates
+                                        .iter()
+                                        .flat_map(|(_, preview, _)| {
+                                            preview.candidates.iter().cloned()
+                                        })
+                                        .collect::<BTreeSet<_>>()
+                                        .into_iter()
+                                        .collect(),
+                                    missing: vec![],
+                                    reason: Some("missing_auto_timing"),
+                                }
+                            }
                         }
                     }
                 }
@@ -252,14 +280,18 @@ impl ReadView {
         );
         result
     }
-    fn preview_rank(&self, preview: &Preview) -> (bool, u64) {
+    fn preview_rank(&self, preview: &Preview) -> (bool, Duration) {
         let target = preview.target.as_ref();
         let rejected = target.is_some_and(|target| target["type"] == "reject");
         let latency = target
             .and_then(|target| target["name"].as_str())
             .and_then(|name| self.node_health.get(name))
-            .and_then(|health| health.latency_ms)
-            .unwrap_or(u64::MAX);
+            .and_then(|health| {
+                health
+                    .latency
+                    .or_else(|| health.latency_ms.map(Duration::from_millis))
+            })
+            .unwrap_or(Duration::MAX);
         (rejected, latency)
     }
 }

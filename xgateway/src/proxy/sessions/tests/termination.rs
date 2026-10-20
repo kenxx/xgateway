@@ -1,5 +1,198 @@
 use super::*;
 
+#[derive(Default)]
+struct BatchFlows {
+    tcp_checks: AtomicUsize,
+    udp_checks: AtomicUsize,
+    batch_calls: AtomicUsize,
+    prepared: AtomicUsize,
+    fail_port: AtomicUsize,
+    rollback_failures: AtomicUsize,
+    guards: Mutex<BTreeSet<u64>>,
+    rollback_hook: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl FlowControl for BatchFlows {
+    fn flow_cookie(
+        &self,
+        _: SessionProtocol,
+        client: SocketAddr,
+        _: SocketAddr,
+        _: u16,
+    ) -> Result<Option<u64>> {
+        Ok(Some(u64::from(client.port())))
+    }
+
+    fn tcp_termination_supported(&self) -> bool {
+        self.tcp_checks.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    fn udp_termination_supported(&self) -> bool {
+        self.udp_checks.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    fn prepare_tcp_termination(&self, identity: &FlowIdentity) -> Result<()> {
+        self.prepare_tcp_termination_owned(identity).map(|_| ())
+    }
+
+    fn prepare_tcp_termination_owned(&self, identity: &FlowIdentity) -> Result<bool> {
+        self.prepared.fetch_add(1, Ordering::Relaxed);
+        if usize::from(identity.client.port()) == self.fail_port.load(Ordering::Relaxed) {
+            bail!("injected_guard_capacity")
+        }
+        Ok(self.guards.lock().unwrap().insert(identity.cookie))
+    }
+
+    fn prepare_tcp_termination_batch_owned(
+        &self,
+        identities: &[FlowIdentity],
+    ) -> Result<Vec<Result<bool>>> {
+        self.batch_calls.fetch_add(1, Ordering::Relaxed);
+        // A batch adapter may report all outcomes, including success after an
+        // earlier item failed. Each success still belongs to the reservation.
+        Ok(identities
+            .iter()
+            .map(|identity| self.prepare_tcp_termination_owned(identity))
+            .collect())
+    }
+
+    fn cancel_tcp_reservation(&self, identity: &FlowIdentity) -> Result<bool> {
+        if let Some(hook) = self.rollback_hook.lock().unwrap().as_ref() {
+            hook();
+        }
+        if self
+            .rollback_failures
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                value.checked_sub(1)
+            })
+            .is_ok()
+        {
+            bail!("injected_rollback_failure")
+        }
+        Ok(self.guards.lock().unwrap().remove(&identity.cookie))
+    }
+}
+
+#[tokio::test]
+async fn batch_preflights_each_adapter_and_protocol_once_for_many_owners() {
+    let registry = SessionRegistry::new("batchcounts");
+    let controls = [
+        Arc::new(BatchFlows::default()),
+        Arc::new(BatchFlows::default()),
+    ];
+    let mut owners = Vec::new();
+    for (adapter, control) in controls.iter().enumerate() {
+        for offset in 0..6 {
+            owners.push(register(
+                &registry,
+                if offset < 4 {
+                    SessionProtocol::Tcp
+                } else {
+                    SessionProtocol::Udp
+                },
+                control.clone(),
+                100 + (adapter * 10 + offset) as u16,
+            ));
+        }
+    }
+    let ids = owners
+        .iter()
+        .map(|owner| owner.entry.id.clone())
+        .collect::<Vec<_>>();
+    let reservation = registry.prepare_termination_batch(&ids).await.unwrap();
+    for control in &controls {
+        assert_eq!(control.tcp_checks.load(Ordering::Relaxed), 1);
+        assert_eq!(control.udp_checks.load(Ordering::Relaxed), 1);
+        assert_eq!(control.batch_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(control.prepared.load(Ordering::Relaxed), 4);
+        assert_eq!(control.guards.lock().unwrap().len(), 4);
+    }
+    drop(reservation);
+    assert!(owners.iter().all(|owner| !*owner.cancelled().borrow()));
+    assert!(
+        controls
+            .iter()
+            .all(|control| control.guards.lock().unwrap().is_empty())
+    );
+}
+
+#[tokio::test]
+async fn partial_batch_failure_tracks_every_success_and_retains_failed_rollback() {
+    for rollback_fails in [false, true] {
+        let registry = SessionRegistry::new("batchpartial");
+        let control = Arc::new(BatchFlows::default());
+        control.fail_port.store(61, Ordering::Relaxed);
+        control
+            .rollback_failures
+            .store(usize::from(rollback_fails), Ordering::Relaxed);
+        let owners = (60..=62)
+            .map(|port| register(&registry, SessionProtocol::Tcp, control.clone(), port))
+            .collect::<Vec<_>>();
+        control.guards.lock().unwrap().insert(60);
+        let ids = owners
+            .iter()
+            .map(|owner| owner.entry.id.clone())
+            .collect::<Vec<_>>();
+        assert!(registry.prepare_termination_batch(&ids).await.is_err());
+        assert_eq!(control.prepared.load(Ordering::Relaxed), 3);
+        assert!(owners.iter().all(|owner| !*owner.cancelled().borrow()));
+        assert!(control.guards.lock().unwrap().contains(&60));
+        assert_eq!(control.guards.lock().unwrap().contains(&62), rollback_fails);
+        assert_eq!(
+            registry.orphaned_reservations(),
+            usize::from(rollback_fails)
+        );
+        if rollback_fails {
+            let mut retry = registry
+                .prepare_termination_batch(&[ids[2].clone()])
+                .await
+                .unwrap();
+            retry.cancel_unstarted().unwrap();
+            assert!(!control.guards.lock().unwrap().contains(&62));
+            assert_eq!(registry.orphaned_reservations(), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_batch_keeps_termination_locks_until_rollback_finishes() {
+    use std::{future::Future, task::Context};
+
+    let registry = SessionRegistry::new("batchrollbackserial");
+    let control = Arc::new(BatchFlows::default());
+    control.fail_port.store(61, Ordering::Relaxed);
+    let failed = register(&registry, SessionProtocol::Tcp, control.clone(), 61);
+    let installed = register(&registry, SessionProtocol::Tcp, control.clone(), 62);
+    let failed_entry = Arc::downgrade(&failed.entry);
+    let weak_registry = Arc::downgrade(&registry);
+    *control.rollback_hook.lock().unwrap() = Some(Box::new(move || {
+        let entry = failed_entry.upgrade().unwrap();
+        let registry = weak_registry.upgrade().unwrap();
+        // Poll a competing request at the exact rollback boundary. It must
+        // wait for serialization, before it can see an uninstalled preparation.
+        assert!(entry.termination_lock.try_lock().is_err());
+        let mut competing = Box::pin(registry.terminate(&entry.id));
+        let waker = futures::task::noop_waker();
+        assert!(
+            competing
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        assert!(!*entry.cancel.borrow());
+        assert!(!entry.termination_started.load(Ordering::Acquire));
+    }));
+    let ids = [failed.entry.id.clone(), installed.entry.id.clone()];
+    assert!(registry.prepare_termination_batch(&ids).await.is_err());
+    assert!(control.guards.lock().unwrap().is_empty());
+    assert!(failed.entry.preparation.lock().unwrap().is_none());
+    assert!(installed.entry.preparation.lock().unwrap().is_none());
+    assert!(!*failed.cancelled().borrow());
+    assert!(!*installed.cancelled().borrow());
+}
+
 #[tokio::test]
 async fn tcp_guard_precedes_cancellation_and_closed_guard_follows_socket_drop() {
     let control = TestFlows::new();

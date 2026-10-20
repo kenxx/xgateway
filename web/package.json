@@ -4,12 +4,16 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
-    "preview": "vite preview --host 127.0.0.1"
+    "build": "node scripts/contract.mjs --check && tsc --noEmit && vite build",
+    "typecheck": "node scripts/contract.mjs --check && tsc --noEmit",
+    "preview": "vite preview --host 127.0.0.1",
+    "contract:generate": "node scripts/contract.mjs",
+    "test": "node --import ./tests/register.mjs --test --test-isolation=none tests/*.test.ts"
   },
   "dependencies": {
     "lucide-react": "1.57.0",

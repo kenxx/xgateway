@@ -76,6 +76,7 @@ async fn group_dns_preview_uses_real_ss_without_advancing_live_round_robin_or_he
     assert_eq!(second.udp_count.load(Ordering::SeqCst), 1);
     assert!(
         !traffic_snapshot()
+            .items
             .iter()
             .any(|row| row.node == "preview-first" || row.node == "preview-second")
     );

@@ -20,8 +20,15 @@ fn fixture(directory: &Path, extra: &str) -> (PathBuf, Config) {
     (path, Config::parse(&yaml).unwrap())
 }
 fn selector_for(config: Config, generation: u32) -> Arc<Selector> {
-    let registry = GroupRegistry::from_names(&group_names(&config), Instant::now()).unwrap();
     let groups = Arc::new(GroupManager::new(&config.groups, &config.nodes).unwrap());
+    selector_with_groups(config, generation, groups)
+}
+fn selector_with_groups(
+    config: Config,
+    generation: u32,
+    groups: Arc<GroupManager>,
+) -> Arc<Selector> {
+    let registry = GroupRegistry::from_names(&group_names(&config), Instant::now()).unwrap();
     let rules =
         Arc::new(Rules::compile(&config.rules, &registry.target_map(), &BTreeMap::new()).unwrap());
     let snapshot = Arc::new(Snapshot {
@@ -168,14 +175,28 @@ async fn startup_selects_pending_frozen_candidate_and_preserves_target_generatio
     let directory = tempfile::tempdir().unwrap();
     let (path, config) = fixture(directory.path(), "");
     let inputs = freeze(&path).await;
-    let control = ControlStore::open(Store::open(&config.storage.path).await.unwrap())
+    let store = Store::open(&config.storage.path).await.unwrap();
+    let control = ControlStore::open(store.clone()).await.unwrap();
+    store
+        .set_selection("proxy", "hk1", api::now())
         .await
         .unwrap();
     let intent = config_intent(&control, &inputs).await;
+    let before = control.selection("proxy").await.unwrap();
+    let revision = control.metadata().await.unwrap().control_revision;
     let mut changed = std::fs::read_to_string(&path).unwrap();
-    changed = changed.replace("MATCH,proxy", "MATCH,DIRECT");
+    changed = changed
+        .replace("MATCH,proxy", "MATCH,DIRECT")
+        .replace("hk1", "hk2");
     std::fs::write(&path, &changed).unwrap();
-    let selector = selector_for(Config::parse(&changed).unwrap(), 1);
+    let disk = Config::parse(&changed).unwrap();
+    let groups = Arc::new(
+        GroupManager::with_store(&disk.groups, &disk.nodes, store.clone())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(groups.selected_source("proxy"), "default");
+    let selector = selector_with_groups(disk, 1, groups);
     let recovered = bootstrap_inputs(&path, &selector, &control, &[8; 32])
         .await
         .unwrap();
@@ -183,6 +204,49 @@ async fn startup_selects_pending_frozen_candidate_and_preserves_target_generatio
     assert_eq!(recovered.generation, intent.target_generation.unwrap());
     assert_eq!(recovered.inputs.root.bytes, inputs.root.bytes);
     assert!(recovered.recovering.is_some());
+    let config = &recovered.inputs.config;
+    let restored = GroupManager::with_store(&config.groups, &config.nodes, store.clone())
+        .await
+        .unwrap();
+    assert_eq!(restored.selected_member("proxy").as_deref(), Some("hk1"));
+    assert_eq!(restored.selected_source("proxy"), "api");
+    assert_eq!(control.selection("proxy").await.unwrap(), before);
+    assert_eq!(control.metadata().await.unwrap().control_revision, revision);
+}
+
+#[tokio::test]
+async fn startup_provider_preparation_failure_preserves_stale_override_and_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let (path, config) = fixture(
+        directory.path(),
+        "rule-providers:\n  missing:\n    type: clash\n    behavior: domain\n    path: missing.rules\n",
+    );
+    let store = Store::open(&config.storage.path).await.unwrap();
+    let control = ControlStore::open(store.clone()).await.unwrap();
+    store
+        .set_selection("proxy", "hk1", api::now())
+        .await
+        .unwrap();
+    let before = control.selection("proxy").await.unwrap();
+    let revision = control.metadata().await.unwrap().control_revision;
+    let changed = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("hk1", "hk2");
+    std::fs::write(&path, &changed).unwrap();
+    let config = Config::parse(&changed).unwrap();
+    let groups = Arc::new(
+        GroupManager::with_store(&config.groups, &config.nodes, store.clone())
+            .await
+            .unwrap(),
+    );
+    let selector = selector_with_groups(config, 1, groups);
+    assert!(
+        bootstrap_inputs(&path, &selector, &control, &[8; 32])
+            .await
+            .is_err()
+    );
+    assert_eq!(control.selection("proxy").await.unwrap(), before);
+    assert_eq!(control.metadata().await.unwrap().control_revision, revision);
 }
 
 #[tokio::test]

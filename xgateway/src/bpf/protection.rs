@@ -1,11 +1,11 @@
 //! TCP guard reservation, termination and abandoned-owner recovery.
-use super::{Bpf, MapSample, sampling::bounded_sample};
+use super::{Bpf, MapSample, batch::scan_budget, sampling::bounded_sample, schema::map_data};
 use anyhow::{Context, Result, anyhow, ensure};
 use aya::maps::{Array, HashMap};
 use xgateway_common::{
     CONTROL_CANCEL, CONTROL_CLOSE, CONTROL_OWNER, CONTROL_RECLAIM, CONTROL_RECLAIM_SESSION,
-    CONTROL_RECOVER, CONTROL_RESERVE, FlowCommand, FlowEntry, FlowKey, GUARD_RELEASED,
-    GUARD_TERMINATING, TcpGuard,
+    CONTROL_RECOVER, CONTROL_RESERVE, FlowCommand, FlowKey, GUARD_RELEASED, GUARD_TERMINATING,
+    TcpGuard,
 };
 
 impl Bpf {
@@ -16,11 +16,20 @@ impl Bpf {
     /// True only when this call installs a new reservation; repeated prepare
     /// does not transfer ownership of an earlier batch's reservation.
     pub fn reserve_tcp_guard_new(&mut self, key: FlowKey, cookie: u64) -> Result<bool> {
+        self.prepare_tcp_guard_batch()?;
+        self.reserve_tcp_guard_new_prepared(key, cookie)
+    }
+
+    /// Run once while retaining the BPF mutex for the whole reservation batch.
+    pub fn prepare_tcp_guard_batch(&mut self) -> Result<()> {
         ensure!(
             self.tcp_termination_supported(),
             "persistent TCP protection is not attached"
         );
-        self.reclaim_guards()?;
+        self.reclaim_guards()
+    }
+
+    pub fn reserve_tcp_guard_new_prepared(&mut self, key: FlowKey, cookie: u64) -> Result<bool> {
         let status = self.command(FlowCommand {
             key,
             cookie,
@@ -81,31 +90,39 @@ impl Bpf {
     }
 
     pub(super) fn reclaim_guards(&mut self) -> Result<()> {
-        for (key, guard) in self.tcp_guards()? {
-            if guard.state() == GUARD_RELEASED {
-                self.command(FlowCommand {
-                    key,
-                    owner: self.owner,
-                    operation: CONTROL_RECLAIM,
-                    ..FlowCommand::default()
-                })?;
-            }
-        }
-        let map = HashMap::<_, FlowKey, FlowEntry>::try_from(
-            self.ebpf
-                .map("SESSION_META")
-                .context("SESSION_META missing")?,
+        // Count all examined entries, including live ones. Bucket cursors and
+        // queued batch rows survive between ticks; no per-flow full-map scan.
+        let guards = scan_budget(
+            map_data(self.ebpf.map("TCP_GUARD").context("TCP_GUARD missing")?)?,
+            &mut self.guard_reclaim_cursor,
+            1024,
         )?;
-        let released: Vec<_> = map
-            .iter()
-            .filter_map(|entry| match entry {
-                Ok((key, value)) if value.cookie == 0 => Some(Ok(key)),
-                Ok(_) => None,
-                Err(error) => Some(Err(error)),
-            })
-            .take(10_000)
-            .collect::<std::result::Result<_, _>>()?;
-        for key in released {
+        for (key, _) in guards
+            .into_iter()
+            .filter(|(_, guard)| guard.state() == GUARD_RELEASED)
+            .take(128)
+        {
+            self.command(FlowCommand {
+                key,
+                owner: self.owner,
+                operation: CONTROL_RECLAIM,
+                ..FlowCommand::default()
+            })?;
+        }
+        let sessions = scan_budget(
+            map_data(
+                self.ebpf
+                    .map("SESSION_META")
+                    .context("SESSION_META missing")?,
+            )?,
+            &mut self.session_reclaim_cursor,
+            1024,
+        )?;
+        for (key, _) in sessions
+            .into_iter()
+            .filter(|(_, value)| value.cookie == 0)
+            .take(128)
+        {
             self.command(FlowCommand {
                 key,
                 owner: self.owner,
@@ -146,7 +163,7 @@ impl Bpf {
                         owner: self.owner,
                         previous_owner: guard.owner,
                         operation: CONTROL_RECOVER,
-                        _pad: 0
+                        ..FlowCommand::default()
                     })? == 0,
                     "recover abandoned termination guard"
                 );

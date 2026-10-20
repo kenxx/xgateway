@@ -1,0 +1,466 @@
+{
+  "Decimal": {
+    "type": "string",
+    "pattern": "^(0|[1-9][0-9]*)$"
+  },
+  "Meta": {
+    "type": "object",
+    "properties": {
+      "instance_id": {
+        "type": "string"
+      },
+      "config_generation": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "control_revision": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "observed_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updating": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "instance_id",
+      "config_generation",
+      "control_revision",
+      "observed_at",
+      "updating"
+    ],
+    "additionalProperties": true
+  },
+  "Snapshot": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "started_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "completed_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "complete": {
+        "type": "boolean"
+      },
+      "consistency": {
+        "enum": [
+          "config_snapshot",
+          "database_snapshot",
+          "bounded_scan"
+        ]
+      },
+      "captured_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "truncation_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "started_at",
+      "completed_at",
+      "expires_at",
+      "complete",
+      "consistency",
+      "captured_count",
+      "truncation_reason"
+    ],
+    "additionalProperties": true
+  },
+  "PageEnvelope": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {}
+      },
+      "next_cursor": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "total": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "snapshot": {
+        "$ref": "#/components/schemas/Snapshot"
+      },
+      "meta": {
+        "$ref": "#/components/schemas/Meta"
+      },
+      "pool": {
+        "anyOf": [
+          {
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "pools": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor",
+      "total",
+      "snapshot",
+      "meta"
+    ],
+    "additionalProperties": true
+  },
+  "RuleCounters": {
+    "type": "object",
+    "properties": {
+      "dataplane_packets_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dataplane_l3_bytes_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "flow_observations_created_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_sessions_created_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_sessions_closed_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dns_decisions_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_payload_from_client_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_payload_to_client_total": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_sessions_open": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unavailable_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dns_decisions_unavailable_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dns_decisions_sample": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dataplane_sample_packets": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dataplane_sample_l3_bytes": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "flow_observations_sample_created": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dns_decisions_complete": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_counters_complete": {
+        "type": "boolean"
+      },
+      "proxy_counters_unavailable_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_sessions_created_sample": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_sessions_closed_sample": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_payload_from_client_sample": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "proxy_payload_to_client_sample": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "dataplane_packets_total",
+      "dataplane_l3_bytes_total",
+      "flow_observations_created_total",
+      "proxy_sessions_created_total",
+      "proxy_sessions_closed_total",
+      "dns_decisions_total",
+      "proxy_payload_from_client_total",
+      "proxy_payload_to_client_total",
+      "proxy_sessions_open"
+    ],
+    "additionalProperties": true
+  },
+  "DnsCache": {
+    "type": "object",
+    "properties": {
+      "domain": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "class": {
+        "type": "string"
+      },
+      "upstream": {
+        "type": "string"
+      },
+      "answers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "recursion_desired": {
+        "type": "boolean"
+      },
+      "checking_disabled": {
+        "type": "boolean"
+      },
+      "dnssec_ok": {
+        "type": "boolean"
+      },
+      "edns_present": {
+        "type": "boolean"
+      },
+      "cached_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "expires_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ttl_remaining_ms": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "domain",
+      "type",
+      "class",
+      "upstream",
+      "answers",
+      "recursion_desired",
+      "checking_disabled",
+      "dnssec_ok",
+      "edns_present",
+      "cached_at",
+      "expires_at",
+      "ttl_remaining_ms"
+    ],
+    "additionalProperties": true
+  }
+}

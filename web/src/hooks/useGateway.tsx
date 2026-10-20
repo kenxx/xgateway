@@ -15,11 +15,12 @@ import {
   aborted,
   delay,
   operationValue,
-  requestKey,
   uncertainResult,
   type Mutation,
 } from '../api/client';
 import { watchEvents } from '../api/events';
+import { MutationRecovery } from '../api/recovery';
+import { emptyInvalidations, invalidate, type Invalidations } from '../api/invalidations';
 import type {
   AuthIdentity,
   EventStatus,
@@ -44,6 +45,7 @@ interface GatewayContextValue {
   connect: (options: { endpoint: string; token: string }) => Promise<void>;
   disconnect: () => void;
   events: GatewayEvent[];
+  invalidations: Invalidations;
   operations: Operation[];
   execute: <T = unknown>(mutation: Mutation) => Promise<Operation<T>>;
   refreshOperation: (id: string) => Promise<Operation>;
@@ -59,39 +61,21 @@ const disconnected: Connection = {
 };
 const Context = createContext<GatewayContextValue | null>(null);
 
-function mutationSignature(mutation: Mutation): string {
-  const canonical = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(canonical);
-    if (value && typeof value === 'object')
-      return Object.fromEntries(
-        Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, item]) => [key, canonical(item)]),
-      );
-    return value;
-  };
-  const query = Object.fromEntries(
-    Object.entries(mutation.query ?? {})
-      .filter(
-        ([key, value]) => key !== 'wait' && value !== undefined && value !== null && value !== '',
-      )
-      .map(([key, value]) => [key, String(value)]),
-  );
-  return JSON.stringify(canonical([mutation.method, mutation.path, query, mutation.body ?? null]));
-}
-
 export function GatewayProvider({ children }: { children: ReactNode }) {
   const [client, setClient] = useState<GatewayClient | null>(null);
   const [connection, setConnection] = useState<Connection>(disconnected);
   const [events, setEvents] = useState<GatewayEvent[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
   const active = useRef<{ client: GatewayClient; controller: AbortController } | null>(null);
-  // Keep recovery keys in memory until an accepted operation is known.
-  const recoveryKeys = useRef(new Map<string, string>());
+  const recovery = useRef(new MutationRecovery());
+  const [invalidations, setInvalidations] = useState(emptyInvalidations);
   const previousOperationStates = useRef(new Map<string, string>());
 
   const pushEvent = useCallback(
-    (event: GatewayEvent) => setEvents((previous) => [...previous.slice(-199), event]),
+    (event: GatewayEvent) => {
+      setEvents((previous) => [...previous.slice(-199), event]);
+      setInvalidations((previous) => invalidate(previous, event.type));
+    },
     [],
   );
   const recordOperation = useCallback(
@@ -116,11 +100,12 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     active.current?.controller.abort();
     active.current?.client.destroy();
     active.current = null;
-    recoveryKeys.current.clear();
+    recovery.current.clear();
     previousOperationStates.current.clear();
     setClient(null);
     setConnection(disconnected);
     setEvents([]);
+    setInvalidations(emptyInvalidations());
     setOperations([]);
   }, []);
 
@@ -140,9 +125,10 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           controller.abort();
           active.current = null;
           setClient(null);
-          recoveryKeys.current.clear();
+          recovery.current.clear();
           previousOperationStates.current.clear();
           setEvents([]);
+          setInvalidations(emptyInvalidations());
           setOperations([]);
           setConnection((previous) => ({
             ...previous,
@@ -255,60 +241,50 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           403,
         );
       const signal = active.current.controller.signal;
-      const signature = mutationSignature(mutation);
-      const key = mutation.idempotencyKey ?? recoveryKeys.current.get(signature) ?? requestKey();
-      recoveryKeys.current.set(signature, key);
-      let operation: Operation<T>;
-      try {
-        operation = await client.operation<T>({ ...mutation, idempotencyKey: key }, signal);
-        if (active.current?.client !== client || signal.aborted)
-          throw new DOMException('Aborted', 'AbortError');
-        if (recoveryKeys.current.get(signature) === key) recoveryKeys.current.delete(signature);
-      } catch (error) {
-        // An uncertain transport result must retain the key for a manual retry.
-        if (
-          active.current?.client === client &&
-          recoveryKeys.current.get(signature) === key &&
-          error instanceof ApiError &&
-          !uncertainResult(error)
-        )
-          recoveryKeys.current.delete(signature);
-        throw error;
-      }
-      recordOperation(operation);
-      const deadline = Date.now() + 30 * 60 * 1000;
-      let polls = 0;
-      while (operation.status === 'pending' || operation.status === 'running') {
-        if (Date.now() > deadline)
-          throw new ApiError(
-            {
-              code: 'operation_pending',
-              message: '操作仍在执行，可在任务页面继续查看。',
-              request_id: operation.request_id,
-              details: { operation_id: operation.id },
-            },
-            202,
-          );
-        await delay(polls++ < 5 ? 1000 : 3000, signal);
-        try {
-          operation = operationValue<T>(
-            await client.get<unknown>(
-              `/operations/${encodeURIComponent(operation.id)}`,
-              undefined,
-              { signal },
-            ),
-          );
-        } catch (error) {
-          if (!uncertainResult(error)) throw error;
-          await delay(Math.max(3000, ((error as ApiError).retryAfter ?? 0) * 1000), signal);
-          continue;
-        }
-        if (active.current?.client !== client || signal.aborted)
-          throw new DOMException('Aborted', 'AbortError');
-        recordOperation(operation);
-      }
-      if (operation.status === 'failed') throw new OperationFailure(operation);
-      return operation;
+      return recovery.current.execute<T>(
+        mutation,
+        (request) => client.operation<T>(request, signal),
+        async (initial, accepted) => {
+          let operation = initial;
+          if (active.current?.client !== client || signal.aborted)
+            throw new DOMException('Aborted', 'AbortError');
+          recordOperation(operation);
+          const deadline = Date.now() + 30 * 60 * 1000;
+          let polls = 0;
+          while (operation.status === 'pending' || operation.status === 'running') {
+            if (Date.now() > deadline)
+              throw new ApiError(
+                {
+                  code: 'operation_pending',
+                  message: '操作仍在执行，可在任务页面继续查看。',
+                  request_id: operation.request_id,
+                  details: { operation_id: operation.id },
+                },
+                202,
+              );
+            await delay(polls++ < 5 ? 1000 : 3000, signal);
+            try {
+              operation = operationValue<T>(
+                await client.get<unknown>(
+                  `/operations/${encodeURIComponent(operation.id)}`,
+                  undefined,
+                  { signal },
+                ),
+              );
+            } catch (error) {
+              if (!uncertainResult(error)) throw error;
+              await delay(Math.max(3000, ((error as ApiError).retryAfter ?? 0) * 1000), signal);
+              continue;
+            }
+            if (active.current?.client !== client || signal.aborted)
+              throw new DOMException('Aborted', 'AbortError');
+            accepted(operation);
+            recordOperation(operation);
+          }
+          if (operation.status === 'failed') throw new OperationFailure(operation);
+          return operation;
+        },
+      );
     },
     [client, connection.role, recordOperation],
   );
@@ -327,11 +303,12 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       connect,
       disconnect,
       events,
+      invalidations,
       operations,
       execute,
       refreshOperation,
     }),
-    [client, connection, connect, disconnect, events, operations, execute, refreshOperation],
+    [client, connection, connect, disconnect, events, invalidations, operations, execute, refreshOperation],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

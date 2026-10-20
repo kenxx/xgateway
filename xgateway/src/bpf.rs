@@ -10,6 +10,7 @@ use std::{
 use xgateway_common::{CidrEntry, CidrPrefix, Config, MAX_GROUPS};
 
 mod attachment;
+mod batch;
 mod control;
 mod dns;
 mod flows;
@@ -40,6 +41,9 @@ pub struct Bpf {
     guard_links: BTreeMap<String, SchedClassifierLink>,
     attached_interfaces: BTreeSet<String>,
     owner: u64,
+    flow_cleanup_cursor: batch::BatchCursor<xgateway_common::FlowEntry>,
+    guard_reclaim_cursor: batch::BatchCursor<xgateway_common::TcpGuard>,
+    session_reclaim_cursor: batch::BatchCursor<xgateway_common::FlowEntry>,
     _owner_lock: File,
 }
 

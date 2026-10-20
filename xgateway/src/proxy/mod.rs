@@ -1,6 +1,7 @@
 //! Per-group transparent TCP/UDP relay. Node selection happens only once when
 //! creating a flow; each task retains its selected node and group generation.
 mod client;
+mod counter_history;
 mod sessions;
 mod traffic;
 mod transparent;
@@ -9,12 +10,12 @@ mod transport;
 pub use client::{RejectedTarget, SsClient, SsStream, SsUdpSession, is_rejected_target};
 pub use sessions::{
     AttributedSessionCountersSnapshot, BatchReservation, FlowControl, FlowIdentity,
-    SessionAttribution, SessionCountersSnapshot, SessionLookupError, SessionProtocol,
-    SessionRegistry, SessionScan, SessionSnapshot, SessionState, TerminationResult, UnmanagedFlows,
-    node_definition_id, resolved_target_definition_id,
+    NamedSessionCountersSnapshot, SessionAttribution, SessionCountersSnapshot, SessionLookupError,
+    SessionProtocol, SessionRegistry, SessionScan, SessionSnapshot, SessionState,
+    TerminationResult, UnmanagedFlows, node_definition_id, resolved_target_definition_id,
 };
 use sessions::{SessionHandle, SessionTask};
-pub use traffic::{TrafficSnapshot, traffic_snapshot};
+pub use traffic::{TrafficScan, TrafficSnapshot, traffic_snapshot};
 pub use transport::{ProxyDnsTransport, ProxyDownloader, SsHealthProbe};
 
 #[cfg(test)]

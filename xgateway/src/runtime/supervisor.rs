@@ -211,6 +211,7 @@ pub(super) async fn run_initialized(
         dhcp: dhcp_handle,
         store: store.clone(),
         control: control.clone(),
+        runner: Arc::new(api::operation_runner::OperationRunner::default()),
         tokens: tokens.clone(),
         config_path: config_path.to_owned(),
         effective: Mutex::new(bootstrap.inputs.clone()),
@@ -228,7 +229,6 @@ pub(super) async fn run_initialized(
         provider_observations: Mutex::new(BTreeMap::new()),
         updating: std::sync::atomic::AtomicBool::new(true),
         stopping: std::sync::atomic::AtomicBool::new(false),
-        commits: Mutex::new(Vec::new()),
     });
     api.recover().await?;
     prepare_bootstrap_publication(&api, &mut bootstrap).await?;
@@ -257,6 +257,7 @@ pub(super) async fn run_initialized(
         tokens,
         SnapshotCache::new(selector.sessions.instance_id()),
     )
+    .with_runner(api.runner.clone())
     .with_ui_directory(
         snapshot
             .config
@@ -393,6 +394,7 @@ pub(super) async fn run_initialized(
                     if let Err(error)=prepared {tracing::error!(%error,"automatic update rejected");retry_at=Instant::now()+Duration::from_secs(5);}
                 },
                 _=tick.tick()=>{
+                    if let Err(error)=api.runner.check() {break Err(error);}
                     let current=selector.snapshot.load_full();
                     if automatic.is_none() && Instant::now()>=retry_at {
                         let providers=reload_actor.is_none() && manager.due(&current.config.rule_providers);
@@ -445,6 +447,20 @@ pub(super) async fn run_initialized(
             "management mutation did not acknowledge shutdown; keep owned host state for restart reconciliation"
         );
         outcome = Err(FatalShutdownError.into());
+    }
+    if mutation_barrier.is_ok() {
+        // Validation downloads/probes may still be in flight after all mutation
+        // owners are quiescent. Their execution can stop; their runner must finish.
+        api.runner.cancel_executions();
+    }
+    // Queued jobs must acquire the gates to observe stopping and finalize.
+    // Every mutation rechecks stopping after acquiring its gate.
+    drop(mutation_barrier);
+    match tokio::time::timeout(Duration::from_secs(6), api.runner.drain()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) if outcome.is_ok() => outcome = Err(error),
+        Ok(Err(_)) => {}
+        Err(_) => outcome = Err(FatalShutdownError.into()),
     }
     // Persistent TCP protection remains pinned when the classifier detaches.
     bpf.lock()

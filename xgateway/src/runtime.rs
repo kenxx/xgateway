@@ -3,7 +3,7 @@
 //! The supervisor is the sole publisher; selectors read immutable snapshots.
 
 use crate::api::{
-    self, Backend, Command,
+    self, Command,
     auth::Identity,
     candidates::{self, Fetch, FileInput, Inputs, Source},
     host::HostManager,
@@ -35,7 +35,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{
     sync::watch,

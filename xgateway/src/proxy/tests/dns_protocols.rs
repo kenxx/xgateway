@@ -62,6 +62,29 @@ fn trusted_pool() -> DnsStreamPool {
 /// Accept TLS on loopback and echo framed DNS or a DoH POST. The certificate
 /// names localhost, so dialing a bootstrap IP must preserve the TLS hostname.
 async fn tls_dns(protocol: &'static str) -> (SocketAddr, Tasks) {
+    tls_dns_fixture(protocol, DnsFixture::Echo).await
+}
+
+#[derive(Clone, Copy)]
+enum DnsFixture {
+    Echo,
+    WrongQuestion,
+    Unavailable,
+}
+
+fn fixture_response(request: &[u8], fixture: DnsFixture) -> Vec<u8> {
+    let mut answer = Message::from_vec(&response(request)).unwrap();
+    if matches!(fixture, DnsFixture::WrongQuestion) {
+        answer.queries.clear();
+        answer.add_query(Query::query(
+            Name::from_ascii("wrong.fixture.test").unwrap(),
+            RecordType::A,
+        ));
+    }
+    answer.to_vec().unwrap()
+}
+
+async fn tls_dns_fixture(protocol: &'static str, fixture: DnsFixture) -> (SocketAddr, Tasks) {
     let certificate =
         CertificateDer::from(include_bytes!("../testdata/localhost-cert.der").to_vec());
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
@@ -91,24 +114,25 @@ async fn tls_dns(protocol: &'static str) -> (SocketAddr, Tasks) {
                     let (socket, _) = accepted.unwrap();
                     let acceptor = acceptor.clone();
                     children.spawn(async move {
-                        let mut stream = acceptor.accept(socket).await.unwrap();
+                        let Ok(mut stream) = acceptor.accept(socket).await else { return };
                         if protocol == "dot" {
                             while let Ok(length) = stream.read_u16().await {
                                 let mut message = vec![0; usize::from(length)];
                                 stream.read_exact(&mut message).await.unwrap();
-                                let answer = response(&message);
+                                let answer = fixture_response(&message, fixture);
                                 stream.write_all(&(answer.len() as u16).to_be_bytes()).await.unwrap();
                                 stream.write_all(&answer).await.unwrap();
                             }
                         } else {
-                            let service = hyper::service::service_fn(|request: Request<Incoming>| async move {
+                            let service = hyper::service::service_fn(move |request: Request<Incoming>| async move {
                                 assert_eq!(request.method(), hyper::Method::POST);
                                 assert_eq!(request.uri().path(), "/dns-query");
                                 assert_eq!(request.headers()[header::CONTENT_TYPE], "application/dns-message");
                                 let message = request.into_body().collect().await.unwrap().to_bytes();
                                 Ok::<_, Infallible>(Response::builder()
+                                    .status(if matches!(fixture, DnsFixture::Unavailable) { 503 } else { 200 })
                                     .header(header::CONTENT_TYPE, "application/dns-message")
-                                    .body(Full::new(Bytes::from(response(&message)))).unwrap())
+                                    .body(Full::new(Bytes::from(fixture_response(&message, fixture)))).unwrap())
                             });
                             if protocol == "h2" {
                                 let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
@@ -125,6 +149,208 @@ async fn tls_dns(protocol: &'static str) -> (SocketAddr, Tasks) {
         }
     });
     (address, Tasks(vec![task]))
+}
+
+#[tokio::test]
+async fn doh_errors_and_tls_verification_do_not_trip_healthy_ss_nodes_or_recycle_streams() {
+    for fixture in [DnsFixture::Unavailable, DnsFixture::WrongQuestion] {
+        let node = ss_server("healthy-doh-error", "2022-blake3-aes-128-gcm").await;
+        let manager = manager(std::slice::from_ref(&node.config));
+        let mut dns = ProxyDnsTransport::new(Arc::new(StaticSelector(manager.clone())));
+        dns.streams = trusted_pool();
+        let (address, _server) = tls_dns_fixture("http1", fixture).await;
+        let url = format!("https://localhost:{}/dns-query", address.port());
+        let endpoint = DnsEndpoint::parse(&url).unwrap();
+        let config = upstream(&url, "proxy");
+        for id in 0..4 {
+            let error = dns
+                .exchange_server(&endpoint, &config, query(id), false)
+                .await
+                .unwrap_err();
+            let category = crate::dns::failure::category(&error);
+            assert_eq!(
+                category,
+                Some(if matches!(fixture, DnsFixture::Unavailable) {
+                    crate::dns::failure::DnsFailure::Http
+                } else {
+                    crate::dns::failure::DnsFailure::Dns
+                })
+            );
+        }
+        let health = manager.health(&node.config.name).unwrap();
+        assert!(health.available);
+        assert_eq!(health.consecutive_failures, 0);
+        // Each invalid response dropped its stream; repeated application
+        // failures neither reuse a bad connection nor cause stale-pool retries.
+        assert_eq!(node.tcp_count.load(Ordering::SeqCst), 4);
+
+        dns.streams = DnsStreamPool::default();
+        let error = dns
+            .exchange_server(&endpoint, &config, query(100), false)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            crate::dns::failure::category(&error),
+            Some(crate::dns::failure::DnsFailure::Tls)
+        );
+        assert_eq!(
+            manager
+                .health(&node.config.name)
+                .unwrap()
+                .consecutive_failures,
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn wrong_udp_and_tcp_questions_share_dns_failure_health_policy() {
+    for tcp in [false, true] {
+        let node = ss_server("healthy-question-error", "2022-blake3-aes-128-gcm").await;
+        let manager = manager(std::slice::from_ref(&node.config));
+        let dns = ProxyDnsTransport::new(Arc::new(StaticSelector(manager.clone())));
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = if tcp {
+            listener.local_addr().unwrap()
+        } else {
+            socket.local_addr().unwrap()
+        };
+        let fixture = tokio::spawn(async move {
+            for _ in 0..4 {
+                if tcp {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let length = stream.read_u16().await.unwrap();
+                    let mut bytes = vec![0; usize::from(length)];
+                    stream.read_exact(&mut bytes).await.unwrap();
+                    let answer = fixture_response(&bytes, DnsFixture::WrongQuestion);
+                    stream
+                        .write_all(&(answer.len() as u16).to_be_bytes())
+                        .await
+                        .unwrap();
+                    stream.write_all(&answer).await.unwrap();
+                } else {
+                    let mut bytes = [0; 512];
+                    let (length, peer) = socket.recv_from(&mut bytes).await.unwrap();
+                    socket
+                        .send_to(
+                            &fixture_response(&bytes[..length], DnsFixture::WrongQuestion),
+                            peer,
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let _fixture = Tasks(vec![fixture]);
+        for id in 0..4 {
+            let error = dns
+                .exchange(address, "proxy", query(id), tcp)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                crate::dns::failure::category(&error),
+                Some(crate::dns::failure::DnsFailure::Dns)
+            );
+        }
+        let health = manager.health(&node.config.name).unwrap();
+        assert!(health.available);
+        assert_eq!(health.consecutive_failures, 0);
+    }
+}
+
+#[tokio::test]
+async fn actual_ss_connection_and_decryption_failures_still_penalize_nodes() {
+    for bad_key in [false, true] {
+        let node = ss_server("broken-dns-proxy", "2022-blake3-aes-128-gcm").await;
+        let mut config = node.config.clone();
+        let _invalid_peer = if bad_key {
+            // A plain TCP peer accepting the SS dial and sending corrupt SS
+            // ciphertext exercises the actual decoder's raw I/O error.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            config.address = listener.local_addr().unwrap().to_string();
+            Some(Tasks(vec![tokio::spawn(async move {
+                loop {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    stream.write_all(&[0x5a; 1024]).await.unwrap();
+                }
+            })]))
+        } else {
+            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            config.address = socket.local_addr().unwrap().to_string();
+            drop(socket);
+            None
+        };
+        let manager = manager(std::slice::from_ref(&config));
+        let dns = ProxyDnsTransport::new(Arc::new(StaticSelector(manager.clone())));
+        let (address, _server) = dns_tcp_echo().await;
+        for id in 0..3 {
+            assert!(
+                dns.exchange(address, "proxy", query(id), true)
+                    .await
+                    .is_err()
+            );
+        }
+        let health = manager.health(&config.name).unwrap();
+        assert_eq!(health.consecutive_failures, 3, "bad_key={bad_key}");
+        assert!(!health.available);
+    }
+}
+
+#[tokio::test]
+async fn proxy_bootstrap_retries_share_deadline_without_penalizing_upstream_silence() {
+    let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = first.local_addr().unwrap().port();
+    let mut listeners = vec![first];
+    for number in 2..=8 {
+        listeners.push(
+            TcpListener::bind((Ipv4Addr::new(127, 0, 0, number), port))
+                .await
+                .unwrap(),
+        );
+    }
+    let _server = Tasks(vec![tokio::spawn(async move {
+        let mut streams = Vec::new();
+        for listener in listeners {
+            streams.push(listener.accept().await.unwrap().0);
+        }
+        let _streams = streams;
+        std::future::pending::<()>().await;
+    })]);
+    let node = ss_server("dns-budget-proxy", "2022-blake3-aes-128-gcm").await;
+    let manager = manager(std::slice::from_ref(&node.config));
+    let mut dns = ProxyDnsTransport::new(Arc::new(StaticSelector(manager.clone())));
+    dns.timeout = Duration::from_millis(60);
+    let url = format!("tcp://budget.test:{port}");
+    let endpoint = DnsEndpoint::parse(&url).unwrap();
+    let mut upstream = upstream(&url, "proxy");
+    upstream.bootstrap.insert(
+        "budget.test".into(),
+        (1..=8)
+            .map(|number| Ipv4Addr::new(127, 0, 0, number).into())
+            .collect(),
+    );
+    let started = tokio::time::Instant::now();
+    let error = dns
+        .exchange_server_until(
+            &endpoint,
+            &upstream,
+            query(101),
+            false,
+            started + Duration::from_millis(90),
+        )
+        .await
+        .unwrap_err();
+    assert!(crate::dns::failure::is_timeout(&error));
+    assert!(started.elapsed() < Duration::from_millis(220));
+    assert_eq!(node.tcp_count.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .consecutive_failures,
+        0
+    );
 }
 
 #[tokio::test]
