@@ -280,6 +280,7 @@ def main() -> int:
         required.append("Real multi-LAN TCX packet path passed:")
     if args.api_integration_binary:
         required.append("Two actual LANs passed:")
+        required.append("Builtin GROUP packet path passed:")
     if args.daemon:
         required.append("XGATEWAY_DAEMON_SMOKE_PASS")
     if result.returncode != 0 or any(marker not in output for marker in required):

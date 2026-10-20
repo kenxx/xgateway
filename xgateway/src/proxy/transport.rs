@@ -98,8 +98,12 @@ impl ProxyDnsTransport {
             server: server.into(),
             protocol,
             via: via.into(),
-            node: node.map(|node| node.name().to_owned()),
-            node_definition_id: node.map(resolved_target_definition_id),
+            node: node
+                .and_then(ResolvedTarget::node)
+                .map(|node| node.name.clone()),
+            node_definition_id: node
+                .filter(|target| target.node().is_some())
+                .map(resolved_target_definition_id),
             status: "failed",
             error_code,
         });

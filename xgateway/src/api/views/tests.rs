@@ -7,6 +7,8 @@ use crate::{
 };
 use serde_json::json;
 use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc};
+#[path = "builtin_tests.rs"]
+mod builtin_tests;
 fn test_view(lines: &[&str], strategy: LbStrategy) -> ReadView {
     let mut config = Config::parse(include_str!("../../../../config.example.yaml")).unwrap();
     let mut node = config.nodes[0].clone();

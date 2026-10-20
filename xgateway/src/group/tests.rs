@@ -713,3 +713,659 @@ fn diagnostic_clone_mutates_only_its_private_rr_health_and_override_state() {
     assert!(manager.health("a").unwrap().available);
     assert!(diagnostic.store.is_none());
 }
+
+fn builtin_choice(manager: &GroupManager, group: &str) -> String {
+    manager
+        .select_target(
+            group,
+            Ipv4Addr::new(10, 0, 0, 2),
+            Ipv4Addr::new(1, 1, 1, 1),
+            None,
+        )
+        .unwrap()
+        .name()
+        .to_owned()
+}
+
+fn builtin_choice_at(manager: &GroupManager, group: &str, now: Instant) -> String {
+    manager
+        .select_target_at(
+            group,
+            Ipv4Addr::new(10, 0, 0, 2),
+            Ipv4Addr::new(1, 1, 1, 1),
+            None,
+            now,
+        )
+        .unwrap()
+        .name()
+        .to_owned()
+}
+
+#[test]
+fn builtin_select_defaults_nested_overrides_and_unavailability_are_explicit() {
+    let manager = GroupManager::new(
+        &[
+            select("outer", &["inner", "a"], "inner"),
+            select("inner", &["DIRECT", "REJECT", "a"], "DIRECT"),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    assert_eq!(builtin_choice(&manager, "outer"), "DIRECT");
+    assert_eq!(manager.selected_source("inner"), "default");
+    manager
+        .set_selection_in_memory("inner", Some("REJECT"))
+        .unwrap();
+    assert_eq!(builtin_choice(&manager, "outer"), "REJECT");
+    assert_eq!(manager.selected_source("inner"), "api");
+    // A policy rejection does not create a failed node or fall through to a.
+    for _ in 0..10 {
+        manager.passive_failure("REJECT");
+        manager.report_probe("REJECT", Err(anyhow::anyhow!("not a transport")));
+    }
+    assert!(manager.health("REJECT").is_none());
+    assert_eq!(builtin_choice(&manager, "outer"), "REJECT");
+    manager.set_selection_in_memory("inner", None).unwrap();
+    fail(&manager, "DIRECT");
+    assert!(
+        manager
+            .select_target("outer", Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None)
+            .is_err()
+    );
+    assert_eq!(manager.selected_member("inner").as_deref(), Some("DIRECT"));
+    assert_eq!(manager.selected_source("inner"), "default");
+    manager.passive_success("DIRECT");
+    assert_eq!(builtin_choice(&manager, "outer"), "DIRECT");
+    assert!(
+        manager
+            .set_selection_in_memory("inner", Some("missing"))
+            .is_err()
+    );
+    assert_eq!(builtin_choice(&manager, "outer"), "DIRECT");
+    assert!(
+        manager
+            .select_node("inner", Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None)
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn builtin_select_persists_both_choices_reopens_reloads_and_resets() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("builtin-selections.db");
+    let groups = [select("proxy", &["a", "DIRECT", "REJECT"], "a")];
+    for member in ["DIRECT", "REJECT"] {
+        let store = Store::open(&path).await.unwrap();
+        let manager = GroupManager::with_store(&groups, &nodes(), store.clone())
+            .await
+            .unwrap();
+        manager
+            .set_selection_in_memory("proxy", Some(member))
+            .unwrap();
+        manager.persist_choices().await.unwrap();
+        assert_eq!(
+            store.get_selection("proxy").await.unwrap().as_deref(),
+            Some(member)
+        );
+        drop(manager);
+        drop(store);
+        let store = Store::open(&path).await.unwrap();
+        let manager = GroupManager::with_store(&groups, &nodes(), store.clone())
+            .await
+            .unwrap();
+        assert_eq!(builtin_choice(&manager, "proxy"), member);
+        assert_eq!(manager.selected_source("proxy"), "api");
+        manager
+            .reload(
+                &[select("proxy", &["a", "DIRECT", "REJECT"], "REJECT")],
+                &nodes(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(builtin_choice(&manager, "proxy"), member);
+        assert_eq!(
+            store.get_selection("proxy").await.unwrap().as_deref(),
+            Some(member)
+        );
+        assert!(
+            manager
+                .reload(
+                    &[select("proxy", &["DIRECT", "missing"], "DIRECT")],
+                    &nodes()
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(builtin_choice(&manager, "proxy"), member);
+        assert_eq!(
+            store.get_selection("proxy").await.unwrap().as_deref(),
+            Some(member)
+        );
+        manager.set_selection_in_memory("proxy", None).unwrap();
+        manager.persist_choices().await.unwrap();
+        assert_eq!(builtin_choice(&manager, "proxy"), "REJECT");
+        assert_eq!(manager.selected_source("proxy"), "default");
+        assert!(store.get_selection("proxy").await.unwrap().is_none());
+        drop(manager);
+        drop(store);
+        let store = Store::open(&path).await.unwrap();
+        let manager = GroupManager::with_store(&groups, &nodes(), store)
+            .await
+            .unwrap();
+        assert_eq!(builtin_choice(&manager, "proxy"), "a");
+        assert_eq!(manager.selected_source("proxy"), "default");
+    }
+}
+
+#[tokio::test]
+async fn builtin_removed_override_is_dropped_and_prepared_reload_defers_database_write() {
+    let store = Store::open(":memory:").await.unwrap();
+    let manager = GroupManager::with_store(
+        &[select("proxy", &["a", "DIRECT", "REJECT"], "a")],
+        &nodes(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    manager
+        .set_selection_in_memory("proxy", Some("DIRECT"))
+        .unwrap();
+    manager.persist_choices().await.unwrap();
+    let prepared = manager
+        .prepare_reload(&[select("proxy", &["a", "REJECT"], "REJECT")], &nodes())
+        .unwrap();
+    assert_eq!(builtin_choice(&manager, "proxy"), "DIRECT");
+    assert_eq!(builtin_choice(&prepared, "proxy"), "REJECT");
+    assert_eq!(prepared.selected_source("proxy"), "default");
+    assert_eq!(
+        store.get_selection("proxy").await.unwrap().as_deref(),
+        Some("DIRECT")
+    );
+    prepared.persist_choices().await.unwrap();
+    assert!(store.get_selection("proxy").await.unwrap().is_none());
+    manager
+        .reload(&[select("proxy", &["a", "REJECT"], "a")], &nodes())
+        .await
+        .unwrap();
+    assert_eq!(builtin_choice(&manager, "proxy"), "a");
+    assert_eq!(manager.selected_source("proxy"), "default");
+}
+
+#[test]
+fn builtin_names_remain_reserved_and_member_validation_stays_strict() {
+    for name in ["DIRECT", "REJECT"] {
+        let mut definitions = nodes();
+        definitions[0].name = name.to_owned();
+        assert!(GroupManager::new(&[], &definitions).is_err());
+        assert!(GroupManager::new(&[select(name, &["a"], "a")], &nodes()).is_err());
+        assert!(GroupManager::new(&[select("proxy", &[name, name], name)], &nodes()).is_err());
+    }
+    assert!(
+        GroupManager::new(
+            &[select("proxy", &["DIRECT", "unknown"], "DIRECT")],
+            &nodes()
+        )
+        .is_err()
+    );
+    assert!(GroupManager::new(&[select("proxy", &["DIRECT", "REJECT"], "a")], &nodes()).is_err());
+    assert!(
+        GroupManager::new(
+            &[
+                select("one", &["DIRECT", "two"], "DIRECT"),
+                select("two", &["REJECT", "one"], "REJECT"),
+            ],
+            &nodes()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn builtin_auto_prefers_unmeasured_transport_over_reject_and_recovers_immediately() {
+    let manager =
+        GroupManager::new(&[automatic("auto", &["REJECT", "DIRECT", "a"])], &nodes()).unwrap();
+    let now = Instant::now();
+    assert_eq!(builtin_choice_at(&manager, "auto", now), "DIRECT");
+    probe_at(&manager, "DIRECT", 200, now);
+    probe_at(&manager, "a", 10, now);
+    assert_eq!(
+        builtin_choice_at(&manager, "auto", now + Duration::from_secs(29)),
+        "DIRECT"
+    );
+    assert_eq!(
+        builtin_choice_at(&manager, "auto", now + Duration::from_secs(30)),
+        "a"
+    );
+    fail(&manager, "a");
+    assert_eq!(
+        builtin_choice_at(&manager, "auto", now + Duration::from_secs(31)),
+        "DIRECT"
+    );
+    fail(&manager, "DIRECT");
+    assert_eq!(
+        builtin_choice_at(&manager, "auto", now + Duration::from_secs(32)),
+        "REJECT"
+    );
+    manager.passive_success("a");
+    // Recovery does not wait for minimum dwell, even from nested rejection.
+    assert_eq!(
+        builtin_choice_at(&manager, "auto", now + Duration::from_secs(33)),
+        "a"
+    );
+    assert!(manager.health("REJECT").is_none());
+
+    let nested = GroupManager::new(
+        &[
+            select("blocked", &["REJECT"], "REJECT"),
+            automatic("auto", &["blocked", "DIRECT"]),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(builtin_choice(&nested, "auto"), "DIRECT");
+    fail(&nested, "DIRECT");
+    assert_eq!(builtin_choice(&nested, "auto"), "REJECT");
+    nested.passive_success("DIRECT");
+    assert_eq!(builtin_choice(&nested, "auto"), "DIRECT");
+}
+
+#[test]
+fn builtin_fallback_preserves_order_and_reject_is_a_terminal_decision() {
+    let manager = GroupManager::new(
+        &[
+            select("blocked", &["REJECT"], "REJECT"),
+            fallback("ordered", &["a", "DIRECT", "REJECT"]),
+            fallback("reject_first", &["blocked", "DIRECT", "a"]),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    assert_eq!(builtin_choice(&manager, "ordered"), "a");
+    assert_eq!(builtin_choice(&manager, "reject_first"), "REJECT");
+    fail(&manager, "a");
+    assert_eq!(builtin_choice(&manager, "ordered"), "DIRECT");
+    fail(&manager, "DIRECT");
+    assert_eq!(builtin_choice(&manager, "ordered"), "REJECT");
+    manager.passive_success("DIRECT");
+    assert_eq!(builtin_choice(&manager, "ordered"), "DIRECT");
+    manager.passive_success("a");
+    assert_eq!(builtin_choice(&manager, "ordered"), "a");
+    assert_eq!(builtin_choice(&manager, "reject_first"), "REJECT");
+}
+
+#[test]
+fn builtin_round_robin_allocates_reject_and_skips_only_unavailable_transports() {
+    let manager = GroupManager::new(
+        &[
+            lb("round", &["DIRECT", "REJECT", "a"], LbStrategy::RoundRobin),
+            select("outer", &["round", "REJECT"], "round"),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    let selected: Vec<_> = (0..6).map(|_| builtin_choice(&manager, "outer")).collect();
+    assert_eq!(selected, ["DIRECT", "REJECT", "a", "DIRECT", "REJECT", "a"]);
+    fail(&manager, "DIRECT");
+    assert_eq!(builtin_choice(&manager, "outer"), "REJECT");
+    assert_eq!(builtin_choice(&manager, "outer"), "a");
+    fail(&manager, "a");
+    assert_eq!(builtin_choice(&manager, "outer"), "REJECT");
+    assert_eq!(builtin_choice(&manager, "outer"), "REJECT");
+    manager.passive_success("DIRECT");
+    assert_eq!(builtin_choice(&manager, "outer"), "DIRECT");
+}
+
+#[tokio::test]
+async fn builtin_consistent_hash_is_stable_includes_reject_and_minimally_remaps() {
+    let manager = GroupManager::new(
+        &[lb(
+            "hash",
+            &["DIRECT", "REJECT", "a"],
+            LbStrategy::ConsistentHashing,
+        )],
+        &nodes(),
+    )
+    .unwrap();
+    let destination = Ipv4Addr::new(1, 1, 1, 1);
+    let mut prior = HashMap::new();
+    for value in 0..1024_u32 {
+        let client = Ipv4Addr::from(0x0a000000 + value);
+        let choice = manager
+            .select_target("hash", client, destination, Some("Example.COM."))
+            .unwrap();
+        assert_eq!(
+            choice.name(),
+            manager
+                .select_target(
+                    "hash",
+                    client,
+                    Ipv4Addr::new(8, 8, 8, 8),
+                    Some("example.com")
+                )
+                .unwrap()
+                .name()
+        );
+        prior.insert(client, choice.name().to_owned());
+    }
+    assert_eq!(
+        prior.values().cloned().collect::<HashSet<_>>(),
+        HashSet::from(["DIRECT".to_owned(), "REJECT".to_owned(), "a".to_owned()])
+    );
+    manager
+        .reload(
+            &[lb(
+                "hash",
+                &["a", "REJECT", "DIRECT"],
+                LbStrategy::ConsistentHashing,
+            )],
+            &nodes(),
+        )
+        .await
+        .unwrap();
+    fail(&manager, "DIRECT");
+    for (client, old) in &prior {
+        let current = manager
+            .select_target("hash", *client, destination, Some("example.com"))
+            .unwrap();
+        assert_ne!(current.name(), "DIRECT");
+        if old != "DIRECT" {
+            assert_eq!(current.name(), old);
+        }
+    }
+    manager.passive_success("DIRECT");
+    for (client, old) in &prior {
+        assert_eq!(
+            manager
+                .select_target("hash", *client, destination, Some("example.com"))
+                .unwrap()
+                .name(),
+            old
+        );
+    }
+}
+
+#[test]
+fn builtin_probes_share_direct_shortest_schedule_exclude_reject_and_preserve_rr() {
+    let mut fast = automatic("fast", &["DIRECT", "REJECT"]);
+    if let GroupKind::Auto { url, interval, .. } = &mut fast.kind {
+        *url = "http://fast.example/".into();
+        *interval = Duration::from_secs(5);
+    }
+    let manager = GroupManager::new(
+        &[
+            fast,
+            select("nested", &["fast", "REJECT"], "fast"),
+            fallback("slow", &["nested", "DIRECT", "a"]),
+            lb("round", &["DIRECT", "REJECT", "a"], LbStrategy::RoundRobin),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    let targets = manager.probe_targets("slow").unwrap();
+    assert_eq!(
+        targets
+            .iter()
+            .map(|(target, _)| target.name())
+            .collect::<Vec<_>>(),
+        ["DIRECT", "a"]
+    );
+    assert_eq!(manager.probe_nodes("slow").unwrap().len(), 1);
+    assert_eq!(
+        manager.target_for_probe("DIRECT").unwrap().1,
+        "http://fast.example/"
+    );
+    assert!(manager.target_for_probe("REJECT").is_err());
+    assert!(manager.node_for_probe("DIRECT").is_err());
+    let now = Instant::now();
+    let due = manager.due_targets(now);
+    assert_eq!(due.len(), 2);
+    assert_eq!(
+        due.iter()
+            .filter(|(target, _)| target.name() == "DIRECT")
+            .count(),
+        1
+    );
+    assert!(due.iter().all(|(target, _)| target.name() != "REJECT"));
+    assert!(
+        manager
+            .due_targets(now + Duration::from_secs(1000))
+            .is_empty()
+    );
+    probe_at(&manager, "DIRECT", 1, now);
+    assert!(manager.due_targets(now + Duration::from_secs(4)).is_empty());
+    let due = manager.due_targets(now + Duration::from_secs(5));
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].0.name(), "DIRECT");
+    assert_eq!(builtin_choice(&manager, "round"), "DIRECT");
+    assert_eq!(builtin_choice(&manager, "round"), "REJECT");
+}
+
+struct BuiltinProbe {
+    direct: std::sync::atomic::AtomicUsize,
+    nodes: std::sync::atomic::AtomicUsize,
+    started: tokio::sync::Notify,
+}
+impl HealthProbe for BuiltinProbe {
+    fn probe<'a>(
+        &'a self,
+        _node: Arc<NodeConfig>,
+        _url: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
+        self.nodes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(Duration::from_millis(5)) })
+    }
+    fn probe_direct<'a>(
+        &'a self,
+        _url: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
+        self.direct
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.notify_one();
+        Box::pin(futures::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn builtin_health_worker_calls_direct_transport_and_cancels_on_shutdown() {
+    let manager =
+        Arc::new(GroupManager::new(&[automatic("auto", &["DIRECT", "REJECT"])], &[]).unwrap());
+    let probe = Arc::new(BuiltinProbe {
+        direct: Default::default(),
+        nodes: Default::default(),
+        started: Default::default(),
+    });
+    let (stop, receiver) = watch::channel(false);
+    let worker = tokio::spawn(manager.clone().run_health_checks(probe.clone(), receiver));
+    tokio::time::timeout(Duration::from_secs(2), probe.started.notified())
+        .await
+        .unwrap();
+    assert!(manager.inner.lock().unwrap().health["DIRECT"].in_flight);
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(probe.direct.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(probe.nodes.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(!manager.inner.lock().unwrap().health["DIRECT"].in_flight);
+    assert!(manager.health("REJECT").is_none());
+    assert_eq!(manager.due_targets(Instant::now()).len(), 1);
+}
+
+#[tokio::test]
+async fn builtin_reload_preserves_direct_health_and_prepared_snapshot_owns_its_probe_state() {
+    let groups = [automatic("auto", &["DIRECT", "REJECT"])];
+    let manager = GroupManager::new(&groups, &[]).unwrap();
+    fail(&manager, "DIRECT");
+    assert_eq!(builtin_choice(&manager, "auto"), "REJECT");
+    manager.reload(&groups, &[]).await.unwrap();
+    assert!(!manager.health("DIRECT").unwrap().available);
+    assert_eq!(builtin_choice(&manager, "auto"), "REJECT");
+    manager
+        .inner
+        .lock()
+        .unwrap()
+        .health
+        .get_mut("DIRECT")
+        .unwrap()
+        .in_flight = true;
+    let candidate = manager.prepare_reload(&groups, &[]).unwrap();
+    assert!(!candidate.inner.lock().unwrap().health["DIRECT"].in_flight);
+    assert!(manager.inner.lock().unwrap().health["DIRECT"].in_flight);
+    candidate.passive_success("DIRECT");
+    assert_eq!(builtin_choice(&candidate, "auto"), "DIRECT");
+    assert_eq!(builtin_choice(&manager, "auto"), "REJECT");
+    assert!(ResolvedTarget::Direct.same_definition(&ResolvedTarget::Direct));
+    assert!(!ResolvedTarget::Direct.same_definition(&ResolvedTarget::Reject));
+}
+
+#[test]
+fn builtin_shared_deep_dag_peeks_are_cached_and_only_one_round_robin_is_consumed() {
+    let mut groups = vec![lb(
+        "leaf",
+        &["DIRECT", "REJECT", "a"],
+        LbStrategy::RoundRobin,
+    )];
+    let mut previous = vec!["leaf".to_owned(), "REJECT".to_owned()];
+    // Two shared children per level would expand to billions of recursive
+    // resolutions without the per-selection peek cache.
+    for level in 0..28 {
+        let mut next = Vec::new();
+        for branch in ["left", "right"] {
+            let name = format!("{branch}-{level}");
+            groups.push(automatic(&name, &[&previous[0], &previous[1]]));
+            next.push(name);
+        }
+        previous = next;
+    }
+    groups.push(automatic("root", &[&previous[0], &previous[1]]));
+    let manager = GroupManager::new(&groups, &nodes()).unwrap();
+    let now = Instant::now();
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        let mut peeks = HashMap::new();
+        let target = resolve_with_peeks(
+            &mut inner,
+            "root",
+            0,
+            now,
+            false,
+            &manager.options,
+            &mut peeks,
+        )
+        .unwrap();
+        assert_eq!(target.name(), "DIRECT");
+        assert!(peeks.len() <= groups.len() + 2);
+        assert_eq!(inner.group_states["leaf"].round_robin, 0);
+        assert!(
+            inner
+                .group_states
+                .values()
+                .all(|state| state.selected.is_none())
+        );
+    }
+    assert_eq!(builtin_choice_at(&manager, "root", now), "DIRECT");
+    assert_eq!(
+        manager.inner.lock().unwrap().group_states["leaf"].round_robin,
+        1
+    );
+    assert_eq!(builtin_choice_at(&manager, "root", now), "REJECT");
+    assert_eq!(
+        manager.inner.lock().unwrap().group_states["leaf"].round_robin,
+        2
+    );
+    assert_eq!(builtin_choice_at(&manager, "root", now), "a");
+    assert_eq!(
+        manager.inner.lock().unwrap().group_states["leaf"].round_robin,
+        3
+    );
+}
+
+#[test]
+fn builtin_direct_probe_failure_threshold_backoff_and_recovery_share_one_state() {
+    let mut group = automatic("auto", &["DIRECT", "REJECT"]);
+    if let GroupKind::Auto { interval, .. } = &mut group.kind {
+        *interval = Duration::from_secs(5);
+    }
+    let manager = GroupManager::new(&[group], &[]).unwrap();
+    let now = Instant::now();
+    let failure = || Err(anyhow::anyhow!("direct probe failed"));
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        manager.probe_result_at(&mut inner, "DIRECT", failure(), now);
+        manager.probe_result_at(&mut inner, "DIRECT", failure(), now);
+        assert!(inner.health["DIRECT"].value.available);
+        manager.probe_result_at(&mut inner, "DIRECT", failure(), now);
+        assert!(!inner.health["DIRECT"].value.available);
+        assert_eq!(
+            inner.health["DIRECT"].next_probe,
+            now + Duration::from_secs(5)
+        );
+        manager.probe_result_at(&mut inner, "DIRECT", failure(), now);
+        assert_eq!(
+            inner.health["DIRECT"].next_probe,
+            now + Duration::from_secs(10)
+        );
+        manager.probe_result_at(&mut inner, "DIRECT", failure(), now);
+        assert_eq!(
+            inner.health["DIRECT"].next_probe,
+            now + Duration::from_secs(20)
+        );
+    }
+    assert_eq!(builtin_choice(&manager, "auto"), "REJECT");
+    probe_at(&manager, "DIRECT", 4, now);
+    assert_eq!(builtin_choice(&manager, "auto"), "DIRECT");
+    let health = manager.health("DIRECT").unwrap();
+    assert_eq!(health.latency, Some(Duration::from_millis(4)));
+    assert_eq!(health.consecutive_failures, 0);
+    assert!(health.last_error.is_none());
+}
+
+#[test]
+fn builtin_deep_dag_caches_unavailable_branches_and_commits_only_selected_path() {
+    let mut groups = vec![lb("dead", &["DIRECT", "a"], LbStrategy::RoundRobin)];
+    let mut previous = vec!["dead".to_owned(), "a".to_owned()];
+    for level in 0..24 {
+        let mut next = Vec::new();
+        for branch in ["left", "right"] {
+            let name = format!("{branch}-{level}");
+            groups.push(automatic(&name, &[&previous[0], &previous[1]]));
+            next.push(name);
+        }
+        previous = next;
+    }
+    groups.push(fallback("root", &[&previous[0], &previous[1], "REJECT"]));
+    let manager = GroupManager::new(&groups, &nodes()).unwrap();
+    fail(&manager, "DIRECT");
+    fail(&manager, "a");
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        let mut peeks = HashMap::new();
+        let target = resolve_with_peeks(
+            &mut inner,
+            "root",
+            0,
+            Instant::now(),
+            false,
+            &manager.options,
+            &mut peeks,
+        )
+        .unwrap();
+        assert_eq!(target.name(), "REJECT");
+        assert!(peeks["dead"].is_err());
+        assert!(peeks[&previous[0]].is_err());
+        assert!(peeks.len() <= groups.len() + 3);
+        assert_eq!(inner.group_states["dead"].round_robin, 0);
+    }
+    assert_eq!(builtin_choice(&manager, "root"), "REJECT");
+    assert_eq!(
+        manager.inner.lock().unwrap().group_states["dead"].round_robin,
+        0
+    );
+    manager.passive_success("DIRECT");
+    assert_eq!(builtin_choice(&manager, "root"), "DIRECT");
+    assert_eq!(
+        manager.inner.lock().unwrap().group_states["dead"].round_robin,
+        1
+    );
+}
