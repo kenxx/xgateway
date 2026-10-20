@@ -156,7 +156,7 @@ table inet xgateway {
                 │      └─ 用解析结果再走一遍 IP 规则 ──▶ 写 DNS_IP map ──▶ 回包 │
                 │                                                          │
   代理流量 ───▶│ proxy: 每个代理组一个监听端口                             │
-                │   group(select/auto/fallback/lb) ──▶ 选节点 ──▶ SS2022    │
+                │   group(select/auto/fallback/lb) ──▶ SS / DIRECT / REJECT │
                 │   health checker ──▶ 节点延迟/可用性                      │
                 │                                                          │
                 │ api: 后续设计                  metrics: /metrics           │
@@ -273,11 +273,18 @@ geoip 展开后前缀数量较大（`CN` 约数千到一万条量级），编译
 | `fallback` | 按成员顺序选第一个可用节点 | `url`、`interval` |
 | `lb` | 在可用节点间分配连接 | `strategy`（必填，无默认值）：`consistent-hashing` / `round-robin` |
 
-成员可以是节点，也可以是其他组（组嵌套），加载时检测环。
+成员可以是节点、其他组（组嵌套）或内置 `DIRECT` / `REJECT`，加载时检测环。内置名称区分大小写且保留，不能定义为普通节点或组。
+
+- `select` 可以明确选择直连或阻断，选择持久化；默认成员仍由 `default` 指定。
+- `auto` 对 `DIRECT` 进行真实直连测速；`REJECT` 不探测，在没有可用非拒绝候选时才选用。
+- `fallback` 按成员顺序选择，`REJECT` 是其所在位置的终止选择。例如 `[hk1, DIRECT, REJECT]` 明确允许直连兜底，再全部失败时阻断。
+- `lb` 将 `DIRECT` 作为正常出口；加入 `REJECT` 会使分配到该成员的流量被拒绝，不是仅在全部出口失败时生效。
+
+选择结果可以是 SS2022、直连或拒绝，组嵌套保留这一结果。组内 `DIRECT` 通过用户态受管 TCP/UDP 连接出网，进程重启会中断，规则直接选择 `DIRECT` 仍由内核转发。`REJECT` 不建立上游连接。失败不会隐式转换为直连。`block-quic` 在内核按规则目标检查，组内 `DIRECT` 的 UDP/443 也受该开关影响。
 
 ### 7.2 健康检查
 
-- 方式：经由该节点建立 SS2022 TCP 连接，向 `url`（默认 `http://www.gstatic.com/generate_204`）发 HTTP GET，记录首字节延迟
+- 方式：SS 节点经 SS2022 TCP、`DIRECT` 经宿主直连，向 `url`（默认 `http://www.gstatic.com/generate_204`）发 HTTP GET，记录首字节延迟；`REJECT` 不发起健康探测
 - 失败判定：连续 N 次失败标记为不可用；不可用节点按退避间隔重试
 - 被动检查：业务连接建立失败也计入失败次数，加快 `fallback` 切换
 - 多个组共享同一节点时，健康检查结果共享，不重复探测
@@ -629,7 +636,7 @@ groups:
     tolerance: 50ms
   - name: proxy
     type: select
-    members: [auto, hk1, jp1]
+    members: [auto, hk1, jp1, DIRECT, REJECT]
     default: auto
   - name: lb
     type: lb

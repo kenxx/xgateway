@@ -27,6 +27,7 @@ struct Namespace {
     name: String,
     client: String,
     second_client: String,
+    upstream: String,
     directory: PathBuf,
 }
 impl Drop for Namespace {
@@ -34,6 +35,7 @@ impl Drop for Namespace {
         let _ = ip(&["netns", "del", &self.name]);
         let _ = ip(&["netns", "del", &self.client]);
         let _ = ip(&["netns", "del", &self.second_client]);
+        let _ = ip(&["netns", "del", &self.upstream]);
         let _ = fs::remove_dir_all(&self.directory);
     }
 }
@@ -50,15 +52,19 @@ fn kernel_management_api() -> Result<()> {
     fs::create_dir_all(&directory)?;
     let client = format!("xg-api-client-{}", std::process::id());
     let second_client = format!("xg-api-client2-{}", std::process::id());
+    let upstream = format!("xg-api-upstream-{}", std::process::id());
     let fixture = Namespace {
         name,
         client,
         second_client,
+        upstream,
         directory,
     };
     ip(&["netns", "add", &fixture.name])?;
     ip(&["netns", "add", &fixture.client])?;
     ip(&["netns", "add", &fixture.second_client])?;
+    ip(&["netns", "add", &fixture.upstream])?;
+    ip(&["-n", &fixture.upstream, "link", "set", "lo", "up"])?;
     ip(&["-n", &fixture.client, "link", "set", "lo", "up"])?;
     ip(&["-n", &fixture.second_client, "link", "set", "lo", "up"])?;
     ip(&["-n", &fixture.name, "link", "set", "lo", "up"])?;
@@ -91,6 +97,25 @@ fn kernel_management_api() -> Result<()> {
         ip(&["-n", &fixture.name, "link", "set", interface, "up"])?;
         ip(&["-n", &fixture.name, "link", "set", peer, "up"])?;
     }
+    ip(&[
+        "-n",
+        &fixture.name,
+        "link",
+        "set",
+        "xga-upstream",
+        "netns",
+        &fixture.upstream,
+    ])?;
+    ip(&[
+        "-n",
+        &fixture.upstream,
+        "address",
+        "add",
+        "10.99.0.2/24",
+        "dev",
+        "xga-upstream",
+    ])?;
+    ip(&["-n", &fixture.upstream, "link", "set", "xga-upstream", "up"])?;
     for (namespace, interface, address, gateway) in [
         (&fixture.client, "xga-client", "10.88.0.2/24", "10.88.0.1"),
         (
@@ -119,6 +144,7 @@ fn kernel_management_api() -> Result<()> {
         .args(["kernel_api_helper", "--exact", "--ignored", "--nocapture"])
         .env("XGATEWAY_API_TEST_DIRECTORY", &fixture.directory)
         .env("XGATEWAY_API_CLIENT_NAMESPACE", &fixture.client)
+        .env("XGATEWAY_API_UPSTREAM_NAMESPACE", &fixture.upstream)
         .env(
             "XGATEWAY_API_SECOND_CLIENT_NAMESPACE",
             &fixture.second_client,
@@ -346,6 +372,307 @@ async fn client_command(directory: &Path, command: &str) -> Result<()> {
     ensure!(value == command, "client command {command}: {value}");
     Ok(())
 }
+async fn select_member(client: &reqwest::Client, member: &str) -> Result<()> {
+    let system = get(client, "/system").await?;
+    let group = get(client, "/groups/pick").await?;
+    let selected = operation(
+        client,
+        reqwest::Method::PUT,
+        "/groups/pick/selection",
+        Some(json!({
+            "member": member,
+            "expected_generation": system["config"]["generation"],
+            "expected_selection_revision": group["selection_revision"],
+        })),
+        None,
+    )
+    .await?;
+    ensure!(
+        success(&selected)?["selected"] == member,
+        "builtin selection: {selected}"
+    );
+    Ok(())
+}
+
+/// Exercise builtin members through the real GROUP classifier and actual daemon,
+/// rather than allowing a kernel DIRECT rule to bypass the proxy implementation.
+async fn builtin_group_packet_path(client: &reqwest::Client, directory: &Path) -> Result<()> {
+    let upstream_namespace = std::env::var("XGATEWAY_API_UPSTREAM_NAMESPACE")?;
+    let _upstream = Helper(
+        Command::new("ip")
+            .args(["netns", "exec", &upstream_namespace])
+            .arg(std::env::current_exe()?)
+            .args([
+                "kernel_api_builtin_upstream",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("XGATEWAY_API_TEST_DIRECTORY", directory)
+            .spawn()?,
+    );
+    wait_marker(directory, "builtin.upstream.ready").await?;
+    let upstream_count = |protocol: &str| -> Result<usize> {
+        Ok(fs::read_to_string(directory.join(format!("builtin.{protocol}.count")))?.parse()?)
+    };
+    select_member(client, "DIRECT").await?;
+    let namespace = std::env::var("XGATEWAY_API_CLIENT_NAMESPACE")?;
+    let mut helper = Helper(
+        Command::new("ip")
+            .args(["netns", "exec", &namespace])
+            .arg(std::env::current_exe()?)
+            .args([
+                "kernel_api_builtin_client",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("XGATEWAY_API_TEST_DIRECTORY", directory)
+            .spawn()?,
+    );
+    if let Err(error) = wait_marker(directory, "builtin.ready").await {
+        eprintln!(
+            "builtin readiness failed: {error:#}; flows={}",
+            get(client, "/flows").await?
+        );
+        eprintln!(
+            "daemon log: {}",
+            fs::read_to_string(directory.join("daemon.log"))?
+        );
+        return Err(error);
+    }
+    for port in [55100, 55101] {
+        let session = wait_session(client, port, None).await?;
+        ensure!(
+            session["node"] == "DIRECT"
+                && session["target"]["type"] == "group"
+                && session["target"]["name"] == "pick"
+                && session["attribution"] == "known"
+                && session["node_definition_id"] == "builtin:DIRECT",
+            "DIRECT member must remain an attributed GROUP userspace session: {session}"
+        );
+    }
+    ensure!(upstream_count("tcp")? == 1, "initial DIRECT TCP upstream");
+    ensure!(upstream_count("udp")? == 1, "initial DIRECT UDP upstream");
+    select_member(client, "REJECT").await?;
+    client_command(directory, "builtin-reject").await?;
+    ensure!(
+        upstream_count("tcp")? == 1,
+        "REJECT must not open TCP upstream"
+    );
+    ensure!(
+        upstream_count("udp")? == 1,
+        "REJECT must not send UDP upstream"
+    );
+    client_command(directory, "builtin-existing").await?;
+    ensure!(
+        upstream_count("udp")? == 2,
+        "existing DIRECT UDP stays pinned after REJECT selection"
+    );
+    let rejected = get(client, "/flows?kind=proxy_session").await?;
+    ensure!(
+        rejected["items"]
+            .as_array()
+            .context("session rows")?
+            .iter()
+            .any(|session| session["client"]["port"] == 55103
+                && session["node"] == "REJECT"
+                && session["target"]["name"] == "pick"
+                && session["node_definition_id"] == "builtin:REJECT"),
+        "REJECT UDP decision retained as builtin GROUP session: {rejected}"
+    );
+    select_member(client, "DIRECT").await?;
+    client_command(directory, "builtin-restored").await?;
+    ensure!(upstream_count("tcp")? == 2, "restored DIRECT TCP upstream");
+    ensure!(
+        upstream_count("udp")? == 3,
+        "restored DIRECT only forwards fresh UDP; old REJECT tuple remains blocked"
+    );
+    // Leave a builtin override in SQLite for the daemon restart below.
+    select_member(client, "REJECT").await?;
+    let connection = rusqlite::Connection::open(directory.join("state.db"))?;
+    ensure!(
+        connection.query_row(
+            "SELECT member FROM group_selection WHERE group_name='pick'",
+            [],
+            |row| row.get::<_, String>(0)
+        )? == "REJECT",
+        "builtin selection durably stored"
+    );
+    client_command(directory, "builtin-finish").await?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = helper.0.try_wait()? {
+            ensure!(status.success(), "builtin client failed: {status}");
+            break;
+        }
+        ensure!(Instant::now() < deadline, "builtin client did not finish");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    println!(
+        "Builtin GROUP packet path passed: API-selected DIRECT TCP/UDP byte echo, attributed GROUP sessions, REJECT opens no upstream, existing DIRECT sessions remain pinned, fresh flows recover and rejected UDP stays pinned"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "internal builtin member real upstream namespace helper"]
+async fn kernel_api_builtin_upstream() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    ensure!(
+        std::env::var("XGATEWAY_KERNEL_TEST").as_deref() == Ok("1"),
+        "explicit VM opt in required"
+    );
+    let directory = PathBuf::from(
+        std::env::var_os("XGATEWAY_API_TEST_DIRECTORY")
+            .context("builtin upstream directory missing")?,
+    );
+    let tcp = tokio::net::TcpListener::bind("10.99.0.2:4444").await?;
+    let udp = tokio::net::UdpSocket::bind("10.99.0.2:4444").await?;
+    let mut tcp_connections = 0usize;
+    let mut udp_packets = 0usize;
+    publish(&directory.join("builtin.tcp.count"), "0")?;
+    publish(&directory.join("builtin.udp.count"), "0")?;
+    publish(&directory.join("builtin.upstream.ready"), "ready")?;
+    let mut connections = tokio::task::JoinSet::<Result<()>>::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        tokio::select! {
+            incoming = tcp.accept() => {
+                let (mut stream, _) = incoming?;
+                tcp_connections += 1;
+                publish(&directory.join("builtin.tcp.count"), tcp_connections.to_string())?;
+                connections.spawn(async move {
+                    let mut buffer = [0u8; 4096];
+                    loop {
+                        let length = stream.read(&mut buffer).await?;
+                        if length == 0 { return Ok(()); }
+                        stream.write_all(&buffer[..length]).await?;
+                    }
+                });
+            }
+            incoming = udp.recv_from(&mut buffer) => {
+                let (length, peer) = incoming?;
+                udp_packets += 1;
+                publish(&directory.join("builtin.udp.count"), udp_packets.to_string())?;
+                udp.send_to(&buffer[..length], peer).await?;
+            }
+            Some(_) = connections.join_next() => {}
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "internal builtin member real LAN client namespace helper"]
+async fn kernel_api_builtin_client() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    ensure!(
+        std::env::var("XGATEWAY_KERNEL_TEST").as_deref() == Ok("1"),
+        "explicit VM opt in required"
+    );
+    let directory = PathBuf::from(
+        std::env::var_os("XGATEWAY_API_TEST_DIRECTORY").context("builtin directory missing")?,
+    );
+    async fn connect(port: u16) -> Result<tokio::net::TcpStream> {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        socket.bind((std::net::Ipv4Addr::new(10, 88, 0, 2), port).into())?;
+        Ok(tokio::time::timeout(
+            Duration::from_secs(3),
+            socket.connect("10.99.0.2:4444".parse()?),
+        )
+        .await??)
+    }
+    async fn tcp_echo(stream: &mut tokio::net::TcpStream, payload: &[u8]) -> Result<()> {
+        stream.write_all(payload).await?;
+        let mut response = vec![0u8; payload.len()];
+        tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut response)).await??;
+        ensure!(response == payload, "DIRECT TCP byte echo");
+        Ok(())
+    }
+    async fn udp_echo(socket: &tokio::net::UdpSocket, payload: &[u8]) -> Result<()> {
+        socket.send_to(payload, "10.99.0.2:4444").await?;
+        let mut response = [0u8; 128];
+        let (length, peer) =
+            tokio::time::timeout(Duration::from_secs(3), socket.recv_from(&mut response)).await??;
+        ensure!(
+            &response[..length] == payload
+                && peer == "10.99.0.2:4444".parse::<std::net::SocketAddr>()?,
+            "DIRECT UDP bytes and original peer"
+        );
+        Ok(())
+    }
+    async fn udp_blocked(socket: &tokio::net::UdpSocket) -> Result<()> {
+        socket
+            .send_to(b"must-not-reach-upstream", "10.99.0.2:4444")
+            .await?;
+        let mut response = [0u8; 128];
+        ensure!(
+            tokio::time::timeout(Duration::from_millis(300), socket.recv_from(&mut response))
+                .await
+                .is_err(),
+            "REJECT UDP must not return data"
+        );
+        Ok(())
+    }
+    let mut tcp = connect(55100)
+        .await
+        .context("initial builtin DIRECT TCP handshake")?;
+    tcp_echo(&mut tcp, b"DIRECT initial TCP bytes")
+        .await
+        .context("initial builtin DIRECT TCP echo")?;
+    let udp = tokio::net::UdpSocket::bind("10.88.0.2:55101").await?;
+    udp_echo(&udp, b"DIRECT initial UDP bytes")
+        .await
+        .context("initial builtin DIRECT UDP echo")?;
+    let rejected_udp = tokio::net::UdpSocket::bind("10.88.0.2:55103").await?;
+    publish(&directory.join("builtin.ready"), "ready")?;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        ensure!(Instant::now() < deadline, "builtin client command timeout");
+        let command = directory.join("client.command");
+        if let Ok(value) = fs::read_to_string(&command) {
+            fs::remove_file(command)?;
+            match value.as_str() {
+                "builtin-reject" => {
+                    if let Ok(mut rejected_tcp) = connect(55102).await {
+                        let _ = rejected_tcp.write_all(b"must-not-reach-upstream").await;
+                        let mut response = [0u8; 64];
+                        let result = tokio::time::timeout(
+                            Duration::from_secs(3),
+                            rejected_tcp.read(&mut response),
+                        )
+                        .await?;
+                        ensure!(
+                            result.is_err() || result.is_ok_and(|length| length == 0),
+                            "REJECT TCP returned upstream bytes"
+                        );
+                    }
+                    udp_blocked(&rejected_udp).await?;
+                }
+                "builtin-existing" => {
+                    tcp_echo(&mut tcp, b"existing DIRECT TCP survives REJECT").await?;
+                    udp_echo(&udp, b"existing DIRECT UDP survives REJECT").await?;
+                }
+                "builtin-restored" => {
+                    let mut fresh = connect(55104).await?;
+                    tcp_echo(&mut fresh, b"new DIRECT TCP recovers").await?;
+                    let fresh = tokio::net::UdpSocket::bind("10.88.0.2:55105").await?;
+                    udp_echo(&fresh, b"new DIRECT UDP recovers").await?;
+                    udp_blocked(&rejected_udp).await?;
+                }
+                "builtin-finish" => {
+                    publish(&directory.join("client.reply"), value)?;
+                    return Ok(());
+                }
+                other => bail!("unknown builtin client command {other}"),
+            }
+            publish(&directory.join("client.reply"), value)?;
+        } else {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
 async fn wait_session(
     client: &reqwest::Client,
     port: u16,
@@ -920,7 +1247,7 @@ nodes:
 groups:
   - name: pick
     type: select
-    members: [node1, node2]
+    members: [node1, node2, DIRECT, REJECT]
     default: node1
 rule-providers:
   local:
@@ -1346,6 +1673,7 @@ async fn kernel_api_helper() -> Result<()> {
     );
     drop(events);
     live_termination(&client, &directory, &changed_yaml).await?;
+    builtin_group_packet_path(&client, &directory).await?;
     daemon.stop().await?;
     ensure!(!directory.join("api.sock").exists(), "UDS cleaned on stop");
     let mut daemon = Daemon::start(&directory)?;
@@ -1360,8 +1688,13 @@ async fn kernel_api_helper() -> Result<()> {
     );
     let group = get(&client, "/groups/pick").await?;
     ensure!(
-        group["selected"] == "node2" && group["selected_source"] == "api",
-        "selection survives daemon restart"
+        group["selected"] == "REJECT" && group["selected_source"] == "api",
+        "builtin selection survives actual daemon restart: {group}"
+    );
+    select_member(&client, "DIRECT").await?;
+    ensure!(
+        get(&client, "/groups/pick").await?["selected"] == "DIRECT",
+        "persisted builtin group can switch after restart"
     );
     let replayed = get(
         &client,
@@ -1375,7 +1708,7 @@ async fn kernel_api_helper() -> Result<()> {
     daemon.stop().await?;
     dns_actor.abort();
     println!(
-        "Actual daemon API passed: TCP/UDS auth, roles, SQLite selection, immutable validate/reload, no-op generations, provider/token drift, DNS clear, DHCP/stats/host reads, metrics auth, SSE replay, bounded shutdown and restart persistence"
+        "Actual daemon API passed: TCP/UDS auth, roles, SQLite selection, immutable validate/reload, no-op generations, provider/token drift, DNS clear, DHCP/stats/host reads, metrics auth, SSE replay, bounded shutdown and builtin selection restart persistence"
     );
     Ok(())
 }

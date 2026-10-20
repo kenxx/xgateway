@@ -2,9 +2,11 @@
 use super::{
     AttributedSessionCountersSnapshot, CounterKey, Counters, Entry, FlowControl, FlowIdentity,
     Lifecycle, SessionAttribution, SessionCountersSnapshot, SessionOwner, SessionProtocol,
-    SessionRegistry, SessionState, Tuple, node_definition_id, now_ms,
+    SessionRegistry, SessionState, Tuple, now_ms,
 };
+#[cfg(test)]
 use crate::config::NodeConfig;
+use crate::group::ResolvedTarget;
 use anyhow::{Result, bail};
 use std::{
     collections::BTreeSet,
@@ -141,6 +143,7 @@ impl SessionRegistry {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::proxy) fn register(
         self: &Arc<Self>,
@@ -150,6 +153,30 @@ impl SessionRegistry {
         target: u16,
         group: &str,
         node: &NodeConfig,
+        attribution: SessionAttribution,
+        control: Arc<dyn FlowControl>,
+    ) -> Result<SessionOwner> {
+        self.register_target(
+            protocol,
+            client,
+            destination,
+            target,
+            group,
+            &ResolvedTarget::Proxy(Arc::new(node.clone())),
+            attribution,
+            control,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::proxy) fn register_target(
+        self: &Arc<Self>,
+        protocol: SessionProtocol,
+        client: SocketAddr,
+        destination: SocketAddr,
+        target: u16,
+        group: &str,
+        member: &ResolvedTarget,
         mut attribution: SessionAttribution,
         control: Arc<dyn FlowControl>,
     ) -> Result<SessionOwner> {
@@ -239,13 +266,13 @@ impl SessionRegistry {
         let id = format!("sess_{}_{ordinal}", self.instance);
         let (cancel, _) = watch::channel(false);
         if attribution.node_definition_id.is_empty() {
-            attribution.node_definition_id = node_definition_id(node);
+            attribution.node_definition_id = super::resolved_target_definition_id(member);
         }
         let counter_key = CounterKey {
             generation: attribution.config_generation,
             rule_index: attribution.rule_index,
             group: group.into(),
-            node: node.name.clone(),
+            node: member.name().into(),
             definition: attribution.node_definition_id.clone(),
         };
         let attributed_counters = self
@@ -262,7 +289,7 @@ impl SessionRegistry {
             tuple: tuple.clone(),
             target,
             group: group.into(),
-            node: node.name.clone(),
+            node: member.name().into(),
             attribution,
             identity,
             control,

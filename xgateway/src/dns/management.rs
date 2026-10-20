@@ -435,6 +435,7 @@ impl DnsState {
                             transport_attempts_truncated: false,
                         });
                     }
+                    Err(error) if crate::proxy::is_rejected_target(&error) => return Err(error),
                     Err(error) => last = error,
                 }
             }

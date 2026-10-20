@@ -106,6 +106,7 @@ export interface Health {
 export interface NodePreview {
   status: 'determined' | 'indeterminate' | 'unavailable' | 'not_applicable';
   node: string | null;
+  target: { type: 'node' | 'direct' | 'reject'; name: string } | null;
   candidates: string[];
   missing_inputs: string[];
   reason: string | null;
@@ -358,5 +359,21 @@ export interface RuleMatch {
   scope: string;
   missing_inputs: string[];
   post_decision_action: string;
+  diagnostic?: DnsDiagnostic;
   [key: string]: unknown;
+}
+export interface DnsTransportAttempt {
+  server: string;
+  protocol: 'tcp' | 'udp' | 'dot' | 'doh';
+  via: string;
+  node: string | null;
+  node_definition_id: string | null;
+  status: 'succeeded' | 'failed';
+  error_code: 'node_selection_failed' | 'transport_failed' | 'diagnostic_cancelled' | 'target_rejected' | null;
+}
+export interface DnsDiagnostic {
+  upstream: string;
+  used_nodes: string[];
+  transport_attempts: DnsTransportAttempt[];
+  transport_attempts_truncated: boolean;
 }

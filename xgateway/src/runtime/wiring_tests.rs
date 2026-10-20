@@ -302,15 +302,15 @@ fn preview_does_not_advance_live_round_robin_or_node_health() {
         .select_preview("lb", client, destination)
         .unwrap()
         .node
-        .name
-        .clone();
+        .name()
+        .to_owned();
     for _ in 0..20 {
         assert_eq!(
             selector
                 .select_preview("lb", client, destination)
                 .unwrap()
                 .node
-                .name,
+                .name(),
             first
         );
     }
@@ -319,7 +319,7 @@ fn preview_does_not_advance_live_round_robin_or_node_health() {
             .select("lb", client, destination)
             .unwrap()
             .node
-            .name,
+            .name(),
         first
     );
     assert_ne!(
@@ -327,7 +327,7 @@ fn preview_does_not_advance_live_round_robin_or_node_health() {
             .select("lb", client, destination)
             .unwrap()
             .node
-            .name,
+            .name(),
         first
     );
     let after = selector.snapshot.load_full().groups.node_health();

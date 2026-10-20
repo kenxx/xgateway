@@ -52,9 +52,10 @@ impl NodeSelector for Selector {
         } else {
             None
         };
-        let node = groups.select_node(group, *client.ip(), *destination.ip(), domain.as_deref())?;
+        let node =
+            groups.select_target(group, *client.ip(), *destination.ip(), domain.as_deref())?;
         let attribution = crate::proxy::SessionAttribution {
-            node_definition_id: crate::proxy::node_definition_id(&node),
+            node_definition_id: crate::proxy::resolved_target_definition_id(&node),
             ..Default::default()
         };
         Ok(SelectedNode {
@@ -113,7 +114,7 @@ impl NodeSelector for Selector {
             .map(|dns| dns.domain_for_ip(*destination_v4.ip()))
             .transpose()?
             .flatten();
-        let node = groups.select_node(
+        let node = groups.select_target(
             group,
             *client_v4.ip(),
             *destination_v4.ip(),
@@ -140,7 +141,7 @@ impl NodeSelector for Selector {
                 .as_ref()
                 .map(|_| "dns_mapping_observed_at_accept".into()),
             domain,
-            node_definition_id: crate::proxy::node_definition_id(&node),
+            node_definition_id: crate::proxy::resolved_target_definition_id(&node),
         };
         Ok(SelectedNode {
             node,
@@ -168,10 +169,11 @@ impl NodeSelector for Selector {
             .map(|dns| dns.domain_for_ip(*destination.ip()))
             .transpose()?
             .flatten();
-        let node = groups.select_node(group, *client.ip(), *destination.ip(), domain.as_deref())?;
+        let node =
+            groups.select_target(group, *client.ip(), *destination.ip(), domain.as_deref())?;
         Ok(SelectedNode {
             attribution: crate::proxy::SessionAttribution {
-                node_definition_id: crate::proxy::node_definition_id(&node),
+                node_definition_id: crate::proxy::resolved_target_definition_id(&node),
                 ..Default::default()
             },
             node,
@@ -200,9 +202,9 @@ impl NodeSelector for Selector {
         };
         let groups = self.groups_for(group)?;
         let node =
-            groups.select_node(group, *client.ip(), Ipv4Addr::UNSPECIFIED, Some(hostname))?;
+            groups.select_target(group, *client.ip(), Ipv4Addr::UNSPECIFIED, Some(hostname))?;
         let attribution = crate::proxy::SessionAttribution {
-            node_definition_id: crate::proxy::node_definition_id(&node),
+            node_definition_id: crate::proxy::resolved_target_definition_id(&node),
             ..Default::default()
         };
         Ok(SelectedNode {

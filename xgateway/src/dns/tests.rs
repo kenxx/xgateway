@@ -14,6 +14,8 @@ use tokio::{
     sync::watch,
 };
 
+mod builtin_rejection;
+
 #[derive(Default)]
 struct Sink {
     records: Mutex<BTreeMap<Ipv4Addr, DnsIpRecord>>,

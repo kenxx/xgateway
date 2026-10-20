@@ -520,7 +520,7 @@ result：
   "name": "proxy",
   "config_generation": 42,
   "type": "select",
-  "members": ["auto", "hk1", "jp1"],
+  "members": ["auto", "hk1", "jp1", "DIRECT", "REJECT"],
   "default": "auto",
   "selected": "hk1",
   "selected_source": "api",
@@ -531,6 +531,7 @@ result：
   "resolution": {
     "status": "determined",
     "node": "hk1",
+    "target": {"type": "node", "name": "hk1"},
     "trace": [{"group": "proxy", "type": "select", "member": "hk1"}]
   },
   "proxy_sessions_open": 128,
@@ -544,13 +545,17 @@ auto/fallback 另含当前 member、probe URL（脱敏）、interval_ms、tolera
 
 resolution 与第 9 节 node_preview 使用同一语义：select 链到固定节点可 determined；select → lb 要继续展开；round-robin 或缺 client_ip 的哈希返回 indeterminate 和候选。不推进轮询，健康状态仅为本次采样。
 
+所有组类型都可以将内置 `DIRECT`（直连）和 `REJECT`（拒绝）作为成员，也支持通过子组间接选择；名称区分大小写，无需在 nodes 中定义。解析到内置动作时，`resolution.status=not_applicable`、`node=null`，`target` 分别为 `{"type":"direct","name":"DIRECT"}` 或 `{"type":"reject","name":"REJECT"}`。这表示已确定直连或拒绝，不是节点不可用。负载均衡的 candidates 也可能包含这两个内置成员。
+
+DIRECT 通过实际直连 HTTP/HTTPS 探测参与健康与延迟选择；REJECT 是终止动作，不探测，不伪造可用率或零延迟。auto 将 REJECT 作为所有传输出口不可用时的最后选项；fallback 按成员顺序，前面的 REJECT 会立即终止选择；lb 把 REJECT 当作有意拒绝一部分新连接的候选。
+
 ### 8.2 PUT /groups/{name}/selection
 
 ~~~json
 {"member":"jp1","expected_generation":42,"expected_selection_revision":"107"}
 ~~~
 
-条件字段必填；只允许 active select。member 可是当前合法子组或节点，不允许 draining 目标。版本不符为 409；成员不存在为 404；非 select 为 409 group_not_selectable。
+条件字段必填；只允许 active select。member 可是当前合法子组、节点或已列入 members 的 `DIRECT` / `REJECT`，不允许 draining 目标。版本不符为 409；成员不存在为 404；非 select 为 409 group_not_selectable。内置成员同样支持持久选择、重启恢复和恢复配置默认。
 
 先 SQLite 持久写 override 和不可发布审计/outbox，再发布内存选择，确认后完成 operation 并释放事件。result 含 group、selected、selected_source、selection_revision、config_generation、control_revision、change_ids。member 与已有显式 override 相同时不增加 revision；即使等于配置 default，首次显式 PUT 仍建立 override，来源为 api。
 
@@ -572,11 +577,13 @@ DELETE /api/v1/groups/proxy/selection?expected_generation=42&expected_selection_
 
 过滤 status=active|draining（默认 active）、up=true|false；up=null 表示未知，另用 health=unknown 查询。节点包含 name、config_generation、definition_id、type、server、port、cipher、health、used_by、proxy_sessions_open、payload_from/to_client_total。不返回密钥。
 
+`/nodes` 只包含实际配置的 Shadowsocks 节点；DIRECT / REJECT 是内置动作，不会伪装成节点条目。
+
 health 含 up、latency_ms、last_checked_at、consecutive_failures、next_check_at、error。definition_id 是服务端分配的不透明身份，不公开包含秘密的裸定义 hash。draining 节点由仍持有的 session 定义保留，不用同名新节点定义解释旧连接。GET 单节点也支持 generation=N。
 
 ### 8.5 POST /groups/{name}/healthcheck、POST /nodes/{name}/healthcheck
 
-body 为 {"expected_generation":42}。组测速对展开后去重的叶节点探测一次；探测使用配置的 URL/超时，不接受客户端任意 URL。记录开始时的 generation 和节点定义。
+body 为 {"expected_generation":42}。组测速对展开后去重的代理节点及 DIRECT 各探测一次，REJECT 不探测；只有 REJECT 的组合法返回空 checks。探测使用配置的 URL/超时，不接受客户端任意 URL。记录开始时的 generation 和出口定义。`/nodes/{name}/healthcheck` 仍只允许真实配置节点；探测 DIRECT 应通过包含它的组进行。
 
 result：
 
@@ -584,7 +591,11 @@ result：
 {
   "config_generation": 42,
   "checks": [
-    {"node": "jp1", "definition_id": "ndef_b64e", "up": true, "latency_ms": 92,
+    {"node": "jp1", "target": {"type":"node","name":"jp1"},
+     "definition_id": "ndef_b64e", "up": true, "latency_ms": 92,
+     "applied": true, "reason": null, "error": null},
+    {"node": null, "target": {"type":"direct","name":"DIRECT"},
+     "definition_id": "builtin:DIRECT", "up": true, "latency_ms": 18,
      "applied": true, "reason": null, "error": null}
   ]
 }
@@ -691,6 +702,7 @@ node_preview 与规则 matched 分开：
   "node_preview": {
     "status": "indeterminate",
     "node": null,
+    "target": null,
     "candidates": ["hk1", "jp1"],
     "missing_inputs": [],
     "reason": "round_robin_depends_on_future_sessions"
@@ -698,9 +710,11 @@ node_preview 与规则 matched 分开：
 }
 ~~~
 
-固定节点、select/auto/fallback 在捕获的状态下可得到单节点时为 determined；只承诺本次快照，不承诺未来连接。consistent-hashing 有 client_ip 才可按核心算法确定；缺失返回 indeterminate。round-robin 只给可用候选，不推进游标。空可用集合为 unavailable。DIRECT/REJECT 的 node_preview 为 not_applicable。
+固定节点、select/auto/fallback 在捕获的状态下可得到单节点时为 determined；只承诺本次快照，不承诺未来连接。consistent-hashing 有 client_ip 才可按核心算法确定；缺失返回 indeterminate。round-robin 只给可用候选，不推进游标。空可用集合为 unavailable。DIRECT/REJECT 的 node_preview 为 not_applicable，`node=null`，`target` 明确给出 direct/reject 的类型和名称；经策略组解析到内置动作也使用相同表示。indeterminate/unavailable 的 target 为 null，不能声称已经选定出口。
 
 临时解析本身经过需要选节点的 RR 组时，诊断只能用独立的临时选择状态，返回实际用于该诊断的节点，并明确不代表未来客户端选择。它不得借用会推进正式 RR 的 connect 方法。
+
+DNS 诊断的 `transport_attempts[].error_code` 可能为 `node_selection_failed`、`transport_failed`、`diagnostic_cancelled` 或 `target_rejected`。最后一种表示 DNS 出口策略组解析到了 REJECT，本次查询被主动拒绝，并非网络不可达；不向其他地址直接泄漏该查询。DIRECT 不计入 used_nodes，也不返回虚构的 SS 节点名。
 
 ## 10. Rule provider
 

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "builtin_tests.rs"]
+mod builtin_tests;
 #[test]
 fn host_plan_requires_observed_classifier_and_protection_and_repairs_missing_attachment() {
     let mut plan = crate::api::host::HostPlan {

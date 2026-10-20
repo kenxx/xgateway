@@ -89,38 +89,40 @@ impl GatewayApi {
             .strip_prefix("/groups/")
             .and_then(|p| p.strip_suffix("/healthcheck"))
         {
-            current.groups.probe_nodes(name)?
+            current.groups.probe_targets(name)?
         } else {
             let name = command
                 .path
                 .strip_prefix("/nodes/")
                 .and_then(|p| p.strip_suffix("/healthcheck"))
                 .context("invalid health route")?;
-            vec![current.groups.node_for_probe(name)?]
+            let (node, url) = current.groups.node_for_probe(name)?;
+            vec![(crate::group::ResolvedTarget::Proxy(node), url)]
         };
         use crate::group::HealthProbe;
         let probe = SsHealthProbe::default();
         let mut results = Vec::new();
-        for (node, url) in checks {
-            let result =
-                tokio::time::timeout(Duration::from_secs(10), probe.probe(node.clone(), &url))
-                    .await
-                    .context("probe timeout")
-                    .and_then(|v| v);
+        for (target, url) in checks {
+            let result = tokio::time::timeout(
+                Duration::from_secs(10),
+                probe.probe_target(target.clone(), &url),
+            )
+            .await
+            .context("probe timeout")
+            .and_then(|v| v);
             let _commit = self.commit_gate.lock().await;
             ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
             let latest = self.current();
             let applied = latest.generation == current.generation
                 && latest
-                    .config
-                    .nodes
-                    .iter()
-                    .any(|n| node_definition_id(n) == node_definition_id(&node));
-            let value = json!({"node":node.name,"definition_id":node_definition_id(&node),"up":result.is_ok(),
+                    .groups
+                    .target_for_probe(target.name())
+                    .is_ok_and(|(latest, _)| latest.same_definition(&target));
+            let value = json!({"node":target.node().map(|node| &node.name),"target":{"type":match &target {crate::group::ResolvedTarget::Direct=>"direct",crate::group::ResolvedTarget::Reject=>"reject",crate::group::ResolvedTarget::Proxy(_)=>"node"},"name":target.name()},"definition_id":crate::proxy::resolved_target_definition_id(&target),"up":result.is_ok(),
                 "latency_ms":result.as_ref().ok().map(|d|d.as_millis() as u64),"applied":applied,"reason":if applied{Value::Null}else{json!("stale_generation")},
                 "error":if result.is_err(){json!("probe failed")}else{Value::Null}});
             if applied {
-                latest.groups.report_probe(&node.name, result);
+                latest.groups.report_probe(target.name(), result);
             }
             results.push(value);
         }

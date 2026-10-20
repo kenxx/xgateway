@@ -1,6 +1,6 @@
 # xgateway
 
-为一个或多个 LAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。每个 LAN 独立分配地址，共享出口和代理规则。直连流量由内核转发，分流由 tc/eBPF 完成，代理使用 Shadowsocks 2022。
+为一个或多个 LAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。每个 LAN 独立分配地址，共享出口和代理规则。分流由 tc/eBPF 完成，支持内核直连及 Shadowsocks 2022 代理。
 
 已实现 [核心设计 v0.3](docs/design-v0.3.md) 和 [管理 API v0.2](docs/api-v0.2.md)，管理接口路径为 `/api/v1`。项目仍处于早期实现与验证阶段，提供 daemon、Web 管理后台、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口。接口定义见 [OpenAPI 3.1](docs/openapi.json)，[API 原稿 v0.1](docs/api-v0.1.md) 保留供对照。
 
@@ -8,7 +8,7 @@
 
 - **有序规则**：从上到下首次匹配。域名规则与 IP 规则按原始序号比较；LPM 编译保留首次匹配语义。
 - **规则集**：GeoIP/GeoSite protobuf `.dat`、Country MMDB、Clash text/YAML 的 `domain`、`ipcidr`、`classical`。GeoSite 属性按固定版本上游的键存在性语义取交集。远程文件可直连或经指定组下载，先验证再替换缓存；失败使用上一有效版本。不支持 sing-box `.srs` 或 mihomo `.mrs`。
-- **代理组**：嵌套 `select`、`auto`、`fallback`、`lb`，加载时检测环。`lb.strategy` 必填，可选 `consistent-hashing` 或 `round-robin`。API select 选择持久保存，优先于配置 default；切换只影响新连接。
+- **代理组**：嵌套 `select`、`auto`、`fallback`、`lb`，成员可为节点、子组或内置 `DIRECT` / `REJECT`，加载时检测环。`lb.strategy` 必填，可选 `consistent-hashing` 或 `round-robin`。API select 选择持久保存，优先于配置 default；切换只影响新连接。
 - **DHCP**：动态池、静态绑定、Offer 保留、续租、Release、Decline、Inform 与 SQLite 恢复。ACK 先落盘；撤销使用稳定 lease ID 和持久地址 guard，与分配/续租/ACK 串行，避免旧租约仍有效时重新分配地址。
 - **DNS**：UDP/TCP 客户端监听，支持 UDP、TCP、DoH、DoT 上游及独立代理策略、AAAA 空应答、TTL 缓存、多个 A 记录分别判定。上游协议可独立于客户端协议选择，TCP/TLS/HTTPS 连接可复用。写入 `DNS_IP` 后才回包，透明 UDP 回复保持原 DNS 服务器源地址。主动规则预览使用独立解析与调度状态。
 - **SS2022**：三个 `2022-blake3-*` cipher，实际加密 TCP/UDP、透明监听、原目的地址恢复、UDP 会话粘滞、重放窗口和回包 socket 缓存。TCP 支持服务器先发数据及半关闭。
@@ -136,6 +136,33 @@ lans:
 
 管理租约可通过 `GET /api/v1/dhcp/leases?lan=office` 筛选，响应行及地址池含 `lan_id`。多 LAN 撤销操作必须携带 `?lan=office`，后台会自动使用当前行的 LAN。
 
+### 代理组选择直连或阻断
+
+`DIRECT` 和 `REJECT` 可以加入所有类型的代理组，名称区分大小写且保留，不能另行定义成普通节点或组。例如在现有节点配置后加入：
+
+```yaml
+groups:
+  - name: proxy
+    type: select
+    members: [hk1, jp1, DIRECT, REJECT]
+    default: hk1
+rules:
+  - MATCH,proxy
+```
+
+后台或管理 API 可把 `proxy` 切换为 `DIRECT`（宿主直连）或 `REJECT`（阻断，不连接上游），选择会持久保存。组内直连通过用户态受管连接转发，进程重启会中断；规则直接写 `DIRECT` 则由内核转发。已有连接和 UDP 会话保持原选择。
+
+`proxy.block-quic: true` 会阻断规则目标为代理组的 UDP/443，组内选中 `DIRECT` 也受影响；规则直接选择 `DIRECT` 不受该开关影响。
+
+| 组类型 | 内置成员的行为 |
+| --- | --- |
+| `select` | 明确选择 `DIRECT` 或 `REJECT`，不会因健康变化自动改选 |
+| `auto` | 对 `DIRECT` 按真实直连路径测速；`REJECT` 不探测，只在无可用非拒绝候选时选用 |
+| `fallback` | 按配置顺序选择，遇到 `REJECT` 即终止；`[hk1, DIRECT, REJECT]` 明确允许直连兜底 |
+| `lb` | `DIRECT` 正常参与分配；加入 `REJECT` 会让分配到它的流量被拒绝 |
+
+组嵌套也保留这些行为。只有明确配置并选中 `DIRECT` 才会直连，代理连接失败不会隐式降级为直连。
+
 ### DNS 上游协议
 
 `dns.upstreams[].servers` 支持以下地址。显式指定协议后，客户端发来 UDP 查询也可以通过 TCP、DoH 或 DoT 请求上游；客户端连接方式不决定上游协议。
@@ -163,7 +190,7 @@ dns:
   default-upstream: global
 ```
 
-`via` 为 `DIRECT` 或配置中精确匹配的代理组名，适用于全部上游协议。通过组发起的 DNS 请求及其 TLS/HTTPS 连接都经过 SS；代理失败不会转为直连。服务器按配置顺序尝试，超时或失败后尝试下一台。UDP 收到截断响应（TC=1）时重试同一服务器的 TCP；UDP 超时本身不会隐式切换为 TCP。
+`via` 为 `DIRECT` 或配置中精确匹配的代理组名，适用于全部上游协议。组最终选中 SS 节点时，请求及其 TLS/HTTPS 连接经过 SS；选中 `DIRECT` 时直接出网；选中 `REJECT` 时终止本次查询，不再尝试其他服务器。`via` 不能直接写 `REJECT` 或单个节点名。代理失败不会隐式转为直连。服务器按配置顺序尝试，超时或失败后尝试下一台。UDP 收到截断响应（TC=1）时重试同一服务器的 TCP；UDP 超时本身不会隐式切换为 TCP。
 
 DoH、DoT 使用随程序内置的 Mozilla 根证书集合校验证书；当前不支持自定义 CA。域名上游可以配置每个 upstream 独立的 `bootstrap` 地址映射，连接这些 IP，同时保留原始域名用于 TLS SNI、证书校验和 HTTP Host：
 
@@ -178,7 +205,7 @@ DoH、DoT 使用随程序内置的 Mozilla 根证书集合校验证书；当前�
   via: DIRECT
 ```
 
-`via: DIRECT` 的所有域名上游，以及任何 `via` 下的 UDP 域名上游，都必须提供 `bootstrap`，避免循环解析并确保 UDP 响应来源可验证。经代理的 TCP、DoH、DoT 上游未提供 bootstrap 时，域名交给 SS 服务端解析；提供后通过同一个代理组连接映射的 IP，不会另外向本地 DNS 发起引导查询。bootstrap 值是地址清单，不是另一组 DNS 服务器 URL。
+`via: DIRECT`，或 `via` 组的任意嵌套成员含 `DIRECT` 时，所有域名上游都必须提供 `bootstrap`；校验覆盖所有可选成员，不只看当前选择。任何 `via` 下的 UDP 域名上游也必须提供映射，避免循环解析并确保 UDP 响应来源可验证。只有整个组不含 `DIRECT` 时，经代理的 TCP、DoH、DoT 域名上游才可省略 bootstrap，由 SS 服务端解析。提供映射后仍按同一组的实际选择连接这些 IP，不会另外向本地 DNS 发起引导查询。bootstrap 值是地址清单，不是另一组 DNS 服务器 URL。
 
 ### DNS policy 引用规则集
 

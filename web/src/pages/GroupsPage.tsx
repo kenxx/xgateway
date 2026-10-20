@@ -26,11 +26,17 @@ const typeLabels: Record<Group['type'], string> = {
   lb: '负载均衡',
 };
 const resolutionLabels: Record<Group['resolution']['status'], string> = {
-  determined: '已确定节点',
+  determined: '已确定出口',
   indeterminate: '按新连接分配',
   unavailable: '当前不可用',
   not_applicable: '无需节点',
 };
+
+function memberLabel(member: string): string {
+  if (member === 'DIRECT') return 'DIRECT · 直连';
+  if (member === 'REJECT') return 'REJECT · 拒绝';
+  return member;
+}
 
 export default function GroupsPage() {
   const { connection, execute } = useGateway();
@@ -115,7 +121,7 @@ export default function GroupsPage() {
       <PageHeader
         eyebrow="流量路由"
         title="策略组"
-        description="查看实际选择与节点解析，控制新建代理连接的出口。"
+        description="查看实际选择与出口解析，控制新连接直连、代理或拒绝。"
         actions={
           <Button
             variant="secondary"
@@ -265,22 +271,24 @@ export default function GroupsPage() {
                   <span className="text-slate-500">当前解析</span>
                   <ChevronRight size={13} className="text-slate-400" />
                   <span className="font-medium text-slate-900">
-                    {group.resolution.status === 'determined'
-                      ? group.resolution.node
-                      : resolutionLabels[group.resolution.status]}
+                    {group.resolution.target
+                      ? memberLabel(group.resolution.target.name)
+                      : group.resolution.status === 'determined'
+                        ? group.resolution.node
+                        : resolutionLabels[group.resolution.status]}
                   </span>
                 </div>
                 {group.resolution.status === 'indeterminate' && (
                   <p className="mt-1.5 break-words text-xs text-slate-500">
-                    候选节点：{group.resolution.candidates.join('、') || '无'}
-                    {group.strategy === 'round-robin'
+                    候选出口：{group.resolution.candidates.map(memberLabel).join('、') || '无'}
+                    {group.strategy === 'round-robin' || group.resolution.reason === 'nested_group_depends_on_future_sessions'
                       ? '；由下一条连接的轮询结果决定。'
                       : '；需要连接来源和目的信息才能确定。'}
                   </p>
                 )}
                 {group.resolution.status === 'unavailable' && (
                   <p className="mt-1.5 text-xs text-rose-600">
-                    当前选择无法解析到可用节点，请检查成员健康状态。
+                    当前选择无法解析到可用出口，请检查成员健康状态。
                   </p>
                 )}
               </div>
@@ -291,7 +299,7 @@ export default function GroupsPage() {
                     className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-1 text-xs ${group.selected === member ? 'border-indigo-200 bg-indigo-50 font-medium text-indigo-700' : 'border-slate-200 text-slate-600'}`}
                   >
                     {group.selected === member && <Check size={12} />}
-                    <span className="truncate">{member}</span>
+                    <span className="truncate">{memberLabel(member)}</span>
                   </span>
                 ))}
               </div>
@@ -313,7 +321,7 @@ export default function GroupsPage() {
                       >
                         {group.members.map((member) => (
                           <option key={member} value={member}>
-                            {member}
+                            {memberLabel(member)}
                           </option>
                         ))}
                       </Select>
@@ -340,7 +348,7 @@ export default function GroupsPage() {
                 <p className="text-xs text-slate-500">
                   {group.status === 'draining'
                     ? `排空截止：${trafficTime(group.drain_deadline)}`
-                    : '选择只影响新连接，现有会话保留原出口。'}
+                    : '选择只影响新连接；组测速包含直连与代理节点，REJECT 无需测速。'}
                 </p>
                 {isAdmin && group.status === 'active' && (
                   <Button

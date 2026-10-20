@@ -458,3 +458,187 @@ fn udp_hostname_requires_bootstrap_even_when_using_a_proxy() {
         upstream.validate_servers().unwrap();
     }
 }
+
+fn builtin_group(name: &str, kind: &str, member_names: &[&str]) -> GroupConfig {
+    let members: Vec<_> = member_names.iter().map(|name| (*name).to_owned()).collect();
+    let kind = match kind {
+        "select" => GroupKind::Select {
+            default: members[0].clone(),
+            members,
+        },
+        "auto" => GroupKind::Auto {
+            members,
+            url: "http://probe.example/".into(),
+            interval: Duration::from_secs(30),
+            tolerance: Duration::from_millis(10),
+        },
+        "fallback" => GroupKind::Fallback {
+            members,
+            url: "http://probe.example/".into(),
+            interval: Duration::from_secs(30),
+        },
+        "round-robin" | "consistent-hashing" => GroupKind::Lb {
+            members,
+            url: "http://probe.example/".into(),
+            interval: Duration::from_secs(30),
+            strategy: if kind == "round-robin" {
+                LbStrategy::RoundRobin
+            } else {
+                LbStrategy::ConsistentHashing
+            },
+        },
+        _ => panic!("unknown test group type"),
+    };
+    GroupConfig {
+        name: name.to_owned(),
+        kind,
+    }
+}
+
+#[test]
+fn builtin_group_members_validate_in_every_kind_and_yaml_round_trip() {
+    for kind in [
+        "select",
+        "auto",
+        "fallback",
+        "round-robin",
+        "consistent-hashing",
+    ] {
+        let mut config = Config::parse(&multi_lan_source()).unwrap();
+        config.groups = vec![
+            builtin_group("leaf", kind, &["DIRECT", "REJECT"]),
+            builtin_group("outer", "select", &["leaf", "DIRECT", "REJECT"]),
+        ];
+        config.validate().unwrap();
+        let encoded = serde_saphyr::to_string(&config.groups).unwrap();
+        let decoded: Vec<GroupConfig> = serde_saphyr::from_str(&encoded).unwrap();
+        assert_eq!(
+            serde_json::to_value(&decoded).unwrap(),
+            serde_json::to_value(&config.groups).unwrap(),
+            "group type {kind}"
+        );
+        assert_eq!(config.groups[0].kind.members(), ["DIRECT", "REJECT"]);
+        let json = config.redacted_json();
+        assert_eq!(
+            json["groups"][0]["members"],
+            serde_json::json!(["DIRECT", "REJECT"])
+        );
+    }
+}
+
+#[test]
+fn builtin_group_names_are_reserved_without_relaxing_duplicate_unknown_or_cycle_checks() {
+    let original = Config::parse(&multi_lan_source()).unwrap();
+    for name in ["DIRECT", "REJECT"] {
+        let mut config = original.clone();
+        config.groups = vec![builtin_group(name, "select", &["DIRECT", "REJECT"])];
+        assert!(
+            config.validate().is_err(),
+            "accepted reserved group name {name}"
+        );
+        let mut config = Config::parse(&sample()).unwrap();
+        config.nodes[0].name = name.to_owned();
+        assert!(
+            config.validate().is_err(),
+            "accepted reserved node name {name}"
+        );
+        let mut config = original.clone();
+        config.groups = vec![builtin_group("proxy", "select", &[name, name])];
+        assert!(
+            config.validate().is_err(),
+            "accepted duplicate builtin {name}"
+        );
+    }
+    for groups in [
+        vec![builtin_group("proxy", "select", &["DIRECT", "missing"])],
+        vec![builtin_group("proxy", "select", &["DIRECT", "direct"])],
+        vec![builtin_group("proxy", "select", &["REJECT", "reject"])],
+        vec![builtin_group("proxy", "select", &["DIRECT", "proxy"])],
+        vec![
+            builtin_group("one", "select", &["DIRECT", "two"]),
+            builtin_group("two", "select", &["REJECT", "one"]),
+        ],
+        vec![
+            builtin_group("proxy", "select", &["DIRECT"]),
+            builtin_group("proxy", "select", &["REJECT"]),
+        ],
+    ] {
+        let mut config = original.clone();
+        config.groups = groups;
+        assert!(
+            config.validate().is_err(),
+            "accepted invalid groups {:?}",
+            config.groups
+        );
+    }
+    let mut config = original;
+    config.groups = vec![builtin_group("proxy", "select", &["DIRECT", "REJECT"])];
+    if let GroupKind::Select { default, .. } = &mut config.groups[0].kind {
+        *default = "unknown".to_owned();
+    }
+    assert!(
+        config.validate().is_err(),
+        "accepted default outside members"
+    );
+}
+
+#[test]
+fn builtin_nested_direct_requires_dns_bootstrap_even_when_not_the_default() {
+    let original = Config::parse(&multi_lan_source()).unwrap();
+    for kind in [
+        "select",
+        "auto",
+        "fallback",
+        "round-robin",
+        "consistent-hashing",
+    ] {
+        for server in [
+            "tcp://resolver.example",
+            "tls://resolver.example",
+            "https://resolver.example/dns-query",
+        ] {
+            let mut config = original.clone();
+            config.groups = vec![
+                builtin_group("leaf", kind, &["REJECT", "DIRECT"]),
+                builtin_group("middle", "select", &["REJECT", "leaf"]),
+                builtin_group("outer", "select", &["REJECT", "middle"]),
+            ];
+            config.dns.upstreams[0].via = "outer".to_owned();
+            config.dns.upstreams[0].servers = vec![server.to_owned()];
+            let error = format!("{:#}", config.validate().unwrap_err());
+            assert!(error.contains("bootstrap"), "{kind}: {server}: {error}");
+            assert!(error.contains("DIRECT"), "{kind}: {server}: {error}");
+            config.dns.upstreams[0].bootstrap.insert(
+                "Resolver.Example.".to_owned(),
+                vec!["1.1.1.1".parse().unwrap()],
+            );
+            config.validate().unwrap();
+            // Removing every reachable DIRECT permits remote hostname
+            // resolution for stream DNS, even if REJECT is the only leaf.
+            config.dns.upstreams[0].bootstrap.clear();
+            config.groups[0] = builtin_group("leaf", kind, &["REJECT"]);
+            config.validate().unwrap();
+        }
+    }
+}
+
+#[test]
+fn builtin_dns_udp_still_requires_numeric_bootstrap_and_via_reject_remains_invalid() {
+    let mut config = Config::parse(&multi_lan_source()).unwrap();
+    config.groups = vec![builtin_group("blocked", "select", &["REJECT"])];
+    config.dns.upstreams[0].via = "blocked".to_owned();
+    config.dns.upstreams[0].servers = vec!["udp://resolver.example".to_owned()];
+    let error = format!("{:#}", config.validate().unwrap_err());
+    assert!(error.contains("UDP DNS upstream"));
+    assert!(error.contains("bootstrap"));
+    config.dns.upstreams[0].bootstrap.insert(
+        "resolver.example".to_owned(),
+        vec!["1.1.1.1".parse().unwrap()],
+    );
+    config.validate().unwrap();
+    config.dns.upstreams[0].via = "REJECT".to_owned();
+    assert!(
+        config.validate().is_err(),
+        "bare REJECT is not a DNS via group"
+    );
+}
