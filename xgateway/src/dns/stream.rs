@@ -133,6 +133,7 @@ impl DnsStreamPool {
                 }
                 Err(error)
                     if attempt == usize::from(reused)
+                        || crate::resources::is_local_resource_error(&error)
                         || category(&error) != Some(DnsFailure::UpstreamIo) =>
                 {
                     return Err(error);
@@ -439,6 +440,81 @@ mod tests {
             }
         });
         (Box::new(client), AbortOnDrop(task))
+    }
+
+    #[tokio::test]
+    async fn pooled_stream_keeps_fd_permit_until_socket_is_dropped() {
+        use crate::resources::{Budgeted, FdBudget, FdClass};
+
+        let budget = FdBudget::with_capacity(2, 0, 0);
+        let permit = budget.try_acquire(FdClass::Dns, 1).unwrap();
+        let pool = DnsStreamPool::default();
+        let endpoint = DnsEndpoint::parse("tcp://127.0.0.1").unwrap();
+        let (io, _server) = echo_pair();
+        let io = Box::new(Budgeted::new(io, permit)) as BoxDnsIo;
+        pool.exchange("budget".into(), &endpoint, query(321), async { Ok(io) })
+            .await
+            .unwrap();
+
+        // Finishing a query leaves its connection in the idle pool.
+        assert!(budget.try_acquire(FdClass::Dns, 2).is_err());
+        drop(pool);
+        assert!(budget.try_acquire(FdClass::Dns, 2).is_ok());
+    }
+
+    struct ResourceFailIo;
+    impl AsyncRead for ResourceFailIo {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::Error::from_raw_os_error(libc::EMFILE)))
+        }
+    }
+    impl AsyncWrite for ResourceFailIo {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            bytes: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Ok(bytes.len()))
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn local_resource_failure_on_reused_stream_does_not_redial() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let pool = DnsStreamPool::default();
+        let endpoint = DnsEndpoint::parse("tcp://127.0.0.1").unwrap();
+        pool.recycle(
+            "resource".into(),
+            Connection::Framed(Box::new(ResourceFailIo)),
+        )
+        .unwrap();
+        let dialed = AtomicUsize::new(0);
+        let error = pool
+            .exchange("resource".into(), &endpoint, query(12), async {
+                dialed.fetch_add(1, Ordering::Relaxed);
+                bail!("unexpected redial");
+            })
+            .await
+            .unwrap_err();
+        assert!(crate::resources::is_local_resource_error(&error));
+        assert_eq!(dialed.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

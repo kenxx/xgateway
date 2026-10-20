@@ -829,6 +829,9 @@ impl GroupManager {
                     state.value.last_error = None;
                 }
             }
+            // Local admission/resource failure says nothing about the remote
+            // target. Keep its previous health and retry on the normal schedule.
+            Err(error) if crate::resources::is_local_resource_error(&error) => {}
             Err(_) => self.failure_at(inner, node, now),
         }
     }

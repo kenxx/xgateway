@@ -16,6 +16,7 @@ use tokio::{
 
 mod builtin_rejection;
 mod deadlines;
+mod resource_limits;
 
 #[derive(Default)]
 struct Sink {

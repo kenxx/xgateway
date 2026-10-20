@@ -3,7 +3,10 @@ use super::{
     failure::{DnsFailure, classify, ensure_budget, within_deadline},
     stream::{BoxDnsIo, DnsStreamPool},
 };
-use crate::config::DnsUpstream;
+use crate::{
+    config::DnsUpstream,
+    resources::{self, Budgeted, FdClass},
+};
 use anyhow::{Context, Result, bail};
 use std::{future::Future, net::SocketAddr, pin::Pin, time::Duration};
 use tokio::{
@@ -217,12 +220,14 @@ impl DirectDnsTransport {
                     let key = format!("DIRECT|{server:?}|{address}");
                     self.streams
                         .exchange(key, &server, request.clone(), async {
-                            Ok(Box::new(
-                                TcpStream::connect(address)
-                                    .await
-                                    .context("connect DNS upstream")
-                                    .context(DnsFailure::UpstreamIo)?,
-                            ) as BoxDnsIo)
+                            // Ownership stays below TLS/HTTP and travels into the
+                            // idle pool or HTTP connection driver with the socket.
+                            let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
+                            let stream = TcpStream::connect(address)
+                                .await
+                                .context("connect DNS upstream")
+                                .context(DnsFailure::UpstreamIo)?;
+                            Ok(Box::new(Budgeted::new(stream, permit)) as BoxDnsIo)
                         })
                         .await
                 }
@@ -230,6 +235,7 @@ impl DirectDnsTransport {
             .await;
             match result {
                 Ok(answer) => return Ok(answer),
+                Err(error) if resources::is_local_resource_error(&error) => return Err(error),
                 Err(error) => last = error,
             }
         }
@@ -301,12 +307,14 @@ impl DnsTransport for DirectDnsTransport {
     }
 }
 async fn exchange_udp(server: SocketAddr, request: &[u8]) -> Result<Vec<u8>> {
+    let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
     let socket = UdpSocket::bind(if server.is_ipv4() {
         "0.0.0.0:0"
     } else {
         "[::]:0"
     })
     .await?;
+    let socket = Budgeted::new(socket, permit);
     socket.connect(server).await?;
     socket.send(request).await?;
     let mut answer = vec![0; 65_535];

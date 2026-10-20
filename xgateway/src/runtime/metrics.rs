@@ -14,6 +14,7 @@ impl MetricsSource for GatewayMetrics {
         Box::pin(async move {
             let snapshot = self.selector.snapshot.load_full();
             let mut text = String::new();
+            render_fd_resources(&mut text);
             let (stats, flows, lost) = {
                 let maps = self.bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
                 (
@@ -261,6 +262,64 @@ impl MetricsSource for GatewayMetrics {
     }
 }
 
+fn render_fd_resources(text: &mut String) {
+    let fd = crate::resources::global().snapshot();
+    if let Some(open_fds) = fd.open_fds {
+        sample(text, "xgateway_process_open_fds", &[], open_fds);
+    }
+    sample(text, "xgateway_process_fd_soft_limit", &[], fd.soft_limit);
+    sample(text, "xgateway_process_fd_hard_limit", &[], fd.hard_limit);
+    sample(text, "xgateway_fd_budget_capacity", &[], fd.capacity);
+    sample(text, "xgateway_fd_budget_headroom", &[], fd.headroom);
+    sample(text, "xgateway_fd_budget_in_use", &[], fd.used_total);
+    sample(text, "xgateway_fd_budget_peak_used", &[], fd.peak_used);
+    for (class, used) in [
+        ("proxy", fd.used_proxy),
+        ("dns", fd.used_dns),
+        ("control", fd.used_control),
+    ] {
+        sample(
+            text,
+            "xgateway_fd_budget_in_use_by_class",
+            &[("class", class.to_owned())],
+            used,
+        );
+    }
+    for (class, reserved) in [("dns", fd.dns_reserved), ("control", fd.control_reserved)] {
+        sample(
+            text,
+            "xgateway_fd_budget_reserved",
+            &[("class", class.to_owned())],
+            reserved,
+        );
+    }
+    sample(
+        text,
+        "xgateway_fd_budget_denials_total",
+        &[],
+        fd.denied_total,
+    );
+    sample(text, "xgateway_fd_budget_waits_total", &[], fd.waits_total);
+    sample(
+        text,
+        "xgateway_fd_accept_emfile_total",
+        &[],
+        fd.emfile_total,
+    );
+    sample(
+        text,
+        "xgateway_fd_accept_enfile_total",
+        &[],
+        fd.enfile_total,
+    );
+    sample(
+        text,
+        "xgateway_fd_accept_retries_total",
+        &[],
+        fd.accept_retries_total,
+    );
+}
+
 fn sample_observation(
     text: &mut String,
     map: &str,
@@ -358,6 +417,38 @@ mod tests {
     use crate::bpf::MapSample;
     use crate::proxy::{NamedSessionCountersSnapshot, SessionCountersSnapshot};
     use xgateway_common::{FlowEntry, FlowKey};
+
+    #[test]
+    fn fd_observations_separate_process_fds_from_reserved_capacity() {
+        let mut text = String::new();
+        render_fd_resources(&mut text);
+        for name in [
+            "xgateway_process_fd_soft_limit",
+            "xgateway_process_fd_hard_limit",
+            "xgateway_fd_budget_capacity",
+            "xgateway_fd_budget_headroom",
+            "xgateway_fd_budget_in_use",
+            "xgateway_fd_budget_denials_total",
+            "xgateway_fd_accept_emfile_total",
+            "xgateway_fd_accept_enfile_total",
+            "xgateway_fd_accept_retries_total",
+        ] {
+            assert!(
+                text.lines()
+                    .any(|line| line.starts_with(&format!("{name} ")))
+            );
+        }
+        for class in ["proxy", "dns", "control"] {
+            assert!(text.contains(&format!(
+                "xgateway_fd_budget_in_use_by_class{{class=\"{class}\"}} "
+            )));
+        }
+        // Actual descriptor observation is optional when /proc is unavailable;
+        // it must never be substituted by the reservation counter.
+        if crate::resources::global().snapshot().open_fds.is_some() {
+            assert!(text.contains("xgateway_process_open_fds "));
+        }
+    }
 
     #[test]
     fn partial_flow_scan_is_never_exposed_as_total() {

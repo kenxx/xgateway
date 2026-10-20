@@ -510,7 +510,12 @@ impl DnsState {
                     .await
                 {
                     Ok(message) => message,
-                    Err(error) if crate::proxy::is_rejected_target(&error) => return Err(error),
+                    Err(error)
+                        if crate::proxy::is_rejected_target(&error)
+                            || crate::resources::is_local_resource_error(&error) =>
+                    {
+                        return Err(error);
+                    }
                     Err(error) => {
                         last_error = error;
                         continue;
@@ -530,7 +535,10 @@ impl DnsState {
                         .await
                     {
                         Ok(message) => message,
-                        Err(error) if crate::proxy::is_rejected_target(&error) => {
+                        Err(error)
+                            if crate::proxy::is_rejected_target(&error)
+                                || crate::resources::is_local_resource_error(&error) =>
+                        {
                             return Err(error);
                         }
                         Err(error) => {

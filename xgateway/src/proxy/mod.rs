@@ -16,11 +16,13 @@ pub use sessions::{
 };
 use sessions::{SessionHandle, SessionTask};
 pub use traffic::{TrafficScan, TrafficSnapshot, traffic_snapshot};
-pub use transport::{ProxyDnsTransport, ProxyDownloader, SsHealthProbe};
+pub(crate) use transport::download_direct;
+pub use transport::{ProxyDnsTransport, ProxyDownloader, SsHealthProbe, prepare_http_tls};
 
 #[cfg(test)]
 use crate::config::NodeConfig;
 use crate::group::{GroupManager, ResolvedTarget};
+use crate::resources::{self, Budgeted, FdClass, FdPermit};
 use anyhow::{Result, bail};
 use std::{
     collections::HashMap,
@@ -32,7 +34,7 @@ use std::{
 };
 use tokio::{
     io::copy_bidirectional,
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::{mpsc, watch},
     task::JoinSet,
     time::{Instant, interval, sleep_until},
@@ -55,7 +57,11 @@ impl SelectedNode {
             self.groups.passive_success(&node.name);
         }
     }
-    fn passive_failure(&self) {
+    fn passive_failure(&self, error: &anyhow::Error) {
+        // A local allocation failure says nothing about the selected node.
+        if resources::is_local_resource_error(error) {
+            return;
+        }
         if let Some(node) = self.node.node() {
             self.groups.passive_failure(&node.name);
         }
@@ -201,7 +207,7 @@ impl UdpReplies for ReplySockets {
 pub struct ProxyServer {
     group: String,
     target: u16,
-    tcp: TcpListener,
+    tcp: Budgeted<TcpListener>,
     udp: TransparentUdp,
     selector: Arc<dyn NodeSelector>,
     ss: SsClient,
@@ -275,8 +281,8 @@ impl ProxyServer {
             }
             tokio::select! {
                 changed = shutdown.changed() => {if changed.is_err() || *shutdown.borrow() {break}},
-                accepted = self.tcp.accept(), if tcp_tasks.len() < MAX_TCP_CONNECTIONS => {
-                    let (stream, client) = accepted?;
+                accepted = resources::accept_tcp(&self.tcp, FdClass::Proxy, 2), if tcp_tasks.len() < MAX_TCP_CONNECTIONS => {
+                    let (stream, client, outbound) = accepted?;
                     let destination = match transparent::original_tcp_destination(&stream, self.target) {
                         Ok(destination) => destination,
                         Err(error) => {tracing::warn!(%error, "discard TCP connection without original destination"); continue}
@@ -294,7 +300,7 @@ impl ProxyServer {
                     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
                     let traffic = Traffic::selected(&self.group, selected.node.name());
                     let ss = self.ss.clone();
-                    let session=SessionTask::new(owner,tcp_session(stream, destination, selected, ss, traffic, handle));
+                    let session=SessionTask::new(owner,tcp_session(stream, destination, selected, ss, traffic, handle, Some(outbound)));
                     tcp_tasks.spawn(async move {
                         if let Err(error) = session.run().await {
                             tracing::debug!(%error, "TCP proxy session ended");
@@ -320,24 +326,35 @@ impl ProxyServer {
     }
 }
 
-async fn tcp_session(
-    mut stream: TcpStream,
+async fn tcp_session<S>(
+    mut stream: S,
     destination: SocketAddr,
     selected: SelectedNode,
     ss: SsClient,
     traffic: Arc<Traffic>,
     handle: SessionHandle,
-) -> Result<()> {
+    outbound: Option<FdPermit>,
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::os::fd::AsFd,
+{
     // Cancellation drops the downstream with linger zero, attempting an RST.
     // A normally completed relay restores the default close behavior.
     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
-    let upstream = match ss.connect_target(&selected.node, destination.into()).await {
+    let upstream_result = match outbound {
+        Some(permit) => {
+            ss.connect_target_with_permit(&selected.node, destination.into(), permit)
+                .await
+        }
+        None => ss.connect_target(&selected.node, destination.into()).await,
+    };
+    let upstream = match upstream_result {
         Ok(upstream) => {
             selected.passive_success();
             upstream
         }
         Err(error) => {
-            selected.passive_failure();
+            selected.passive_failure(&error);
             handle.begin_closing();
             return Err(error);
         }
@@ -545,7 +562,7 @@ async fn udp_session(
     let mut session = match ss.udp_target(&selected.node, key.1.into()).await {
         Ok(session) => session,
         Err(error) => {
-            selected.passive_failure();
+            selected.passive_failure(&error);
             return Err(error);
         }
     };
@@ -572,7 +589,7 @@ async fn udp_session(
             packet = incoming.recv() => {
                 let Some(packet) = packet else {break};
                 if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
-                if let Err(error) = session.send(&packet).await {selected.passive_failure(); return Err(error)}
+                if let Err(error) = session.send(&packet).await {selected.passive_failure(&error); return Err(error)}
                 traffic.record_upload(packet.len());
                 if let Some(handle) = &handle { handle.upload(packet.len()); }
             },

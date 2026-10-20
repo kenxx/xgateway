@@ -1,4 +1,5 @@
 use super::DnsState;
+use crate::resources::{self, Budgeted, FdClass};
 use anyhow::{Context, Result, anyhow, bail};
 use hickory_proto::op::Message;
 use socket2::{Domain, Protocol, Socket, Type};
@@ -18,8 +19,8 @@ use tokio::{
 };
 
 pub struct DnsServer {
-    udp: Arc<UdpSocket>,
-    tcp: TcpListener,
+    udp: Arc<Budgeted<UdpSocket>>,
+    tcp: Budgeted<TcpListener>,
     transparent: bool,
 }
 
@@ -37,6 +38,7 @@ impl DnsServer {
         }
         let udp = bind_udp(address, transparent)?;
         let actual = udp.local_addr()?;
+        let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
         let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
         socket.set_reuse_address(true)?;
         if transparent {
@@ -45,7 +47,7 @@ impl DnsServer {
         socket.set_nonblocking(true)?;
         socket.bind(&actual.into())?;
         socket.listen(1024)?;
-        let tcp = TcpListener::from_std(socket.into())?;
+        let tcp = Budgeted::new(TcpListener::from_std(socket.into())?, permit);
         Ok(Self {
             udp: Arc::new(udp),
             tcp,
@@ -73,7 +75,7 @@ impl DnsServer {
         let tcp_sessions = Arc::new(Semaphore::new(1024));
         let udp_requests = Arc::new(Semaphore::new(1024));
         let mut bytes = vec![0; 65_535];
-        let mut replies = HashMap::<SocketAddr, (Arc<UdpSocket>, Instant)>::new();
+        let mut replies = HashMap::<SocketAddr, (Arc<Budgeted<UdpSocket>>, Instant)>::new();
         let mut cleanup = interval(Duration::from_secs(30));
         loop {
             if *shutdown.borrow() {
@@ -93,10 +95,19 @@ impl DnsServer {
                     let sender=if self.transparent && destination!=self.udp.local_addr()? {
                         if let Some((socket,used))=replies.get_mut(&destination){*used=Instant::now();socket.clone()}
                         else {
-                            let socket=match bind_udp(destination,true){Ok(socket)=>Arc::new(socket),Err(error)=>{tracing::warn!(%error,%destination,"cannot bind DNS reply source");continue;}};
+                            replies.retain(|_,(_,used)|used.elapsed()<Duration::from_secs(120));
                             if replies.len()>=4096
                                 && let Some(oldest)=replies.iter().min_by_key(|(_,(_,used))|*used).map(|(address,_)|*address)
                             {replies.remove(&oldest);}
+                            let socket=match bind_udp(destination,true){
+                                Ok(socket)=>Arc::new(socket),
+                                Err(error)=>{
+                                    if !resources::is_local_resource_error(&error) {
+                                        tracing::warn!(%error,%destination,"cannot bind DNS reply source");
+                                    }
+                                    continue;
+                                }
+                            };
                             replies.insert(destination,(socket.clone(),Instant::now()));socket
                         }
                     }else{self.udp.clone()};
@@ -116,8 +127,8 @@ impl DnsServer {
                         }
                     });
                 },
-                accepted=self.tcp.accept()=>{
-                    let (stream,_) = accepted?;
+                accepted=resources::accept_tcp(&self.tcp,FdClass::Dns,1)=>{
+                    let (stream,_,_reservation) = accepted?;
                     let Ok(session)=tcp_sessions.clone().try_acquire_owned()else{continue};
                     let state=state.clone();
                     let permits=permits.clone();
@@ -134,7 +145,8 @@ impl DnsServer {
     }
 }
 
-fn bind_udp(address: SocketAddr, transparent: bool) -> Result<UdpSocket> {
+fn bind_udp(address: SocketAddr, transparent: bool) -> Result<Budgeted<UdpSocket>> {
+    let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
@@ -158,7 +170,7 @@ fn bind_udp(address: SocketAddr, transparent: bool) -> Result<UdpSocket> {
     socket
         .bind(&address.into())
         .with_context(|| format!("bind DNS UDP {address}"))?;
-    Ok(UdpSocket::from_std(socket.into())?)
+    Ok(Budgeted::new(UdpSocket::from_std(socket.into())?, permit))
 }
 
 async fn recv_datagram(
@@ -243,7 +255,7 @@ fn sockaddr(address: libc::sockaddr_in) -> SocketAddr {
 }
 
 async fn serve_tcp(
-    mut stream: TcpStream,
+    mut stream: Budgeted<TcpStream>,
     state: Arc<DnsState>,
     permits: Arc<Semaphore>,
 ) -> Result<()> {

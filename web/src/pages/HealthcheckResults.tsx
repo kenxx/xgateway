@@ -26,13 +26,21 @@ export default function HealthcheckResults({
             <span className="min-w-28 font-medium text-slate-900">
               {check.target?.type === 'direct' ? 'DIRECT · 直连' : (check.node ?? check.target?.name ?? '未知出口')}
             </span>
-            <Badge tone={check.up ? 'success' : 'danger'}>{check.up ? '可用' : '不可达'}</Badge>
+            <Badge tone={check.up == null ? 'neutral' : check.up ? 'success' : 'danger'}>
+              {check.reason === 'local_resource_exhausted' && check.up != null ? '此前' : ''}
+              {check.up == null ? '状态未知' : check.up ? '可用' : '不可达'}
+            </Badge>
             <span className="text-slate-500">
               {check.latency_ms == null ? '延迟未知' : `${check.latency_ms} ms`}
             </span>
             {!check.applied && (
               <Badge tone="warning">
-                未应用：{check.reason === 'stale_generation' ? '配置已变化' : '节点定义已变化'}
+                未应用：
+                {check.reason === 'stale_generation'
+                  ? '配置已变化'
+                  : check.reason === 'local_resource_exhausted'
+                    ? '本机资源不足，保留健康状态'
+                    : '节点定义已变化'}
               </Badge>
             )}
             {check.error && (

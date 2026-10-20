@@ -1,4 +1,5 @@
 //! Prometheus text exposition for the metrics specified in the design. No management API.
+use crate::resources::{self, Budgeted, FdClass};
 use anyhow::{Context, Result, bail};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::{
@@ -41,7 +42,7 @@ pub fn sample(
     let _ = writeln!(output, " {value}");
 }
 pub async fn serve(
-    listener: TcpListener,
+    listener: Budgeted<TcpListener>,
     source: Arc<dyn MetricsSource>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
@@ -50,8 +51,8 @@ pub async fn serve(
         tokio::select! {
             changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break}},
             result=tasks.join_next(),if !tasks.is_empty()=>{if let Some(Err(error))=result{tracing::warn!(%error,"metrics task failed")}},
-            accepted=listener.accept(),if tasks.len()<64=>{
-                let (mut socket,_)=accepted?;let source=source.clone();
+            accepted=resources::accept_tcp(&listener,FdClass::Control,1),if tasks.len()<64=>{
+                let (mut socket,_,_)=accepted?;let source=source.clone();
                 tasks.spawn(async move {
                     let result:Result<()>=tokio::time::timeout(Duration::from_secs(5),async {
                         let mut input=Vec::new();let mut buf=[0u8;512];
@@ -86,7 +87,9 @@ mod tests {
     }
     #[tokio::test]
     async fn endpoint_and_shutdown() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = crate::api::server::bind_tcp("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = watch::channel(false);
         let task = tokio::spawn(serve(listener, Arc::new(Fixture), rx));

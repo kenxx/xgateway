@@ -116,6 +116,7 @@ impl GatewayApi {
             "flow_observations":{"cached_entries":if flows.complete{Some(flows.items.len())}else{None},"captured_entries":flows.items.len(),
                 "by_target":by_target,"approximate":true,"complete":flows.complete,"counted_at":view.meta.observed_at},
             "dataplane":dataplane,
+            "fd_resources":crate::resources::global().snapshot(),
             "dns":{"queries_total":dns.queries_total.to_string(),"cache_hits_total":dns.cache_hits_total.to_string(),"aaaa_suppressed_total":dns.aaaa_suppressed_total.to_string(),"decisions_total":dns.decisions_total.to_string(),"decision_overflow_total":dns.decision_overflow_total.to_string(),"decision_counts_complete":dns.decision_counts_complete,"mapping_conflicts_total":self.dns.conflict_count().to_string()},
             "dhcp":{"leases_active":view.dhcp_leases.iter().filter(|item|item["kind"]=="lease").count(),
                 "revocation_guards":view.dhcp_leases.iter().filter(|item|item["kind"]=="guard").count(),"complete":!view.scan_limits.contains_key("/dhcp/leases")},

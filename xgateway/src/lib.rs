@@ -10,6 +10,7 @@ pub mod network;
 pub mod process_lock;
 pub mod providers;
 pub mod proxy;
+pub mod resources;
 pub mod rules;
 pub mod runtime;
 pub mod store;

@@ -1641,3 +1641,45 @@ fn builtin_deep_dag_caches_unavailable_branches_and_commits_only_selected_path()
         1
     );
 }
+
+#[test]
+fn local_resource_probe_failures_preserve_health_and_release_scheduling() {
+    let manager = GroupManager::new(&[fallback("fallback", &["a", "b"])], &nodes()).unwrap();
+    manager.report_probe("a", Ok(Duration::from_millis(12)));
+    for _ in 0..10 {
+        manager.report_probe(
+            "a",
+            Err(std::io::Error::from_raw_os_error(libc::EMFILE).into()),
+        );
+    }
+    let healthy = manager.health("a").unwrap();
+    assert!(healthy.available);
+    assert_eq!(healthy.consecutive_failures, 0);
+    assert_eq!(healthy.latency, Some(Duration::from_millis(12)));
+    assert!(healthy.last_error.is_none());
+
+    for _ in 0..10 {
+        manager.passive_failure("b");
+    }
+    let before = manager.health("b").unwrap();
+    assert!(!before.available);
+    let now = Instant::now();
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        inner.health.get_mut("b").unwrap().in_flight = true;
+        manager.probe_result_at(
+            &mut inner,
+            "b",
+            Err(std::io::Error::from_raw_os_error(libc::ENFILE).into()),
+            now,
+        );
+        let state = inner.health.get("b").unwrap();
+        assert!(!state.in_flight);
+        assert!(state.next_probe > now);
+    }
+    let after = manager.health("b").unwrap();
+    assert!(!after.available);
+    assert_eq!(after.consecutive_failures, before.consecutive_failures);
+    assert_eq!(after.last_checked_at, before.last_checked_at);
+    assert_eq!(after.last_error, before.last_error);
+}

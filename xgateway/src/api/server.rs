@@ -10,7 +10,7 @@ mod routing;
 mod static_ui;
 pub(crate) mod write_validation;
 
-pub use listeners::{bind_unix, serve_metrics, serve_tcp, serve_unix};
+pub use listeners::{bind_tcp, bind_unix, serve_metrics, serve_tcp, serve_unix};
 pub use routing::{metrics_router, router};
 
 use super::{Backend, auth::TokenSet, persistence::ControlStore, snapshots::SnapshotCache};

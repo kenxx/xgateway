@@ -41,7 +41,7 @@ export interface HealthcheckResult {
     node: string | null;
     target?: { type: 'node' | 'direct' | 'reject'; name: string };
     definition_id: string;
-    up: boolean;
+    up: boolean | null;
     latency_ms: number | null;
     applied: boolean;
     reason: string | null;

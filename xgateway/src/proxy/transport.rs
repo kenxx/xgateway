@@ -1,11 +1,13 @@
 use anyhow::{Context, Result, bail};
+use base64::Engine;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::{
     Request,
-    header::{HOST, LOCATION},
+    header::{AUTHORIZATION, HOST, HeaderValue, LOCATION},
 };
 use hyper_util::rt::TokioIo;
+use rustls_platform_verifier::BuilderVerifierExt;
 use shadowsocks::relay::socks5::Address;
 use std::{
     io,
@@ -41,6 +43,7 @@ use crate::{
     },
     group::{HealthProbe, ResolvedTarget},
     providers::{DirectDownloader, DownloadFuture, ProviderDownloader},
+    resources::{self, FdClass},
 };
 
 pub struct ProxyDnsTransport {
@@ -118,7 +121,7 @@ impl ProxyDnsTransport {
     pub fn new(selector: Arc<dyn NodeSelector>) -> Self {
         Self {
             selector,
-            ss: SsClient::default(),
+            ss: SsClient::default().with_fd_class(FdClass::Dns),
             timeout: Duration::from_secs(3),
             preview_trace: None,
             direct: DirectDnsTransport::default(),
@@ -409,13 +412,14 @@ impl ProxyDnsTransport {
                                     || (is_timeout(error)
                                         && connecting.load(Ordering::Relaxed))) =>
                         {
-                            selected.passive_failure()
+                            selected.passive_failure(error)
                         }
                         Err(_) => {}
                     }
                 }
                 match result {
                     Ok(answer) => return Ok(answer),
+                    Err(error) if resources::is_local_resource_error(&error) => return Err(error),
                     Err(error) => last = error,
                 }
             }
@@ -539,84 +543,131 @@ impl ProviderDownloader for ProxyDownloader {
             if via == "REJECT" {
                 return Err(RejectedTarget.into());
             }
-            let mut url = reqwest::Url::parse(url)?;
-            timeout(Duration::from_secs(30), async {
-                for _ in 0..10 {
-                    validate_http_url(&url)?;
-                    let host = url.host_str().context("missing HTTP host")?;
-                    let port = url.port_or_known_default().context("missing HTTP port")?;
-                    let selected = if let Ok(ip) = host.parse() {
-                        self.selector
-                            .select(via, transport_client(), SocketAddr::new(ip, port))?
-                    } else {
-                        self.selector
-                            .select_hostname(via, transport_client(), host, port)?
-                    };
-                    let io = match http_stream(&self.ss, &selected.node, &url).await {
-                        Ok(io) => {
-                            selected.passive_success();
-                            io
-                        }
-                        Err(error) => {
-                            selected.passive_failure();
-                            return Err(error);
-                        }
-                    };
-                    let (mut sender, connection) =
-                        hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
-                    let connection = tokio::spawn(async move {
-                        let _ = connection.await;
-                    });
-                    let guard = AbortOnDrop(connection.abort_handle());
-                    let request = Request::builder()
-                        .method("GET")
-                        .uri(request_path(&url))
-                        .header(HOST, authority(&url)?)
-                        .header("Connection", "close")
-                        .body(Empty::<Bytes>::new())?;
-                    let mut response = sender.send_request(request).await?;
-                    if response.status().is_redirection() {
-                        let location = response
-                            .headers()
-                            .get(LOCATION)
-                            .context("HTTP redirect has no Location")?
-                            .to_str()?;
-                        url = url.join(location)?;
-                        drop(guard);
-                        continue;
-                    }
-                    if !response.status().is_success() {
-                        bail!("provider HTTP response {}", response.status())
-                    }
-                    if response
-                        .headers()
-                        .get("content-length")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.parse::<u64>().ok())
-                        .is_some_and(|n| n > 64 * 1024 * 1024)
-                    {
-                        bail!("provider exceeds 64 MiB limit")
-                    }
-                    let mut bytes = Vec::new();
-                    while let Some(frame) = response.body_mut().frame().await {
-                        let frame = frame?;
-                        if let Ok(data) = frame.into_data() {
-                            if bytes.len() + data.len() > 64 * 1024 * 1024 {
-                                bail!("provider exceeds 64 MiB limit")
-                            }
-                            bytes.extend_from_slice(&data);
-                        }
-                    }
-                    drop(guard);
-                    return Ok(bytes);
-                }
-                bail!("provider redirect limit exceeded")
-            })
-            .await
-            .context("provider download timed out")?
+            download_http(&self.ss, url, Some((&*self.selector, via))).await
         })
     }
 }
+
+/// The same socket-owning transport serves DIRECT provider downloads. Unlike
+/// an opaque HTTP client pool, every live/connecting socket keeps its FD ticket.
+pub(crate) async fn download_direct(url: &str) -> Result<Vec<u8>> {
+    download_http(&SsClient::default(), url, None).await
+}
+
+async fn download_http(
+    ss: &SsClient,
+    url: &str,
+    selector: Option<(&dyn NodeSelector, &str)>,
+) -> Result<Vec<u8>> {
+    let mut url = reqwest::Url::parse(url)?;
+    // reqwest's DIRECT downloader accepted URL userinfo as HTTP Basic auth.
+    // Strip it from the URL before routing and never carry it across origins.
+    let mut authorization = if selector.is_none() {
+        take_url_authorization(&mut url)?
+    } else {
+        None
+    };
+    timeout(Duration::from_secs(30), async {
+        for redirects in 0..=10 {
+            validate_http_url(&url)?;
+            let host = http_host(&url)?;
+            let port = url.port_or_known_default().context("missing HTTP port")?;
+            let selected = if let Some((selector, via)) = selector {
+                Some(if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+                    selector.select(via, transport_client(), SocketAddr::new(ip.into(), port))?
+                } else {
+                    selector.select_hostname(via, transport_client(), &host, port)?
+                })
+            } else {
+                None
+            };
+            let direct = ResolvedTarget::Direct;
+            let target = selected.as_ref().map_or(&direct, |selected| &selected.node);
+            let io = match http_stream(ss, target, &url).await {
+                Ok(io) => {
+                    if let Some(selected) = &selected {
+                        selected.passive_success();
+                    }
+                    io
+                }
+                Err(error) => {
+                    if let Some(selected) = &selected {
+                        selected.passive_failure(&error);
+                    }
+                    return Err(error);
+                }
+            };
+            let (mut sender, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
+            let connection = tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            let guard = AbortOnDrop(connection.abort_handle());
+            let mut request = Request::builder()
+                .method("GET")
+                .uri(request_path(&url))
+                .header(HOST, authority(&url)?)
+                .header("Connection", "close");
+            if let Some(authorization) = &authorization {
+                request = request.header(AUTHORIZATION, authorization);
+            }
+            let request = request.body(Empty::<Bytes>::new())?;
+            let mut response = sender.send_request(request).await?;
+            if response.status().is_redirection() {
+                if redirects == 10 {
+                    bail!("provider redirect limit exceeded")
+                }
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .context("HTTP redirect has no Location")?
+                    .to_str()?;
+                let next = url.join(location)?;
+                validate_http_url(&next)?;
+                if next.origin() != url.origin() {
+                    authorization = None;
+                }
+                url = next;
+                drop(response);
+                drop(sender);
+                drop(guard);
+                let _ = connection.await;
+                continue;
+            }
+            if !response.status().is_success() {
+                bail!("provider HTTP response {}", response.status())
+            }
+            if response
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| n > 64 * 1024 * 1024)
+            {
+                bail!("provider exceeds 64 MiB limit")
+            }
+            let mut bytes = Vec::new();
+            while let Some(frame) = response.body_mut().frame().await {
+                let frame = frame?;
+                if let Ok(data) = frame.into_data() {
+                    if bytes.len() + data.len() > 64 * 1024 * 1024 {
+                        bail!("provider exceeds 64 MiB limit")
+                    }
+                    bytes.extend_from_slice(&data);
+                }
+            }
+            drop(response);
+            drop(sender);
+            drop(guard);
+            let _ = connection.await;
+            return Ok(bytes);
+        }
+        bail!("provider redirect limit exceeded")
+    })
+    .await
+    .context("provider download timed out")?
+}
+
 struct AbortOnDrop(tokio::task::AbortHandle);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
@@ -697,6 +748,63 @@ impl SsHealthProbe {
 
 type BoxIo = super::client::OutboundStream;
 
+#[derive(Clone, Debug)]
+struct PlatformTlsFailure(Arc<anyhow::Error>);
+impl std::fmt::Display for PlatformTlsFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+impl std::error::Error for PlatformTlsFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref().as_ref())
+    }
+}
+type PlatformTlsResult = std::result::Result<Arc<ClientConfig>, PlatformTlsFailure>;
+static PLATFORM_HTTP_TLS: Mutex<Option<PlatformTlsResult>> = Mutex::new(None);
+
+/// Warm the platform CA verifier before listeners admit traffic. A missing CA
+/// store is reported to the caller but need not prevent plain HTTP operation.
+pub fn prepare_http_tls() -> Result<()> {
+    platform_http_tls().map(|_| ())
+}
+
+fn platform_http_tls() -> Result<Arc<ClientConfig>> {
+    let mut cached = PLATFORM_HTTP_TLS
+        .lock()
+        .expect("platform TLS cache poisoned");
+    if let Some(result) = &*cached {
+        return result.clone().map_err(Into::into);
+    }
+    let result: Result<Arc<ClientConfig>> = (|| {
+        let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+        let builder = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()?;
+        let verified = builder.with_platform_verifier().map_err(|error| {
+            // Native CA loading can swallow EMFILE/ENFILE and report an empty
+            // trust store. Preserve the local-resource cause while exhausted.
+            if let Err(probe) = std::fs::File::open("/dev/null")
+                && matches!(probe.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
+            {
+                return anyhow::Error::from(probe).context("initialize platform HTTP TLS");
+            }
+            anyhow::Error::from(error).context("initialize platform HTTP TLS")
+        })?;
+        Ok(Arc::new(verified.with_no_client_auth()))
+    })();
+    let result = result.map_err(|error| PlatformTlsFailure(Arc::new(error)));
+    // A transient descriptor shortage must remain recoverable. Configuration
+    // failures are cached so ordinary requests never repeatedly scan CA files.
+    if !result
+        .as_ref()
+        .err()
+        .is_some_and(|error| resources::is_local_resource_error(error.0.as_ref()))
+    {
+        *cached = Some(result.clone());
+    }
+    result.map_err(Into::into)
+}
+
 async fn http_stream(ss: &SsClient, target: &ResolvedTarget, url: &reqwest::Url) -> Result<BoxIo> {
     http_target_stream_with_roots(ss, target, url, None).await
 }
@@ -724,25 +832,38 @@ async fn http_target_stream_with_roots(
     roots: Option<RootCertStore>,
 ) -> Result<BoxIo> {
     validate_http_url(url)?;
-    let host = url.host_str().context("HTTP URL has no host")?;
+    let host = http_host(url)?;
     let port = url
         .port_or_known_default()
         .context("HTTP URL has no port")?;
     let destination = match host.parse() {
         Ok(ip) => Address::SocketAddress(SocketAddr::new(ip, port)),
-        Err(_) => Address::DomainNameAddress(host.to_owned(), port),
+        Err(_) => Address::DomainNameAddress(host.clone(), port),
+    };
+    // Resolve TLS configuration before consuming an outbound socket. Normal
+    // DIRECT requests reuse the verifier initialized before listener startup.
+    let tls_config = if url.scheme() == "https" {
+        if roots.is_none() && matches!(target, ResolvedTarget::Direct) {
+            Some(platform_http_tls()?)
+        } else {
+            let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+            let builder = ClientConfig::builder_with_provider(Arc::new(provider))
+                .with_safe_default_protocol_versions()?;
+            let config = match roots {
+                Some(roots) => builder.with_root_certificates(roots),
+                None => builder.with_root_certificates(RootCertStore::from_iter(
+                    webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+                )),
+            }
+            .with_no_client_auth();
+            Some(Arc::new(config))
+        }
+    } else {
+        None
     };
     let stream = ss.connect_target(target, destination).await?;
-    if url.scheme() == "https" {
-        let roots = roots.unwrap_or_else(|| {
-            RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
-        });
-        let provider = tokio_rustls::rustls::crypto::ring::default_provider();
-        let config = ClientConfig::builder_with_provider(Arc::new(provider))
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let connector = TlsConnector::from(Arc::new(config));
+    if let Some(config) = tls_config {
+        let connector = TlsConnector::from(config);
         let name = ServerName::try_from(host.to_owned()).context("invalid TLS server name")?;
         Ok(Box::new(
             connector
@@ -754,6 +875,35 @@ async fn http_target_stream_with_roots(
         Ok(stream)
     }
 }
+fn http_host(url: &reqwest::Url) -> Result<String> {
+    Ok(match url.host().context("HTTP URL has no host")? {
+        url::Host::Domain(host) => host.to_owned(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    })
+}
+
+fn take_url_authorization(url: &mut reqwest::Url) -> Result<Option<HeaderValue>> {
+    if url.username().is_empty() && url.password().is_none() {
+        return Ok(None);
+    }
+    let username = percent_encoding::percent_decode_str(url.username())
+        .decode_utf8()
+        .context("provider URL username is not UTF-8")?;
+    let password = percent_encoding::percent_decode_str(url.password().unwrap_or_default())
+        .decode_utf8()
+        .context("provider URL password is not UTF-8")?;
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+    let mut authorization = HeaderValue::from_str(&format!("Basic {encoded}"))?;
+    authorization.set_sensitive(true);
+    url.set_username("")
+        .map_err(|_| anyhow::anyhow!("provider URL cannot contain a username"))?;
+    url.set_password(None)
+        .map_err(|_| anyhow::anyhow!("provider URL cannot contain a password"))?;
+    Ok(Some(authorization))
+}
+
 fn validate_http_url(url: &reqwest::Url) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
@@ -809,5 +959,183 @@ mod diagnostic_trace_tests {
         let (attempts, truncated) = normal.preview_trace();
         assert!(attempts.is_empty());
         assert!(!truncated);
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    use crate::resources::FdBudget;
+    use tokio::net::{TcpListener, TcpStream};
+
+    async fn read_request(stream: &mut TcpStream) -> String {
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            assert!(request.len() < 4096);
+            request.push(stream.read_u8().await.unwrap());
+        }
+        String::from_utf8(request).unwrap()
+    }
+
+    #[test]
+    fn provider_url_auth_and_ipv6_are_preserved_without_credentials_in_request_target() {
+        let mut url =
+            reqwest::Url::parse("https://user%40name:p%3Ass@[::1]:8443/list?q=1").unwrap();
+        let authorization = take_url_authorization(&mut url).unwrap().unwrap();
+        assert!(authorization.is_sensitive());
+        assert_eq!(
+            authorization,
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode("user@name:p:ss")
+            )
+        );
+        assert_eq!(http_host(&url).unwrap(), "::1");
+        assert_eq!(authority(&url).unwrap(), "[::1]:8443");
+        assert_eq!(request_path(&url), "/list?q=1");
+        assert_eq!(url.username(), "");
+        assert!(url.password().is_none());
+        validate_http_url(&url).unwrap();
+        assert!(matches!(
+            ServerName::try_from(http_host(&url).unwrap()).unwrap(),
+            ServerName::IpAddress(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn direct_download_keeps_auth_on_same_origin_and_strips_it_on_redirect() {
+        let same = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let foreign = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let foreign_url = format!("http://{}/list", foreign.local_addr().unwrap());
+        let url = format!(
+            "http://user%40name:p%3Ass@{}/list",
+            same.local_addr().unwrap()
+        );
+        let expected = format!(
+            "authorization: Basic {}",
+            base64::engine::general_purpose::STANDARD.encode("user@name:p:ss")
+        );
+        let server = tokio::spawn(async move {
+            for location in ["/next".to_owned(), foreign_url] {
+                let (mut stream, _) = same.accept().await.unwrap();
+                let request = read_request(&mut stream).await;
+                assert!(request.contains(&expected));
+                assert!(!request.contains("user%40name"));
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let (mut stream, _) = foreign.accept().await.unwrap();
+            let request = read_request(&mut stream).await;
+            assert!(!request.contains("authorization:"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let budget = FdBudget::with_capacity(1, 0, 0);
+        let client = SsClient::default().with_fd_budget(budget.clone());
+        assert_eq!(
+            timeout(Duration::from_secs(3), download_http(&client, &url, None))
+                .await
+                .unwrap()
+                .unwrap(),
+            b"ok"
+        );
+        server.await.unwrap();
+        assert_eq!(budget.snapshot().used_total, 0);
+    }
+
+    #[tokio::test]
+    async fn direct_download_supports_ipv6_literals() {
+        let listener = match TcpListener::bind("[::1]:0").await {
+            Ok(listener) => listener,
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::EAFNOSUPPORT | libc::EADDRNOTAVAIL)
+                ) =>
+            {
+                eprintln!("IPv6 loopback is unavailable: {error}");
+                return;
+            }
+            Err(error) => panic!("bind IPv6 HTTP fixture: {error}"),
+        };
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut stream).await;
+            assert!(request.contains(&format!("host: {address}")));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let budget = FdBudget::with_capacity(1, 0, 0);
+        let client = SsClient::default().with_fd_budget(budget.clone());
+        let body = timeout(
+            Duration::from_secs(3),
+            download_http(&client, &format!("http://{address}/list"), None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(body, b"ok");
+        server.await.unwrap();
+        assert_eq!(budget.snapshot().used_total, 0);
+    }
+
+    #[tokio::test]
+    async fn downloader_releases_redirect_socket_and_cancellation_closes_owned_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/redirect", listener.local_addr().unwrap());
+        let (body_started, body_received) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            read_request(&mut first).await;
+            first
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: /body\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            // The first socket must close before following the redirect. With
+            // capacity one, a request-only or pooled reservation gets caught.
+            assert_eq!(first.read(&mut [0]).await.unwrap(), 0);
+            let (mut second, _) = listener.accept().await.unwrap();
+            read_request(&mut second).await;
+            second
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na")
+                .await
+                .unwrap();
+            body_started.send(()).unwrap();
+            // Leave the body unfinished so cancellation owns the cleanup.
+            assert_eq!(second.read(&mut [0]).await.unwrap(), 0);
+        });
+        let budget = FdBudget::with_capacity(1, 0, 0);
+        let client = SsClient::default().with_fd_budget(budget.clone());
+        let download = tokio::spawn(async move { download_http(&client, &url, None).await });
+        timeout(Duration::from_secs(3), body_received)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(budget.snapshot().used_proxy, 1);
+        download.abort();
+        assert!(download.await.unwrap_err().is_cancelled());
+        timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+        timeout(Duration::from_secs(3), async {
+            while budget.snapshot().used_total != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
     }
 }

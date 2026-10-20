@@ -20,6 +20,7 @@ use support::*;
 mod builtin_targets;
 mod dns_preview;
 mod dns_protocols;
+mod fd_resources;
 mod managed_tcp;
 mod managed_udp;
 mod ss_handshake;
