@@ -15,7 +15,11 @@ use shadowsocks::{
 };
 use tokio::{io::AsyncWriteExt, time::timeout};
 
-use crate::{config::NodeConfig, group::ResolvedTarget};
+use crate::{
+    config::NodeConfig,
+    group::ResolvedTarget,
+    resources::{self, Budgeted, FdBudget, FdClass, FdPermit},
+};
 
 /// A deliberate policy rejection is terminal: callers must not retry another
 /// route or DNS server, which could turn a rejected request into an allowed one.
@@ -38,12 +42,14 @@ pub(super) trait OutboundIo:
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> OutboundIo for T {}
 pub(super) type OutboundStream = Box<dyn OutboundIo>;
 
-pub type SsStream = ProxyClientStream<TcpStream>;
+pub type SsStream = Budgeted<ProxyClientStream<TcpStream>>;
 
 #[derive(Clone)]
 pub struct SsClient {
     context: SharedContext,
     pub timeout: Duration,
+    fd_class: FdClass,
+    budget: Arc<FdBudget>,
 }
 
 impl Default for SsClient {
@@ -51,6 +57,8 @@ impl Default for SsClient {
         Self {
             context: Context::new_shared(ServerType::Local),
             timeout: Duration::from_secs(10),
+            fd_class: FdClass::Proxy,
+            budget: resources::global().clone(),
         }
     }
 }
@@ -74,14 +82,42 @@ fn server(node: &NodeConfig) -> Result<ServerConfig> {
 }
 
 impl SsClient {
+    /// DNS sockets retain their protected allocation while idle in the stream pool.
+    pub(crate) fn with_fd_class(mut self, class: FdClass) -> Self {
+        self.fd_class = class;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_fd_budget(mut self, budget: Arc<FdBudget>) -> Self {
+        self.budget = budget;
+        self
+    }
+
     pub(super) async fn connect_target(
         &self,
         target: &ResolvedTarget,
         destination: Address,
     ) -> Result<OutboundStream> {
+        if matches!(target, ResolvedTarget::Reject) {
+            return Err(RejectedTarget.into());
+        }
+        let permit = self.budget.try_acquire(self.fd_class, 1)?;
+        self.connect_target_with_permit(target, destination, permit)
+            .await
+    }
+
+    pub(super) async fn connect_target_with_permit(
+        &self,
+        target: &ResolvedTarget,
+        destination: Address,
+        permit: FdPermit,
+    ) -> Result<OutboundStream> {
         match target {
             ResolvedTarget::Reject => Err(RejectedTarget.into()),
-            ResolvedTarget::Proxy(node) => Ok(Box::new(self.connect(node, destination).await?)),
+            ResolvedTarget::Proxy(node) => Ok(Box::new(
+                self.connect_with_permit(node, destination, permit).await?,
+            )),
             ResolvedTarget::Direct => {
                 // Local egress never traverses the LAN ingress classifier. Do
                 // not copy the transparent listener's SO_MARK to this socket:
@@ -99,7 +135,7 @@ impl SsClient {
                 .await
                 .context("DIRECT TCP connection timed out")?
                 .context("connect DIRECT TCP destination")?;
-                Ok(Box::new(stream))
+                Ok(Box::new(Budgeted::new(stream, permit)))
             }
         }
     }
@@ -118,6 +154,7 @@ impl SsClient {
                 let Address::SocketAddress(address) = destination else {
                     bail!("DIRECT UDP requires a numeric destination")
                 };
+                let permit = self.budget.try_acquire(self.fd_class, 1)?;
                 let socket = tokio::net::UdpSocket::bind(if address.is_ipv4() {
                     "0.0.0.0:0"
                 } else {
@@ -125,17 +162,43 @@ impl SsClient {
                 })
                 .await?;
                 socket.connect(address).await?;
-                Ok(OutboundUdpSession::Direct(Arc::new(socket)))
+                Ok(OutboundUdpSession::Direct(Arc::new(Budgeted::new(
+                    socket, permit,
+                ))))
             }
         }
     }
 
     pub async fn connect(&self, node: &NodeConfig, destination: Address) -> Result<SsStream> {
+        let permit = self.budget.try_acquire(self.fd_class, 1)?;
+        self.connect_with_permit(node, destination, permit).await
+    }
+
+    async fn connect_with_permit(
+        &self,
+        node: &NodeConfig,
+        destination: Address,
+        permit: FdPermit,
+    ) -> Result<SsStream> {
         let server = server(node)?;
+        // A domain node may race one IPv4 and one IPv6 socket. Keep its
+        // additional ticket until the connect future has dropped the loser.
+        let dialing = if matches!(
+            server.addr(),
+            shadowsocks::config::ServerAddr::DomainName(_, _)
+        ) {
+            Some(self.budget.try_acquire(permit.class(), 1)?)
+        } else {
+            None
+        };
         timeout(self.timeout, async {
-            let mut stream = ProxyClientStream::connect(self.context.clone(), &server, destination)
-                .await
-                .context("connect Shadowsocks TCP node")?;
+            let mut stream = Budgeted::new(
+                ProxyClientStream::connect(self.context.clone(), &server, destination)
+                    .await
+                    .context("connect Shadowsocks TCP node")?,
+                permit,
+            );
+            drop(dialing);
             // A single empty write sends the encrypted destination header with
             // SS2022 padding. Without it server-first protocols (SSH/SMTP) can
             // deadlock while both sides wait for the other's first payload.
@@ -152,6 +215,7 @@ impl SsClient {
 
     pub async fn udp(&self, node: &NodeConfig, destination: Address) -> Result<SsUdpSession> {
         let server = server(node)?;
+        let permit = self.budget.try_acquire(self.fd_class, 1)?;
         let mut socket = timeout(
             self.timeout,
             ProxySocket::connect(self.context.clone(), &server),
@@ -162,7 +226,7 @@ impl SsClient {
         let mut control = UdpSocketControlData::default();
         control.client_session_id = rand::random();
         Ok(SsUdpSession {
-            socket: Arc::new(socket),
+            socket: Arc::new(Budgeted::new(socket, permit)),
             destination,
             control,
             replay: HashMap::new(),
@@ -174,7 +238,7 @@ impl SsClient {
 /// can send replies. SS associations additionally authenticate replay metadata.
 pub(super) enum OutboundUdpSession {
     Proxy(SsUdpSession),
-    Direct(Arc<tokio::net::UdpSocket>),
+    Direct(Arc<Budgeted<tokio::net::UdpSocket>>),
 }
 impl OutboundUdpSession {
     pub async fn send(&mut self, payload: &[u8]) -> Result<()> {
@@ -202,7 +266,7 @@ impl OutboundUdpSession {
 }
 pub(super) enum OutboundUdpReceiver {
     Proxy(SsUdpReceiver),
-    Direct(Arc<tokio::net::UdpSocket>),
+    Direct(Arc<Budgeted<tokio::net::UdpSocket>>),
 }
 impl OutboundUdpReceiver {
     pub async fn recv(&self, buffer: &mut [u8]) -> Result<(usize, Option<UdpSocketControlData>)> {
@@ -220,7 +284,7 @@ impl OutboundUdpReceiver {
 /// increasing packet ID is mandatory in SS2022; the crate's default control
 /// data alone would reuse nonces and session IDs across packets.
 pub struct SsUdpSession {
-    socket: Arc<ProxySocket<UdpSocket>>,
+    socket: Arc<Budgeted<ProxySocket<UdpSocket>>>,
     destination: Address,
     control: UdpSocketControlData,
     replay: HashMap<u64, ReplayWindow>,
@@ -264,7 +328,7 @@ impl SsUdpSession {
 }
 
 pub struct SsUdpReceiver {
-    socket: Arc<ProxySocket<UdpSocket>>,
+    socket: Arc<Budgeted<ProxySocket<UdpSocket>>>,
     destination: Address,
     client_session_id: u64,
 }

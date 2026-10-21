@@ -368,6 +368,7 @@ pub(super) async fn managed_tcp_fixture(
                 SsClient::default(),
                 traffic,
                 handle,
+                None,
             ),
         )
         .run(),

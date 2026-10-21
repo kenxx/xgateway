@@ -20,11 +20,12 @@ use aya_ebpf::{
 use core::{ffi::c_void, mem, sync::atomic::Ordering};
 use xgateway_common::LocalTcpKey;
 use xgateway_common::{
-    Action, CONTROL_CANCEL, CONTROL_CLOSE, CONTROL_EVICT, CONTROL_INVALIDATE, CONTROL_OWNER,
-    CONTROL_RECLAIM, CONTROL_RECLAIM_SESSION, CONTROL_RECOVER, CONTROL_REGISTER, CONTROL_RESERVE,
-    CONTROL_UNREGISTER, COOKIE_MAX, CidrEntry, Config, DnsEntry, FLOW_LOCK_BUCKETS, FlowCommand,
-    FlowEntry, FlowKey, GUARD_CAPACITY, GUARD_CLOSED, GUARD_RELEASED, GUARD_TERMINATING, GuardMeta,
-    MAX_GROUPS, MAX_LANS, Stats, StatsKey, TcpGuard, flow_action, flow_lock_index, new_flow,
+    Action, CONTROL_CANCEL, CONTROL_CLOSE, CONTROL_EVICT, CONTROL_EXPIRE, CONTROL_INVALIDATE,
+    CONTROL_OWNER, CONTROL_RECLAIM, CONTROL_RECLAIM_SESSION, CONTROL_RECOVER, CONTROL_REGISTER,
+    CONTROL_RESERVE, CONTROL_UNREGISTER, COOKIE_MAX, CidrEntry, Config, DnsEntry,
+    FLOW_LOCK_BUCKETS, FlowCommand, FlowEntry, FlowKey, GUARD_CAPACITY, GUARD_CLOSED,
+    GUARD_RELEASED, GUARD_TERMINATING, GuardMeta, MAX_GROUPS, MAX_LANS, Stats, StatsKey, TcpGuard,
+    flow_action, flow_lock_index, new_flow,
     packet::{self, PacketReader, ParseError},
     recover_flow, socket_mark_target,
 };
@@ -205,6 +206,25 @@ fn control() -> Result<i64, ()> {
         if let Some(meta) = SESSION_META.get_ptr_mut(&command.key) {
             if unsafe { (*meta).cookie } == 0 {
                 SESSION_META.remove(&command.key).map_err(|_| ())?;
+                return Ok(0);
+            }
+        }
+        return Ok(1);
+    }
+    if command.operation == CONTROL_EXPIRE {
+        if let Some(flow) = FLOW.get_ptr_mut(&command.key) {
+            let current = unsafe { *flow };
+            if current.cookie != 0
+                && current.cookie == command.cookie
+                && current.last_seen_ns == command.expected_last_seen_ns
+                && current.expired(
+                    command.key.proto,
+                    command.now_ns,
+                    command.tcp_idle_ns,
+                    command.udp_idle_ns,
+                )
+            {
+                atomic(unsafe { &mut (*flow).cookie }).store(0, Ordering::Relaxed);
                 return Ok(0);
             }
         }
@@ -405,10 +425,12 @@ pub fn xgateway_guard(ctx: TcContext) -> i32 {
         Ok(p) => p,
         Err(_) => return TC_ACT_OK,
     };
-    if p.fragmented {
-        return TC_ACT_SHOT;
-    }
     if p.key.proto == packet::TCP {
+        // The persistent hook protects TCP only. UDP fragment policy belongs
+        // to the active classifier, including its local-address exemption.
+        if p.fragmented {
+            return TC_ACT_SHOT;
+        }
         if let Some(guard) = unsafe { TCP_GUARD.get(&p.key) } {
             if guard.state() != GUARD_RELEASED {
                 return TC_ACT_SHOT;

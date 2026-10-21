@@ -78,6 +78,7 @@ async fn plaintext_node_group_counters_include_live_tcp_and_udp() {
         .unwrap();
     assert_eq!(response, payload);
     let counters = traffic_snapshot()
+        .items
         .into_iter()
         .find(|row| row.group == group)
         .unwrap();
@@ -123,6 +124,7 @@ async fn plaintext_node_group_counters_include_live_tcp_and_udp() {
         b"metric-udp"
     );
     let counters = traffic_snapshot()
+        .items
         .into_iter()
         .find(|row| row.group == group)
         .unwrap();
@@ -314,14 +316,16 @@ async fn provider_rejects_bad_status_oversized_and_non_http_redirects() {
             stream.write_all(response).await.unwrap();
         }
     })]);
-    for path in ["large", "redirect", "failed"] {
-        assert!(
-            downloader
-                .download(&format!("http://{address}/{path}"), "proxy")
-                .await
-                .is_err(),
-            "{path}"
-        );
+    for via in ["proxy", "DIRECT"] {
+        for path in ["large", "redirect", "failed"] {
+            assert!(
+                downloader
+                    .download(&format!("http://{address}/{path}"), via)
+                    .await
+                    .is_err(),
+                "{via}/{path}"
+            );
+        }
     }
 }
 

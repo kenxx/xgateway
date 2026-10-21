@@ -132,18 +132,22 @@ pub(super) async fn apply_candidate(
         }
     };
     reservation.retain_generation(generation, Instant::now());
-    // Candidate map entries can classify packets before CONFIG switches. Keep
-    // their immutable identity even after a complete runtime rollback.
-    api.selector
-        .history
-        .lock()
-        .map_err(|_| anyhow!("history lock poisoned"))?
-        .insert(generation, next.clone());
-    api.updating
-        .store(true, std::sync::atomic::Ordering::Release);
-    api.control
-        .set_phase(&request.command.operation.id, "applying")
-        .await?;
+    begin_publication(
+        &api.control,
+        &api.updating,
+        &intent.id,
+        &request.command.operation.id,
+        || {
+            // Keep identities for packets classified while the candidate is staged.
+            api.selector
+                .history
+                .lock()
+                .map_err(|_| anyhow!("history lock poisoned"))?
+                .insert(generation, next.clone());
+            Ok(())
+        },
+    )
+    .await?;
     let committed = commit_reload(
         prepared,
         ReloadContext {
@@ -165,53 +169,33 @@ pub(super) async fn apply_candidate(
                 "registry changed before configuration publication",
                 409,
             );
-            api.control
-                .fail_intent(&intent.id, error.clone(), api::now())
-                .await?;
-            api.updating
-                .store(false, std::sync::atomic::Ordering::Release);
-            return Err(error.into());
+            return Err(close_rejected_publication(
+                &api.control,
+                &api.updating,
+                &intent.id,
+                error.into(),
+            )
+            .await);
         }
         Err(error) => {
             if error.is::<FatalReloadError>() {
                 return Err(error);
             }
-            api.control
-                .fail_intent(
-                    &intent.id,
-                    ApiError::new(
-                        "config_apply_failed",
-                        "configuration apply failed and previous state was restored",
-                        503,
-                    )
-                    .with_details(
-                        json!({"confirmed_effects":["rollback completed"],"unknown_effects":[]}),
-                    ),
-                    api::now(),
-                )
-                .await?;
-            api.updating
-                .store(false, std::sync::atomic::Ordering::Release);
-            return Err(error);
+            return Err(
+                close_rejected_publication(&api.control, &api.updating, &intent.id, error).await,
+            );
         }
     }
-    *api.effective
-        .lock()
-        .map_err(|_| anyhow!("input lock poisoned"))? = inputs.clone();
-    api.tokens.store(Arc::new(token_set));
-    *api.host.lock().map_err(|_| anyhow!("host lock poisoned"))? = host;
-    *api.loaded_at
-        .lock()
-        .map_err(|_| anyhow!("loaded timestamp lock poisoned"))? = chrono::Utc::now().to_rfc3339();
-    api.selector
-        .history
-        .lock()
-        .map_err(|_| anyhow!("history lock poisoned"))?
-        .insert(generation, api.selector.snapshot.load_full());
     // Provider bytes become official only after their runtime generation did.
     // A cache/confirmation failure keeps the durable intent fenced for restart.
     // No later mutation may pretend that this ambiguous commit rolled back.
     let published = async {
+        *api.effective.lock().map_err(|_| anyhow!("input lock poisoned"))? = inputs.clone();
+        api.tokens.store(Arc::new(token_set));
+        *api.host.lock().map_err(|_| anyhow!("host lock poisoned"))? = host;
+        *api.loaded_at.lock().map_err(|_| anyhow!("loaded timestamp lock poisoned"))? = chrono::Utc::now().to_rfc3339();
+        api.selector.history.lock().map_err(|_| anyhow!("history lock poisoned"))?
+            .insert(generation, api.selector.snapshot.load_full());
         context.manager.publish_frozen(&inputs.config.rule_providers,&inputs.provider_bytes).await?;
         let result = json!({"changed":true,"config_generation":generation,"control_revision":intent.control_revision.to_string(),
             "source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest,"change_ids":[intent.change_id.to_string()],"restart_required":false});
@@ -224,22 +208,77 @@ pub(super) async fn apply_candidate(
         }).await?;
         Ok::<_,anyhow::Error>(result)
     }.await;
-    match published {
+    match confirm_publication(published, generation) {
         Ok(result) => {
             api.updating
                 .store(false, std::sync::atomic::Ordering::Release);
             reservation.committed(Instant::now());
-            let mut commits = api
-                .commits
-                .lock()
-                .map_err(|_| anyhow!("commit history lock poisoned"))?;
-            commits.retain(|time| time.elapsed() < Duration::from_secs(60));
-            commits.push(Instant::now());
             Ok(result)
         }
-        Err(error) => Err(FatalReloadError(format!(
-            "active generation {generation} has an unresolved durable publication: {error}"
-        ))
-        .into()),
+        Err(error) => Err(error),
     }
 }
+
+/// Return the original typed error only after rollback/absence of effects has
+/// been durably recorded. Otherwise the supervisor must stop for recovery.
+async fn close_rejected_publication(
+    control: &ControlStore,
+    updating: &std::sync::atomic::AtomicBool,
+    intent: &str,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let reported = if let Some(error) = error.downcast_ref::<ApiError>() {
+        error.clone()
+    } else {
+        ApiError::new(
+            "config_apply_failed",
+            "configuration was not published; previous state retained",
+            503,
+        )
+        .with_details(
+            json!({"confirmed_effects":["previous runtime retained"],"unknown_effects":[]}),
+        )
+    };
+    match control.fail_intent(intent, reported, api::now()).await {
+        Ok(_) => {
+            updating.store(false, std::sync::atomic::Ordering::Release);
+            error
+        }
+        Err(_) => {
+            FatalReloadError("configuration rejection could not be durably confirmed".into()).into()
+        }
+    }
+}
+
+async fn begin_publication(
+    control: &ControlStore,
+    updating: &std::sync::atomic::AtomicBool,
+    intent: &str,
+    operation: &str,
+    retain_identity: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    updating.store(true, std::sync::atomic::Ordering::Release);
+    let beginning = async {
+        retain_identity()?;
+        control.set_phase(operation, "applying").await?;
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    match beginning {
+        Ok(()) => Ok(()),
+        Err(error) => Err(close_rejected_publication(control, updating, intent, error).await),
+    }
+}
+
+fn confirm_publication(result: Result<Value>, generation: u32) -> Result<Value> {
+    result.map_err(|error| {
+        FatalReloadError(format!(
+            "active generation {generation} has an unresolved durable publication: {error}"
+        ))
+        .into()
+    })
+}
+
+#[cfg(test)]
+#[path = "publication/tests.rs"]
+mod tests;

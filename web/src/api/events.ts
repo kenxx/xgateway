@@ -2,10 +2,11 @@ import { ApiError, aborted, delay, type GatewayClient } from './client';
 import type { EventStatus, GatewayEvent } from './types';
 
 /** EventSource cannot attach a Bearer header; use an abortable Fetch stream. */
-async function readStream(
+export async function readStream(
   response: Response,
   signal: AbortSignal,
   onEvent: (event: GatewayEvent) => void,
+  onFrame: () => void = () => undefined,
 ): Promise<void> {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -15,6 +16,7 @@ async function readStream(
   let data: string[] = [];
   const line = (value: string) => {
     if (!value) {
+      onFrame();
       if (data.length) {
         const text = data.join('\n');
         let parsed: unknown;
@@ -44,6 +46,8 @@ async function readStream(
     else if (field === 'data') data.push(text);
     else if (field === 'id' && !text.includes('\0')) id = text;
   };
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener('abort', cancel, { once: true });
   try {
     while (!signal.aborted) {
       const chunk = await reader.read();
@@ -62,10 +66,33 @@ async function readStream(
         buffer = buffer.slice(index + width);
       }
     }
+    if (signal.aborted) throw signal.reason;
   } finally {
+    signal.removeEventListener('abort', cancel);
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
+}
+
+/** Re-check wall time on visibility changes because background timers may pause. */
+export function streamWatchdog(controller: AbortController, firstFrameMs: number, idleMs: number) {
+  let deadline = Date.now() + firstFrameMs;
+  let timer: ReturnType<typeof setTimeout>;
+  const check = () => {
+    clearTimeout(timer);
+    if (Date.now() >= deadline) {
+      controller.abort(new ApiError({ code: 'event_timeout', message: '事件连接已超时，正在重新连接。' }, 0));
+    } else timer = setTimeout(check, deadline - Date.now());
+  };
+  check();
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', check);
+  return {
+    frame: () => { deadline = Date.now() + idleMs; check(); },
+    stop: () => {
+      clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', check);
+    },
+  };
 }
 
 export async function watchEvents(
@@ -73,16 +100,20 @@ export async function watchEvents(
   signal: AbortSignal,
   onEvent: (event: GatewayEvent) => void,
   onStatus: (status: EventStatus) => void,
+  timing = { firstFrameMs: 20000, idleMs: 45000 },
 ): Promise<void> {
   let lastEventId: string | undefined;
   let failures = 0;
   while (!signal.aborted) {
     let connectedAt = 0;
+    const stream = new AbortController();
+    const streamSignal = AbortSignal.any([signal, stream.signal]);
+    const watchdog = streamWatchdog(stream, timing.firstFrameMs, timing.idleMs);
     onStatus(failures ? 'reconnecting' : 'connecting');
     try {
-      const response = await client.eventResponse(lastEventId, signal);
+      const response = await client.eventResponse(lastEventId, streamSignal);
       connectedAt = Date.now();
-      await readStream(response, signal, (event) => {
+      await readStream(response, streamSignal, (event) => {
         if (event.id !== undefined) lastEventId = event.id || undefined;
         if (event.type === 'stream.ready') onStatus('live');
         if (['resync-required', 'snapshot_required', 'snapshot-required'].includes(event.type)) {
@@ -91,9 +122,9 @@ export async function watchEvents(
           return;
         }
         if (event.type !== 'heartbeat' && event.type !== 'stream.checkpoint') onEvent(event);
-      });
+      }, watchdog.frame);
     } catch (error) {
-      if (signal.aborted || aborted(error)) break;
+      if (signal.aborted || (aborted(error) && !stream.signal.aborted)) break;
       if (error instanceof ApiError && [401, 403].includes(error.status)) {
         onStatus('stopped');
         return;
@@ -110,6 +141,8 @@ export async function watchEvents(
         });
       }
       failures = connectedAt && Date.now() - connectedAt > 30000 ? 1 : failures + 1;
+      onStatus('reconnecting');
+      watchdog.stop();
       try {
         await delay(
           Math.max(
@@ -122,6 +155,9 @@ export async function watchEvents(
         break;
       }
       continue;
+    } finally {
+      watchdog.stop();
+      stream.abort();
     }
     // Even a server that repeatedly closes a successful stream gets backoff.
     failures = Date.now() - connectedAt > 30000 ? 1 : failures + 1;

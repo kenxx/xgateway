@@ -132,6 +132,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -148,6 +164,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -437,6 +457,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -502,12 +526,21 @@
         "additionalProperties": true,
         "properties": {
           "answers": {
-            "items": {},
+            "items": {
+              "type": "string"
+            },
             "type": "array"
           },
           "cached_at": {
-            "format": "date-time",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "checking_disabled": {
             "type": "boolean"
@@ -521,16 +554,33 @@
           "domain": {
             "type": "string"
           },
+          "edns_present": {
+            "type": "boolean"
+          },
           "expires_at": {
-            "format": "date-time",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recursion_desired": {
             "type": "boolean"
           },
           "ttl_remaining_ms": {
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "type": {
             "type": "string"
@@ -539,6 +589,20 @@
             "type": "string"
           }
         },
+        "required": [
+          "domain",
+          "type",
+          "class",
+          "upstream",
+          "answers",
+          "recursion_desired",
+          "checking_disabled",
+          "dnssec_ok",
+          "edns_present",
+          "cached_at",
+          "expires_at",
+          "ttl_remaining_ms"
+        ],
         "type": "object"
       },
       "DnsCaches": {
@@ -563,6 +627,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -579,6 +659,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -717,6 +801,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -733,6 +833,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -897,6 +1001,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -913,6 +1033,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -1324,6 +1448,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -1340,6 +1480,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -1508,6 +1652,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -1524,6 +1684,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -1875,10 +2039,12 @@
         "type": "object"
       },
       "Meta": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "config_generation": {
-            "$ref": "#/components/schemas/Generation"
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
           },
           "control_revision": {
             "$ref": "#/components/schemas/Decimal"
@@ -1931,7 +2097,27 @@
           "name": {
             "type": "string"
           },
+          "payload_from_client_sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "payload_from_client_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payload_to_client_sample": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Decimal"
@@ -1962,6 +2148,9 @@
                 "type": "null"
               }
             ]
+          },
+          "proxy_counters_complete": {
+            "type": "boolean"
           },
           "proxy_sessions_open": {
             "anyOf": [
@@ -2100,6 +2289,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -2116,6 +2321,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -2288,6 +2497,66 @@
         ],
         "type": "object"
       },
+      "PageEnvelope": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {},
+            "type": "array"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
+          "meta"
+        ],
+        "type": "object"
+      },
       "Provider": {
         "additionalProperties": true,
         "properties": {
@@ -2451,6 +2720,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -2467,6 +2752,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -2569,7 +2858,7 @@
         "type": "object"
       },
       "RuleCounters": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "dataplane_l3_bytes_total": {
             "anyOf": [
@@ -2592,10 +2881,24 @@
             ]
           },
           "dataplane_sample_l3_bytes": {
-            "$ref": "#/components/schemas/Decimal"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dataplane_sample_packets": {
-            "$ref": "#/components/schemas/Decimal"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dns_decisions_complete": {
             "anyOf": [
@@ -2648,9 +2951,49 @@
             ]
           },
           "flow_observations_sample_created": {
-            "$ref": "#/components/schemas/Decimal"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proxy_counters_complete": {
+            "type": "boolean"
+          },
+          "proxy_counters_unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proxy_payload_from_client_sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "proxy_payload_from_client_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proxy_payload_to_client_sample": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Decimal"
@@ -2670,7 +3013,27 @@
               }
             ]
           },
+          "proxy_sessions_closed_sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proxy_sessions_closed_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proxy_sessions_created_sample": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Decimal"
@@ -2712,6 +3075,17 @@
             ]
           }
         },
+        "required": [
+          "dataplane_packets_total",
+          "dataplane_l3_bytes_total",
+          "flow_observations_created_total",
+          "proxy_sessions_created_total",
+          "proxy_sessions_closed_total",
+          "dns_decisions_total",
+          "proxy_payload_from_client_total",
+          "proxy_payload_to_client_total",
+          "proxy_sessions_open"
+        ],
         "type": "object"
       },
       "Rules": {
@@ -2736,6 +3110,22 @@
               }
             ]
           },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pools": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
           },
@@ -2752,6 +3142,10 @@
           }
         },
         "required": [
+          "items",
+          "next_cursor",
+          "total",
+          "snapshot",
           "meta"
         ],
         "type": "object"
@@ -2777,7 +3171,7 @@
         "type": "object"
       },
       "Snapshot": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "captured_count": {
             "minimum": 0,

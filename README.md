@@ -293,11 +293,15 @@ python3 scripts/kernel-vm.py --daemon target/release/xgatewayd
 - 数据面和 API/metrics 监听仅支持 IPv4，可服务多个互不重叠的 LAN；不兼容 Clash API，也不提供配置上传/编辑接口。Web 配置页用于审阅并提交服务器文件变更。
 - 非本机 IPv4 分片当前丢弃，防止无法解析端口的分片绕过分流；需要关注路径 MTU。
 - 规则、节点、组、DNS、各 LAN 的 DHCP 与 API token 可热更新。LAN 增删/名称/接口/地址、WAN 接口、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan、metrics-auth 和 ui-directory 变化需要停机重配。
+- 同名 LAN 被删除后重建，若 ifindex 改变，宿主 reconcile 返回 `restart_required`，需要重启 daemon 重新绑定 socket。清理不会修改同名新接口的地址或 sysctl。
 - 同一个 IP 被不同域名解析时使用最近一次域名并累计冲突；共享 CDN 地址仍有设计稿所述限制。
 - 代理连接不能跨 daemon 重启继续传输；持续 TCP 保护保证旧包安全，客户端需要重连。UDP 终止允许下一数据报建立新 association，不是永久封禁。
 - TCP 保护容量为 65,536；容量不足时管理终止失败，超过 `group-drain-max` 的强制排空延后，保留旧 listener/组号。完整扫描或保护尚未确认时同样延后，不提前释放有引用的资源。
 - FLOW 数量是可淘汰缓存的观测，不是全网活动连接数；未能证明的规则/节点归属和不完整计数显示 null。历史元数据有引用保留期及预算，达到配额会拒绝新提交。
 - 数据面统计覆盖进入分流计数路径的 LAN 包，字节为 IPv4 total length；DHCP、本机管理、53 劫持和保护 hook 提前丢弃的包不计入。FLOW 插入计数可因 LRU 重建重复增加。
+- DNS 单次业务查询总预算固定 10 秒，bootstrap、后续上游、TCP 回退和池重连共用；诊断为 5 秒。HTTP、证书和 DNS 内容错误不会误计为 SS 节点故障。
+- 统计保留活动/历史会话引用的计数，以及最多 4096 条无引用明细（写入批次间最多额外 256 条）。压缩后节点/规则累计值显示 null 并提供 sample 与完整性标记，全局累计及活动数保持准确。Prometheus 名称累计独立保留最多 8192 个 group/node 名称，已收录名称不因明细压缩丢失；超出名称归属计入 overflow，并标记不完整。overflow 字节按归属计数，group 和 node 同时溢出时会重复计入，不能当作实际业务字节。
+- Prometheus 用 `xgateway_map_sample_complete{map="flows"|"stats"}` 标明采样完整性；不完整 FLOW 只输出 `xgateway_flow_sample_*`，不输出貌似完整的 `xgateway_flows`。
 
 ## 目录
 

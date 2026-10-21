@@ -3,8 +3,10 @@ use super::{
     App,
     routing::{metrics_router, router},
 };
+use crate::resources::{self, Budgeted, FdClass};
 use axum::{Router, body::Body};
 use std::{
+    net::SocketAddr,
     path::Path,
     pin::Pin,
     sync::atomic::Ordering,
@@ -121,15 +123,23 @@ async fn finish_connections(connections: &mut JoinSet<()>) {
         while connections.join_next().await.is_some() {}
     }
 }
+/// Reserve before binding so unpublished/replacement listeners share the
+/// process budget and keep their reservation until their socket closes.
+pub async fn bind_tcp(address: SocketAddr) -> anyhow::Result<Budgeted<TcpListener>> {
+    let permit = resources::global().try_acquire(FdClass::Control, 1)?;
+    let listener = TcpListener::bind(address).await?;
+    Ok(Budgeted::new(listener, permit))
+}
+
 pub async fn serve_tcp(
-    listener: TcpListener,
+    listener: Budgeted<TcpListener>,
     app: App,
     shutdown_rx: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     serve_tcp_router(listener, app.clone(), router(app, false), shutdown_rx).await
 }
 pub async fn serve_metrics(
-    listener: TcpListener,
+    listener: Budgeted<TcpListener>,
     app: App,
     authenticated: bool,
     shutdown_rx: watch::Receiver<bool>,
@@ -143,7 +153,7 @@ pub async fn serve_metrics(
     .await
 }
 async fn serve_tcp_router(
-    listener: TcpListener,
+    listener: Budgeted<TcpListener>,
     app: App,
     router: Router,
     mut shutdown_rx: watch::Receiver<bool>,
@@ -153,8 +163,12 @@ async fn serve_tcp_router(
         tokio::select! {
             changed=shutdown_rx.changed()=>{if changed.is_err()||*shutdown_rx.borrow(){break;}},
             result=connections.join_next(),if !connections.is_empty()=>{let _=result;},
-            accepted=listener.accept(),if connections.len()<128=>{
-                let(socket,_)=accepted?;socket.set_nodelay(true)?;
+            accepted=resources::accept_tcp(&listener,FdClass::Control,1),if connections.len()<128=>{
+                let(socket,_,_)=accepted?;
+                if let Err(error)=socket.set_nodelay(true){
+                    tracing::debug!(%error,"discard management socket after TCP setup error");
+                    continue;
+                }
                 connections.spawn(connection(socket,router.clone(),shutdown_rx.clone()));
             }
         }
@@ -163,7 +177,7 @@ async fn serve_tcp_router(
     finish_connections(&mut connections).await;
     Ok(())
 }
-pub fn bind_unix(path: &Path) -> anyhow::Result<UnixListener> {
+pub fn bind_unix(path: &Path) -> anyhow::Result<Budgeted<UnixListener>> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::UnixStream;
     anyhow::ensure!(
@@ -176,7 +190,9 @@ pub fn bind_unix(path: &Path) -> anyhow::Result<UnixListener> {
             "UDS path is not an owned socket"
         );
         // Only ECONNREFUSED proves a stale socket. A live or inaccessible owner is preserved.
-        match UnixStream::connect(path) {
+        let check_permit = resources::global().try_acquire(FdClass::Control, 1)?;
+        let check = UnixStream::connect(path).map(|socket| Budgeted::new(socket, check_permit));
+        match check {
             Ok(_) => anyhow::bail!("Unix management socket is already active"),
             Err(error) if error.raw_os_error() == Some(libc::ECONNREFUSED) => {}
             Err(error) => return Err(error.into()),
@@ -191,13 +207,14 @@ pub fn bind_unix(path: &Path) -> anyhow::Result<UnixListener> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let listener = UnixListener::bind(path)?;
+    let permit = resources::global().try_acquire(FdClass::Control, 1)?;
+    let listener = Budgeted::new(UnixListener::bind(path)?, permit);
     // Filesystem socket ownership is established before callers start serving.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
 }
 pub async fn serve_unix(
-    listener: UnixListener,
+    listener: Budgeted<UnixListener>,
     app: App,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
@@ -206,9 +223,13 @@ pub async fn serve_unix(
         tokio::select! {
             changed=shutdown_rx.changed()=>{if changed.is_err()||*shutdown_rx.borrow(){break;}},
             result=connections.join_next(),if !connections.is_empty()=>{let _=result;},
-            accepted=listener.accept(),if connections.len()<128=>{
+            accepted=resources::accept_unix(&listener,FdClass::Control),if connections.len()<128=>{
                 let(socket,_)=accepted?;
-                if super::super::auth::unix_identity(socket.peer_cred()?.uid()).is_none(){continue;}
+                let credentials=match socket.peer_cred(){
+                    Ok(credentials)=>credentials,
+                    Err(error)=>{tracing::debug!(%error,"discard Unix management socket without credentials");continue;}
+                };
+                if super::super::auth::unix_identity(credentials.uid()).is_none(){continue;}
                 connections.spawn(connection(socket,router(app.clone(),true),shutdown_rx.clone()));
             }
         }

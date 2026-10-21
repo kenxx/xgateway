@@ -1,13 +1,17 @@
 use super::{
     DnsEndpoint, DnsProtocol,
+    failure::{DnsFailure, classify, ensure_budget, within_deadline},
     stream::{BoxDnsIo, DnsStreamPool},
 };
-use crate::config::DnsUpstream;
+use crate::{
+    config::DnsUpstream,
+    resources::{self, Budgeted, FdClass},
+};
 use anyhow::{Context, Result, bail};
 use std::{future::Future, net::SocketAddr, pin::Pin, time::Duration};
 use tokio::{
     net::{TcpStream, UdpSocket},
-    time::timeout,
+    time::Instant,
 };
 
 pub type ExchangeFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
@@ -81,6 +85,33 @@ pub trait DnsTransport: Send + Sync {
             )
             .await
         })
+    }
+    /// Absolute query budget; the default also bounds older/custom transports.
+    fn exchange_server_until<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        downstream_tcp: bool,
+        deadline: Instant,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(within_deadline(
+            deadline,
+            self.exchange_server(server, upstream, request, downstream_tcp),
+        ))
+    }
+    fn exchange_server_preview_until<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        downstream_tcp: bool,
+        deadline: Instant,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(within_deadline(
+            deadline,
+            self.exchange_server_preview(server, upstream, request, downstream_tcp),
+        ))
     }
 }
 
@@ -162,7 +193,7 @@ impl DirectDnsTransport {
         upstream: &DnsUpstream,
         request: Vec<u8>,
         downstream_tcp: bool,
-        deadline: Duration,
+        deadline: Instant,
     ) -> Result<Vec<u8>> {
         if upstream.via != "DIRECT" {
             bail!(
@@ -173,32 +204,38 @@ impl DirectDnsTransport {
         let server = effective_endpoint(server, downstream_tcp);
         let targets = destinations(&server, upstream)?;
         let mut last = anyhow::anyhow!("DNS upstream has no addresses");
-        // Each explicit bootstrap address gets a bounded attempt, like servers.
+        // All addresses share the caller's deadline. A per-attempt cap still
+        // allows a quick retry when the query has budget left.
         for target in targets {
+            ensure_budget(deadline)?;
             let DnsDestination::Socket(address) = target else {
                 unreachable!("DIRECT destination is numeric")
             };
-            let result = timeout(deadline, async {
+            let result = within_deadline(deadline.min(Instant::now() + self.timeout), async {
                 if server.protocol == DnsProtocol::Udp {
-                    exchange_udp(address, &request).await
+                    exchange_udp(address, &request)
+                        .await
+                        .map_err(|error| classify(error, DnsFailure::UpstreamIo))
                 } else {
                     let key = format!("DIRECT|{server:?}|{address}");
                     self.streams
                         .exchange(key, &server, request.clone(), async {
-                            Ok(Box::new(
-                                TcpStream::connect(address)
-                                    .await
-                                    .context("connect DNS upstream")?,
-                            ) as BoxDnsIo)
+                            // Ownership stays below TLS/HTTP and travels into the
+                            // idle pool or HTTP connection driver with the socket.
+                            let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
+                            let stream = TcpStream::connect(address)
+                                .await
+                                .context("connect DNS upstream")
+                                .context(DnsFailure::UpstreamIo)?;
+                            Ok(Box::new(Budgeted::new(stream, permit)) as BoxDnsIo)
                         })
                         .await
                 }
             })
-            .await
-            .context("DNS upstream timed out")
-            .and_then(|result| result);
+            .await;
             match result {
                 Ok(answer) => return Ok(answer),
+                Err(error) if resources::is_local_resource_error(&error) => return Err(error),
                 Err(error) => last = error,
             }
         }
@@ -219,7 +256,7 @@ impl DnsTransport for DirectDnsTransport {
                 &legacy_upstream(via),
                 request,
                 tcp,
-                self.timeout,
+                Instant::now() + self.timeout,
             )
             .await
         })
@@ -231,7 +268,13 @@ impl DnsTransport for DirectDnsTransport {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a> {
-        Box::pin(self.exchange_endpoint(server, upstream, request, tcp, self.timeout))
+        Box::pin(self.exchange_endpoint(
+            server,
+            upstream,
+            request,
+            tcp,
+            Instant::now() + self.timeout,
+        ))
     }
     fn exchange_server_preview<'a>(
         &'a self,
@@ -240,16 +283,38 @@ impl DnsTransport for DirectDnsTransport {
         request: Vec<u8>,
         tcp: bool,
     ) -> ExchangeFuture<'a> {
-        Box::pin(self.exchange_endpoint(server, upstream, request, tcp, self.timeout))
+        self.exchange_server(server, upstream, request, tcp)
+    }
+    fn exchange_server_until<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+        deadline: Instant,
+    ) -> ExchangeFuture<'a> {
+        Box::pin(self.exchange_endpoint(server, upstream, request, tcp, deadline))
+    }
+    fn exchange_server_preview_until<'a>(
+        &'a self,
+        server: &'a DnsEndpoint,
+        upstream: &'a DnsUpstream,
+        request: Vec<u8>,
+        tcp: bool,
+        deadline: Instant,
+    ) -> ExchangeFuture<'a> {
+        self.exchange_server_until(server, upstream, request, tcp, deadline)
     }
 }
 async fn exchange_udp(server: SocketAddr, request: &[u8]) -> Result<Vec<u8>> {
+    let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
     let socket = UdpSocket::bind(if server.is_ipv4() {
         "0.0.0.0:0"
     } else {
         "[::]:0"
     })
     .await?;
+    let socket = Budgeted::new(socket, permit);
     socket.connect(server).await?;
     socket.send(request).await?;
     let mut answer = vec![0; 65_535];
@@ -257,6 +322,8 @@ async fn exchange_udp(server: SocketAddr, request: &[u8]) -> Result<Vec<u8>> {
         let length = socket.recv(&mut answer).await?;
         if length >= 12 && request.len() >= 2 && answer[..2] == request[..2] {
             answer.truncate(length);
+            let expected = hickory_proto::op::Message::from_vec(request)?;
+            super::decode_upstream(&answer, &expected)?;
             return Ok(answer);
         }
     }

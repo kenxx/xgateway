@@ -1,11 +1,15 @@
 //! Flow cache and live-session identity, with bounded kernel batch scans.
-use super::{Bpf, Cleanup, MapSample, sampling::bounded_sample, schema::map_data};
+use super::{
+    Bpf, Cleanup, MapSample,
+    batch::{MapBatches, scan_budget},
+    sampling::bounded_sample,
+    schema::map_data,
+};
 use anyhow::{Context, Result, ensure};
-use aya::maps::{HashMap, MapData};
-use std::os::fd::{AsFd, AsRawFd};
+use aya::maps::HashMap;
 use xgateway_common::{
-    CONTROL_EVICT, CONTROL_INVALIDATE, CONTROL_REGISTER, CONTROL_UNREGISTER, FlowCommand,
-    FlowEntry, FlowKey,
+    CONTROL_EVICT, CONTROL_EXPIRE, CONTROL_INVALIDATE, CONTROL_REGISTER, CONTROL_UNREGISTER,
+    FlowCommand, FlowEntry, FlowKey,
 };
 
 impl Bpf {
@@ -29,14 +33,10 @@ impl Bpf {
         Ok(false)
     }
 
-    fn flow_batches(&self) -> Result<FlowBatches<'_>> {
-        Ok(FlowBatches {
-            map: map_data(self.ebpf.map("FLOW").context("FLOW map missing")?)?,
-            cursor: 0,
-            started: false,
-            done: false,
-            rows: std::collections::VecDeque::new(),
-        })
+    fn flow_batches(&self) -> Result<MapBatches<'_, FlowEntry>> {
+        Ok(MapBatches::new(map_data(
+            self.ebpf.map("FLOW").context("FLOW map missing")?,
+        )?))
     }
 
     /// Forced drain expiry invalidates old flow targets before a group ID can be
@@ -61,19 +61,19 @@ impl Bpf {
             dns: self.expire_dns(now_ns)?,
             flows: 0,
         };
-        let expired: Vec<_> = self
-            .flows()?
-            .into_iter()
-            .filter(|(key, value)| value.expired(key.proto, now_ns, tcp_idle_ns, udp_idle_ns))
-            .collect();
+        let expired: Vec<_> = scan_budget(
+            map_data(self.ebpf.map("FLOW").context("FLOW map missing")?)?,
+            &mut self.flow_cleanup_cursor,
+            1024,
+        )?
+        .into_iter()
+        .filter(|(key, value)| {
+            value.cookie != 0 && value.expired(key.proto, now_ns, tcp_idle_ns, udp_idle_ns)
+        })
+        .take(128)
+        .collect();
         for (key, old) in expired {
-            // Kernel CAS protects against a new incarnation; refreshed cookies
-            // retain the same identity, so recheck timestamp before invalidating.
-            if self
-                .flow_identity(key)?
-                .is_some_and(|current| current == old)
-                && self.evict_flow_cache(key, old.cookie)?
-            {
+            if self.expire_flow_cache(key, old, now_ns, tcp_idle_ns, udp_idle_ns)? {
                 // Expiring an observation does not release live session proof.
                 result.flows += 1;
             }
@@ -139,6 +139,30 @@ impl Bpf {
         Ok(status == 0)
     }
 
+    /// Compare both incarnation and the sampled deadline in the packet lock.
+    pub fn expire_flow_cache(
+        &mut self,
+        key: FlowKey,
+        expected: FlowEntry,
+        now_ns: u64,
+        tcp_idle_ns: u64,
+        udp_idle_ns: u64,
+    ) -> Result<bool> {
+        let status = self.command(FlowCommand {
+            key,
+            cookie: expected.cookie,
+            owner: self.owner,
+            operation: CONTROL_EXPIRE,
+            expected_last_seen_ns: expected.last_seen_ns,
+            now_ns,
+            tcp_idle_ns,
+            udp_idle_ns,
+            ..FlowCommand::default()
+        })?;
+        ensure!(status <= 1, "flow expiry rejected: {status}");
+        Ok(status == 0)
+    }
+
     pub fn invalidate_flow(&mut self, key: FlowKey, cookie: u64) -> Result<bool> {
         ensure!(cookie != 0, "zero flow incarnation");
         let status = self.command(FlowCommand {
@@ -159,88 +183,5 @@ impl Bpf {
     /// atomic map image; deleted GET_NEXT_KEY cursors may restart iteration.
     pub fn bounded_flows(&self, limit: usize) -> Result<MapSample<(FlowKey, FlowEntry)>> {
         bounded_sample(self.flow_batches()?, limit, |(_, value)| value.cookie != 0)
-    }
-}
-
-/// Hash batch cursors are bucket positions, not the last key. Concurrent LRU
-/// eviction cannot restart a scan at its first key and stall the control plane.
-struct FlowBatches<'a> {
-    map: &'a MapData,
-    cursor: u64,
-    started: bool,
-    done: bool,
-    rows: std::collections::VecDeque<(FlowKey, FlowEntry)>,
-}
-impl Iterator for FlowBatches<'_> {
-    type Item = Result<(FlowKey, FlowEntry)>;
-    fn next(&mut self) -> Option<Self::Item> {
-        if let Some(row) = self.rows.pop_front() {
-            return Some(Ok(row));
-        }
-        if self.done {
-            return None;
-        }
-        #[repr(C)]
-        struct Batch {
-            in_batch: u64,
-            out_batch: u64,
-            keys: u64,
-            values: u64,
-            count: u32,
-            map_fd: u32,
-            elem_flags: u64,
-            flags: u64,
-        }
-        let mut keys = vec![FlowKey::default(); 256];
-        let mut values = vec![FlowEntry::default(); 256];
-        loop {
-            let mut output = 0u64;
-            let mut attr = Batch {
-                in_batch: if self.started {
-                    (&self.cursor as *const u64) as u64
-                } else {
-                    0
-                },
-                out_batch: (&mut output as *mut u64) as u64,
-                keys: keys.as_mut_ptr() as u64,
-                values: values.as_mut_ptr() as u64,
-                count: keys.len() as u32,
-                map_fd: self.map.fd().as_fd().as_raw_fd() as u32,
-                elem_flags: 0,
-                flags: 0,
-            };
-            let result = unsafe {
-                libc::syscall(
-                    libc::SYS_bpf,
-                    24u32,
-                    &mut attr as *mut Batch,
-                    std::mem::size_of::<Batch>(),
-                )
-            };
-            let error = std::io::Error::last_os_error();
-            if result != 0 && error.raw_os_error() == Some(libc::ENOSPC) && keys.len() < 262_144 {
-                // A bucket must fit in one batch; grow for a pathological collision.
-                keys.resize(keys.len() * 2, FlowKey::default());
-                values.resize(keys.len(), FlowEntry::default());
-                continue;
-            }
-            if result != 0 && error.raw_os_error() != Some(libc::ENOENT) {
-                self.done = true;
-                return Some(Err(error).context("bounded FLOW batch lookup"));
-            }
-            self.done = result != 0;
-            self.cursor = output;
-            self.started = true;
-            let count = (attr.count as usize).min(keys.len());
-            for index in 0..count {
-                self.rows.push_back((keys[index], values[index]));
-            }
-            if let Some(row) = self.rows.pop_front() {
-                return Some(Ok(row));
-            }
-            // A successful empty batch without progress would otherwise loop.
-            self.done = true;
-            return None;
-        }
     }
 }

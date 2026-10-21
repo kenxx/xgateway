@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use xgateway::bpf::Bpf;
+use xgateway::{bpf::Bpf, resources};
 use xgateway_common::{
     BLOCK_QUIC, CidrEntry, CidrPrefix, Config, DIRECT, DnsEntry, FIN_TIMEOUT_NS, FlowKey,
     GUARD_CLOSED, REJECT, ipv4_key,

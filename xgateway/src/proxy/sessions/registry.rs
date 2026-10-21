@@ -1,8 +1,8 @@
 //! Registration, tuple ownership, drain freezes, and cumulative accounting.
 use super::{
     AttributedSessionCountersSnapshot, CounterKey, Counters, Entry, FlowControl, FlowIdentity,
-    Lifecycle, SessionAttribution, SessionCountersSnapshot, SessionOwner, SessionProtocol,
-    SessionRegistry, SessionState, Tuple, now_ms,
+    Lifecycle, NamedSessionCountersSnapshot, SessionAttribution, SessionCountersSnapshot,
+    SessionOwner, SessionProtocol, SessionRegistry, SessionState, Tuple, now_ms,
 };
 #[cfg(test)]
 use crate::config::NodeConfig;
@@ -42,6 +42,8 @@ impl SessionRegistry {
             tcp_open: AtomicU64::new(0),
             udp_open: AtomicU64::new(0),
             attributed_counters: Mutex::default(),
+            named_counters: Mutex::default(),
+            name_overflow: Arc::default(),
             counters: Counters::default(),
         })
     }
@@ -64,9 +66,10 @@ impl SessionRegistry {
     }
 
     pub fn attributed_counters(&self) -> Vec<AttributedSessionCountersSnapshot> {
-        self.attributed_counters
-            .lock()
-            .unwrap()
+        let mut history = self.attributed_counters.lock().unwrap();
+        history.compact();
+        history
+            .entries
             .iter()
             .map(|(key, counters)| AttributedSessionCountersSnapshot {
                 config_generation: key.generation,
@@ -77,6 +80,49 @@ impl SessionRegistry {
                 counters: counters.snapshot(),
             })
             .collect()
+    }
+
+    /// Open counts remain exact because referenced counters are never evicted.
+    /// Cumulative per-definition totals become partial after retired detail
+    /// has been compacted; process totals from `counters()` remain exact.
+    pub fn attributed_counters_complete(&self) -> bool {
+        self.attributed_counter_evictions() == 0
+    }
+
+    pub fn attributed_counter_evictions(&self) -> u64 {
+        self.attributed_counters.lock().unwrap().evicted
+    }
+
+    /// Compatibility name totals have their own fixed budget. Existing names
+    /// keep exact lifetime totals through definition-history compaction.
+    /// New names beyond the budget go to an explicit unattributed counter.
+    pub(super) fn named_counter(&self, kind: &'static str, name: &str) -> Arc<Counters> {
+        let mut names = self.named_counters.lock().unwrap();
+        let key = (kind, name.to_owned());
+        if let Some(counters) = names.get(&key) {
+            return counters.clone();
+        }
+        if names.len() >= 8192 {
+            return self.name_overflow.clone();
+        }
+        names.entry(key).or_default().clone()
+    }
+
+    pub fn named_counters(&self) -> Vec<NamedSessionCountersSnapshot> {
+        self.named_counters
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|((kind, name), counters)| NamedSessionCountersSnapshot {
+                kind,
+                name: name.clone(),
+                counters: counters.snapshot(),
+            })
+            .collect()
+    }
+
+    pub fn name_overflow(&self) -> SessionCountersSnapshot {
+        self.name_overflow.snapshot()
     }
 
     /// Serialize a drain freeze with registration and tuple supersession.
@@ -279,10 +325,15 @@ impl SessionRegistry {
             .attributed_counters
             .lock()
             .unwrap()
-            .entry(counter_key)
-            .or_default()
-            .clone();
+            .counter(counter_key);
         attributed_counters.created.fetch_add(1, Ordering::Relaxed);
+        let named_counters = [
+            self.named_counter("group", group),
+            self.named_counter("node", member.name()),
+        ];
+        for counters in &named_counters {
+            counters.created.fetch_add(1, Ordering::Relaxed);
+        }
         let now = now_ms();
         let entry = Arc::new(Entry {
             id: id.clone(),
@@ -298,6 +349,7 @@ impl SessionRegistry {
             upload: AtomicU64::new(0),
             download: AtomicU64::new(0),
             attributed_counters,
+            named_counters,
             lifecycle: Mutex::new(Lifecycle {
                 state: SessionState::Connecting,
                 closed: None,

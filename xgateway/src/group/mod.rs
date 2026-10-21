@@ -7,7 +7,7 @@ use std::{
     net::Ipv4Addr,
     pin::Pin,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, bail};
@@ -20,6 +20,8 @@ use crate::{
 };
 
 const RING_REPLICAS: usize = 128;
+const RECOVERY_PROBE_URL: &str = "http://www.gstatic.com/generate_204";
+const RECOVERY_PROBE_INTERVAL: Duration = Duration::from_secs(300);
 
 /// The terminal result of resolving a group, including its nested groups.
 /// Builtins are decisions, rather than synthetic Shadowsocks node definitions.
@@ -114,6 +116,88 @@ pub struct NodeHealth {
     pub last_error: Option<String>,
 }
 
+/// Monotonic evidence captured alongside the choice and target health.
+#[derive(Clone, Copy, Debug)]
+pub struct AutoTiming {
+    pub switched_at: Instant,
+    pub observed_at: Instant,
+    pub minimum_dwell: Duration,
+}
+
+#[derive(Clone, Debug)]
+pub struct SelectionObservation {
+    pub selected: Option<String>,
+    pub source: &'static str,
+    pub timing: AutoTiming,
+}
+
+pub struct GroupObservations {
+    pub selections: HashMap<String, SelectionObservation>,
+    pub health: HashMap<String, (NodeHealth, SystemTime)>,
+}
+
+pub(crate) struct AutoCandidate<'a> {
+    pub member: &'a str,
+    pub rejected: bool,
+    pub latency: Duration,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutoChoiceError {
+    Unavailable,
+    MissingTiming,
+}
+
+/// Both live routing and previews apply this decision to immutable candidates.
+/// Only the caller that opens a connection commits the resulting member.
+pub(crate) fn auto_choice(
+    candidates: &[AutoCandidate<'_>],
+    selected: Option<&str>,
+    timing: Option<AutoTiming>,
+    tolerance: Duration,
+) -> std::result::Result<usize, AutoChoiceError> {
+    let best = candidates
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, candidate)| (candidate.rejected, candidate.latency))
+        .map(|(index, _)| index)
+        .ok_or(AutoChoiceError::Unavailable)?;
+    let Some(current) = selected.and_then(|selected| {
+        candidates
+            .iter()
+            .position(|candidate| candidate.member == selected)
+    }) else {
+        return Ok(best);
+    };
+    if current == best {
+        return Ok(current);
+    }
+    let current_candidate = &candidates[current];
+    let best_candidate = &candidates[best];
+    // REJECT is a last resort; recovering a real transport bypasses dwell.
+    if current_candidate.rejected && !best_candidate.rejected {
+        return Ok(best);
+    }
+    if current_candidate.rejected != best_candidate.rejected
+        || current_candidate
+            .latency
+            .saturating_sub(best_candidate.latency)
+            <= tolerance
+    {
+        return Ok(current);
+    }
+    let timing = timing.ok_or(AutoChoiceError::MissingTiming)?;
+    if timing
+        .observed_at
+        .saturating_duration_since(timing.switched_at)
+        >= timing.minimum_dwell
+    {
+        Ok(best)
+    } else {
+        Ok(current)
+    }
+}
+
 #[derive(Clone)]
 struct HealthState {
     value: NodeHealth,
@@ -164,7 +248,9 @@ struct Inner {
 /// A reusable, thread-safe selector. Reload changes only future selections.
 pub struct GroupManager {
     inner: Mutex<Inner>,
+    #[cfg(test)]
     reload_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
     store: Option<Store>,
     options: HealthOptions,
 }
@@ -180,7 +266,9 @@ impl GroupManager {
             .clone();
         Self {
             inner: Mutex::new(inner),
+            #[cfg(test)]
             reload_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
             store: None,
             options: self.options.clone(),
         }
@@ -198,7 +286,9 @@ impl GroupManager {
         validate_options(&options)?;
         Ok(Self {
             inner: Mutex::new(build_inner(groups, nodes, &HashMap::new(), Instant::now())?),
+            #[cfg(test)]
             reload_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
             store: None,
             options,
         })
@@ -221,12 +311,13 @@ impl GroupManager {
         validate_options(&options)?;
         let persisted = store.load_selections().await?;
         let inner = build_inner(groups, nodes, &persisted, Instant::now())?;
-        store
-            .replace_selections(select_choices(&inner), unix_seconds())
-            .await?;
+        // Startup may still fail or recover a different frozen configuration.
+        // Only a successful configuration publication may remove stale rows.
         Ok(Self {
             inner: Mutex::new(inner),
+            #[cfg(test)]
             reload_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
             store: Some(store),
             options,
         })
@@ -288,6 +379,8 @@ impl GroupManager {
     }
 
     /// A valid explicit API override survives changes to the YAML default.
+    /// The daemon publishes prepared snapshots through its control transaction.
+    #[cfg(test)]
     pub async fn reload(&self, groups: &[GroupConfig], nodes: &[NodeConfig]) -> Result<()> {
         let _reload = self.reload_lock.lock().await;
         let now = Instant::now();
@@ -345,14 +438,17 @@ impl GroupManager {
         preserve_direct_health(&current, &mut replacement, true);
         Ok(Self {
             inner: Mutex::new(replacement),
+            #[cfg(test)]
             reload_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
             store: self.store.clone(),
             options: self.options.clone(),
         })
     }
 
-    /// Persist a prepared snapshot only after the runtime has successfully
-    /// prepared its listeners and map update. The batch is one transaction.
+    /// Legacy persistence fixture. Production selection writes belong to the
+    /// control publication transaction, including stale override cleanup.
+    #[cfg(test)]
     pub async fn persist_choices(&self) -> Result<()> {
         let choices = {
             let inner = self.inner.lock().expect("group state mutex poisoned");
@@ -441,6 +537,54 @@ impl GroupManager {
             .collect()
     }
 
+    /// Capture selection, dwell evidence and health atomically for previews.
+    pub fn observation_snapshot(&self) -> GroupObservations {
+        self.observation_snapshot_at(None)
+    }
+
+    fn observation_snapshot_at(&self, now: Option<Instant>) -> GroupObservations {
+        let inner = self.inner.lock().expect("group state mutex poisoned");
+        let now = now.unwrap_or_else(Instant::now);
+        let wall = SystemTime::now();
+        GroupObservations {
+            selections: inner
+                .group_states
+                .iter()
+                .map(|(name, state)| {
+                    (
+                        name.clone(),
+                        SelectionObservation {
+                            selected: state.selected.clone(),
+                            source: if state.explicit_override {
+                                "api"
+                            } else {
+                                "default"
+                            },
+                            timing: AutoTiming {
+                                switched_at: state.switched_at,
+                                observed_at: now,
+                                minimum_dwell: self.options.minimum_dwell,
+                            },
+                        },
+                    )
+                })
+                .collect(),
+            health: inner
+                .health
+                .iter()
+                .map(|(name, state)| {
+                    (
+                        name.clone(),
+                        (
+                            state.value.clone(),
+                            wall + state.next_probe.saturating_duration_since(now),
+                        ),
+                    )
+                })
+                .collect(),
+        }
+    }
+
     pub fn explicit_choices(&self) -> HashMap<String, String> {
         select_choices(&self.inner.lock().expect("group state mutex poisoned"))
     }
@@ -469,7 +613,7 @@ impl GroupManager {
             .into_iter()
             .map(|name| {
                 let url = inner.schedules.get(&name).map_or_else(
-                    || "http://www.gstatic.com/generate_204".to_owned(),
+                    || RECOVERY_PROBE_URL.to_owned(),
                     |schedule| schedule.url.clone(),
                 );
                 (
@@ -492,7 +636,7 @@ impl GroupManager {
         let inner = self.inner.lock().expect("group state mutex poisoned");
         let target = probe_target(&inner, name).context("unknown or unprobeable target")?;
         let url = inner.schedules.get(name).map_or_else(
-            || "http://www.gstatic.com/generate_204".to_owned(),
+            || RECOVERY_PROBE_URL.to_owned(),
             |schedule| schedule.url.clone(),
         );
         Ok((target, url))
@@ -604,18 +748,34 @@ impl GroupManager {
     fn due_targets(&self, now: Instant) -> Vec<(ResolvedTarget, String)> {
         let mut inner = self.inner.lock().expect("group state mutex poisoned");
         let mut due = Vec::new();
-        let schedules = inner.schedules.clone();
-        for (name, schedule) in schedules {
-            if let Some(health) = inner.health.get_mut(&name)
-                && !health.in_flight
-                && health.next_probe <= now
-            {
-                health.in_flight = true;
-                due.push((
-                    probe_target(&inner, &name).expect("validated probe target"),
-                    schedule.url,
-                ));
-            }
+        let ready: Vec<_> = inner
+            .health
+            .iter()
+            .filter(|(name, health)| {
+                // Select groups never change member automatically, but a
+                // tripped member still needs an executor for its recovery.
+                (inner.schedules.contains_key(*name) || !health.value.available)
+                    && !health.in_flight
+                    && health.next_probe <= now
+            })
+            .map(|(name, _)| {
+                let url = inner
+                    .schedules
+                    .get(name)
+                    .map_or(RECOVERY_PROBE_URL, |s| &s.url);
+                (name.clone(), url.to_owned())
+            })
+            .collect();
+        for (name, url) in ready {
+            inner
+                .health
+                .get_mut(&name)
+                .expect("known health state")
+                .in_flight = true;
+            due.push((
+                probe_target(&inner, &name).expect("validated probe target"),
+                url,
+            ));
         }
         due
     }
@@ -624,7 +784,7 @@ impl GroupManager {
         let interval = inner
             .schedules
             .get(node)
-            .map_or(Duration::from_secs(300), |s| s.interval);
+            .map_or(RECOVERY_PROBE_INTERVAL, |s| s.interval);
         if let Some(state) = inner.health.get_mut(node) {
             state.value.consecutive_failures = state.value.consecutive_failures.saturating_add(1);
             state.value.last_checked_at = Some(SystemTime::now());
@@ -654,7 +814,7 @@ impl GroupManager {
         let interval = inner
             .schedules
             .get(node)
-            .map_or(Duration::from_secs(300), |s| s.interval);
+            .map_or(RECOVERY_PROBE_INTERVAL, |s| s.interval);
         if let Some(state) = inner.health.get_mut(node) {
             state.in_flight = false;
             state.next_probe = now + interval;
@@ -669,6 +829,9 @@ impl GroupManager {
                     state.value.last_error = None;
                 }
             }
+            // Local admission/resource failure says nothing about the remote
+            // target. Keep its previous health and retry on the normal schedule.
+            Err(error) if crate::resources::is_local_resource_error(&error) => {}
             Err(_) => self.failure_at(inner, node, now),
         }
     }
@@ -897,9 +1060,10 @@ fn select_choices(inner: &Inner) -> HashMap<String, String> {
         .collect()
 }
 
+#[cfg(test)]
 fn unix_seconds() -> i64 {
     SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+        .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
         .min(i64::MAX as u64) as i64
@@ -1092,33 +1256,27 @@ fn resolve_uncached(
                     candidates.push((member, rejected, latency, target));
                 }
             }
-            let best = candidates
-                .iter()
-                .min_by_key(|(_, rejected, latency, _)| (*rejected, *latency))
-                .context("all auto members are unavailable")?;
             let state = &inner.group_states[name];
-            let current = state.selected.as_ref().and_then(|selected| {
-                candidates
-                    .iter()
-                    .find(|(member, _, _, _)| member == selected)
-            });
-            let selected = match current {
-                None => best,
-                Some(current) if current.0 == best.0 => current,
-                // REJECT is a last resort, rather than a failed node or an
-                // unmeasured low-latency transport. Recover immediately when
-                // any real transport becomes available again.
-                Some(current) if current.1 && !best.1 => best,
-                Some(current)
-                    if current.1 == best.1
-                        && now.saturating_duration_since(state.switched_at)
-                            >= options.minimum_dwell
-                        && current.2.saturating_sub(best.2) > tolerance =>
-                {
-                    best
-                }
-                Some(current) => current,
-            };
+            let ranks = candidates
+                .iter()
+                .map(|(member, rejected, latency, _)| AutoCandidate {
+                    member,
+                    rejected: *rejected,
+                    latency: *latency,
+                })
+                .collect::<Vec<_>>();
+            let selected = auto_choice(
+                &ranks,
+                state.selected.as_deref(),
+                Some(AutoTiming {
+                    switched_at: state.switched_at,
+                    observed_at: now,
+                    minimum_dwell: options.minimum_dwell,
+                }),
+                tolerance,
+            )
+            .map_err(|_| anyhow::anyhow!("all auto members are unavailable"))?;
+            let selected = &candidates[selected];
             if !consume {
                 return Ok(selected.3.clone());
             }

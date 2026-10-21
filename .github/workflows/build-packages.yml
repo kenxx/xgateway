@@ -43,26 +43,18 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - name: Install management UI dependencies
-        working-directory: web
-        run: pnpm install --frozen-lockfile
-      - name: Typecheck and build management UI
-        working-directory: web
-        run: pnpm build
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: packages-${{ matrix.target }}
-      - name: Build daemon and CLI
-        run: cargo build --release --locked -p xgateway --bins --target '${{ matrix.target }}'
       - name: Install the pinned BPF compiler
         run: |
           rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
           ./scripts/install-bpf-linker.sh
-      - name: Build eBPF for the same architecture
-        run: ./scripts/build-ebpf.sh
+      - name: Build and record all release inputs from the source commit
+        run: python3 scripts/build-release.py '${{ matrix.target }}'
       - name: Install Debian packaging tools
         run: |
           sudo apt-get update

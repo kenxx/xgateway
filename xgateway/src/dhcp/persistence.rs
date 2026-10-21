@@ -1,6 +1,6 @@
 //! DHCP identities and address guards share the lease transaction.
 use super::{ClockSample, LeaseIdentity, RevocationGuard};
-use crate::store::{Lease, Store, normalize_mac, validate_lan_id};
+use crate::store::{DHCP_LEASE_OCCUPIED_SQL, Lease, Store, normalize_mac, validate_lan_id};
 use anyhow::{Context, Result, bail};
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -82,15 +82,16 @@ impl Store {
             if guarded {
                 bail!("address_guarded");
             }
-            tx.execute(
-                "DELETE FROM dhcp_lease WHERE lan_id = ?1 AND expires_at <= ?2",
-                params![lease.lan_id, lease.updated_at],
-            )?;
-            tx.execute(
-                "DELETE FROM dhcp_identity WHERE lan_id = ?1 AND NOT EXISTS(
-                   SELECT 1 FROM dhcp_lease WHERE dhcp_lease.lan_id = dhcp_identity.lan_id
-                   AND dhcp_lease.mac = dhcp_identity.mac)",
-                [&lease.lan_id],
+            expire_leases(
+                &tx,
+                &lease.lan_id,
+                &ClockSample {
+                    boot_id: identity.boot_id.clone(),
+                    boottime_ms: start,
+                    unix_seconds: lease.updated_at,
+                    // Legacy rows must be normalized by restore before ACK allocation.
+                    utc_trusted: false,
+                },
             )?;
             tx.execute(
                 "INSERT INTO dhcp_lease(lan_id, mac, ip, hostname, expires_at, updated_at)
@@ -159,6 +160,18 @@ impl Store {
         }).await
     }
 
+    pub(crate) async fn expire_dhcp_leases(&self, lan_id: &str, clock: ClockSample) -> Result<()> {
+        validate_lan_id(lan_id)?;
+        let lan_id = lan_id.to_owned();
+        self.with_connection(move |connection| {
+            let tx = connection.transaction()?;
+            expire_leases(&tx, &lan_id, &clock)?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) async fn revoke_dhcp_lease(
         &self,
         guard: RevocationGuard,
@@ -197,6 +210,31 @@ impl Store {
         })
         .await
     }
+}
+
+fn expire_leases(tx: &Transaction<'_>, lan_id: &str, clock: &ClockSample) -> Result<()> {
+    tx.execute(
+        &format!(
+            "DELETE FROM dhcp_lease WHERE rowid IN (
+               SELECT l.rowid FROM dhcp_lease l LEFT JOIN dhcp_identity i
+                 ON i.lan_id = l.lan_id AND i.mac = l.mac
+               WHERE l.lan_id = ?2 AND NOT ({DHCP_LEASE_OCCUPIED_SQL}))",
+        ),
+        params![
+            clock.unix_seconds,
+            lan_id,
+            clock.boot_id,
+            clock.boottime_ms,
+            clock.utc_trusted
+        ],
+    )?;
+    tx.execute(
+        "DELETE FROM dhcp_identity WHERE lan_id = ?1 AND NOT EXISTS(
+           SELECT 1 FROM dhcp_lease WHERE dhcp_lease.lan_id = dhcp_identity.lan_id
+           AND dhcp_lease.mac = dhcp_identity.mac)",
+        [lan_id],
+    )?;
+    Ok(())
 }
 
 fn write_identity(

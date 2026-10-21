@@ -3582,6 +3582,7 @@ dependencies = [
  "libc",
  "maxminddb",
  "notify",
+ "percent-encoding",
  "proptest",
  "prost",
  "prost-build",
@@ -3591,6 +3592,7 @@ dependencies = [
  "reqwest",
  "rtnetlink",
  "rusqlite",
+ "rustls-platform-verifier",
  "serde",
  "serde-saphyr",
  "serde_json",
@@ -3604,6 +3606,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "url",
  "webpki-roots",
  "xgateway-common",
 ]

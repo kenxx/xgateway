@@ -22,14 +22,20 @@ impl SessionRegistry {
                 next.checked_add(1)
             })
             .map_err(|_| anyhow::anyhow!("termination_reservation_id_exhausted"))?;
+        // Rollback must run before these locks are released on every error or
+        // cancellation path. Otherwise another terminator could observe a
+        // reservation whose guard has not yet been installed.
+        let mut serial = Vec::with_capacity(entries.len());
         let mut reservation = BatchReservation {
             batch,
             entries: Vec::with_capacity(entries.len()),
         };
+        let mut batches: Vec<Vec<Arc<Entry>>> = Vec::new();
+        let mut capabilities = BTreeMap::new();
         // A stable ID order prevents overlapping batches from acquiring owner
         // state in incompatible orders. No cancellation happens in this loop.
         for entry in entries.values() {
-            let _serial = entry.termination_lock.lock().await;
+            serial.push(entry.termination_lock.lock().await);
             if entry.termination_started.load(Ordering::Acquire) {
                 continue;
             }
@@ -41,7 +47,11 @@ impl SessionRegistry {
                 .identity
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("feature_unavailable: flow cookie unavailable"))?;
-            let supported = entry.termination_supported();
+            let adapter = Arc::as_ptr(&entry.control) as *const () as usize;
+            let protocol = u8::from(entry.tuple.protocol == SessionProtocol::Tcp);
+            let supported = *capabilities
+                .entry((adapter, protocol))
+                .or_insert_with(|| entry.termination_supported());
             if !supported {
                 bail!("feature_unavailable: session termination unavailable")
             }
@@ -75,13 +85,46 @@ impl SessionRegistry {
                 identity.target,
                 Some(identity.cookie),
             )?;
-            let installed = if entry.tuple.protocol == SessionProtocol::Tcp {
-                entry.control.prepare_tcp_termination_owned(identity)?
-            } else {
-                false
-            };
-            if let Some(preparation) = entry.preparation.lock().unwrap().as_mut() {
-                preparation.installed_new = installed;
+            if entry.tuple.protocol == SessionProtocol::Tcp {
+                if let Some(batch) = batches
+                    .iter_mut()
+                    .find(|batch| Arc::ptr_eq(&batch[0].control, &entry.control))
+                {
+                    batch.push(entry.clone());
+                } else {
+                    batches.push(vec![entry.clone()]);
+                }
+            }
+        }
+        // Each control adapter preflights its hook/maps once. All owners stay
+        // reserved and termination locks remain held through installation.
+        for entries in batches {
+            let identities: Vec<_> = entries
+                .iter()
+                .map(|entry| entry.identity.clone().expect("validated identity"))
+                .collect();
+            let results = entries[0]
+                .control
+                .prepare_tcp_termination_batch_owned(&identities)?;
+            let count = results.len();
+            let mut failure = None;
+            for (entry, result) in entries.iter().zip(results) {
+                match result {
+                    Ok(installed) => {
+                        if let Some(preparation) = entry.preparation.lock().unwrap().as_mut() {
+                            preparation.installed_new = installed;
+                        }
+                    }
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                    }
+                }
+            }
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            if count != entries.len() {
+                bail!("incomplete TCP reservation batch");
             }
         }
         Ok(reservation)

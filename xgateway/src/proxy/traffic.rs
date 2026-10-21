@@ -1,9 +1,8 @@
 //! Plaintext application traffic, excluding SS framing, DNS lookups used by
 //! the daemon, provider downloads and health probes. Hits count newly selected
 //! transparent TCP connections / UDP associations, including failed connects.
-use super::sessions::SessionHandle;
+use super::{counter_history::CounterHistory, sessions::SessionHandle};
 use std::{
-    collections::BTreeMap,
     io,
     pin::Pin,
     sync::{
@@ -20,7 +19,7 @@ pub(super) struct Traffic {
     from_client: AtomicU64,
     to_client: AtomicU64,
 }
-type TrafficRegistry = BTreeMap<(String, String), Arc<Traffic>>;
+type TrafficRegistry = CounterHistory<(String, String), Traffic>;
 static REGISTRY: LazyLock<Mutex<TrafficRegistry>> = LazyLock::new(Mutex::default);
 
 #[derive(Clone, Debug)]
@@ -32,10 +31,17 @@ pub struct TrafficSnapshot {
     pub bytes_to_client: u64,
 }
 
-pub fn traffic_snapshot() -> Vec<TrafficSnapshot> {
-    REGISTRY
-        .lock()
-        .unwrap()
+pub struct TrafficScan {
+    pub items: Vec<TrafficSnapshot>,
+    pub complete: bool,
+    pub evictions: u64,
+}
+
+pub fn traffic_snapshot() -> TrafficScan {
+    let mut registry = REGISTRY.lock().unwrap();
+    registry.compact();
+    let items = registry
+        .entries
         .iter()
         .map(|((group, node), traffic)| TrafficSnapshot {
             group: group.clone(),
@@ -44,16 +50,19 @@ pub fn traffic_snapshot() -> Vec<TrafficSnapshot> {
             bytes_from_client: traffic.from_client.load(Ordering::Relaxed),
             bytes_to_client: traffic.to_client.load(Ordering::Relaxed),
         })
-        .collect()
+        .collect();
+    TrafficScan {
+        items,
+        complete: registry.evicted == 0,
+        evictions: registry.evicted,
+    }
 }
 impl Traffic {
     pub fn selected(group: &str, node: &str) -> Arc<Self> {
         let traffic = REGISTRY
             .lock()
             .unwrap()
-            .entry((group.to_owned(), node.to_owned()))
-            .or_default()
-            .clone();
+            .counter((group.to_owned(), node.to_owned()));
         traffic.hits.fetch_add(1, Ordering::Relaxed);
         traffic
     }

@@ -63,10 +63,18 @@ pub(super) async fn handle(
             StatusCode::OK,
         ));
     }
-    let view = backend.read_view(endpoint.into(), query.clone()).await?;
     let pagination_requested = query.contains_key("limit") || query.contains_key("cursor");
     let limit = take_limit(&mut query)?;
     let cursor = query.remove("cursor");
+    // The cursor authenticates the endpoint, actor, query and captured metadata.
+    // No database or runtime capture is needed to serve a continuation.
+    if let Some(cursor) = &cursor {
+        let value = snapshots
+            .continue_page(&identity.actor, endpoint, &query, limit, cursor)
+            .map_err(view_error)?;
+        return Ok(response(value, StatusCode::OK));
+    }
+    let view = backend.read_view(endpoint.into(), query.clone()).await?;
     if endpoint == "/changes" {
         return audit::page(
             transport,

@@ -79,7 +79,11 @@ pub(super) fn private_selector(config: &Config, live: &Arc<Selector>) -> Result<
 pub(super) struct FatalReloadError(pub(super) String);
 impl std::fmt::Display for FatalReloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "reload rollback failed; gateway must stop: {}", self.0)
+        write!(
+            f,
+            "configuration publication requires recovery; gateway must stop: {}",
+            self.0
+        )
     }
 }
 impl std::error::Error for FatalReloadError {}
@@ -278,7 +282,7 @@ pub(super) async fn apply_api_reload(
                 ApiError::new("interrupted","runtime publication could not be durably confirmed",503)
                 .with_details(json!({"confirmed_effects":["configuration publication attempted"],"unknown_effects":["runtime and durable publication agreement"],"recovery_required":true}))
             } else {
-                api::map_error(anyhow!("{error}"))
+                reload_api_error(&error)
             };
             let _ = request.result.send(Err(response));
             if fatal {
@@ -289,4 +293,8 @@ pub(super) async fn apply_api_reload(
             }
         }
     }
+}
+
+pub(super) fn reload_api_error(error: &anyhow::Error) -> ApiError {
+    api::map_error_ref(error)
 }

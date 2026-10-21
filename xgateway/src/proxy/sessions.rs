@@ -9,9 +9,9 @@ mod termination;
 
 pub use flow_control::{FlowControl, FlowIdentity, UnmanagedFlows};
 pub use model::{
-    AttributedSessionCountersSnapshot, SessionAttribution, SessionCountersSnapshot,
-    SessionLookupError, SessionProtocol, SessionScan, SessionSnapshot, SessionState,
-    TerminationResult, node_definition_id, resolved_target_definition_id,
+    AttributedSessionCountersSnapshot, NamedSessionCountersSnapshot, SessionAttribution,
+    SessionCountersSnapshot, SessionLookupError, SessionProtocol, SessionScan, SessionSnapshot,
+    SessionState, TerminationResult, node_definition_id, resolved_target_definition_id,
 };
 pub(super) use owner::{SessionHandle, SessionOwner, SessionTask};
 pub use termination::BatchReservation;
@@ -88,6 +88,7 @@ struct Entry {
     upload: AtomicU64,
     download: AtomicU64,
     attributed_counters: Arc<Counters>,
+    named_counters: [Arc<Counters>; 2],
     lifecycle: Mutex<Lifecycle>,
     cancel: watch::Sender<bool>,
     closed: Notify,
@@ -117,7 +118,9 @@ pub struct SessionRegistry {
     max_closed: usize,
     tcp_open: AtomicU64,
     udp_open: AtomicU64,
-    attributed_counters: Mutex<BTreeMap<CounterKey, Arc<Counters>>>,
+    attributed_counters: Mutex<super::counter_history::CounterHistory<CounterKey, Counters>>,
+    named_counters: Mutex<BTreeMap<(&'static str, String), Arc<Counters>>>,
+    name_overflow: Arc<Counters>,
     counters: Counters,
 }
 impl Rows {

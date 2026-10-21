@@ -312,6 +312,10 @@ impl DnsState {
             })
             .collect())
     }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the frozen wire query, observation identity and shared deadline across fallback attempts"
+    )]
     pub(crate) async fn exchange_observed(
         &self,
         observation_key: (&str, &str),
@@ -320,6 +324,7 @@ impl DnsState {
         request: Vec<u8>,
         tcp: bool,
         expected: &Message,
+        deadline: tokio::time::Instant,
     ) -> Result<Message> {
         let started = Instant::now();
         let key = (observation_key.0.to_owned(), observation_key.1.to_owned());
@@ -331,11 +336,13 @@ impl DnsState {
             let entry = values.entry(key.clone()).or_default();
             entry.queries = entry.queries.saturating_add(1);
         }
-        let result = self
-            .transport
-            .exchange_server(server, upstream, request, tcp)
-            .await
-            .and_then(|bytes| decode_upstream(&bytes, expected));
+        let result = failure::within_deadline(
+            deadline,
+            self.transport
+                .exchange_server_until(server, upstream, request, tcp, deadline),
+        )
+        .await
+        .and_then(|bytes| decode_upstream(&bytes, expected));
         {
             let mut values = self
                 .upstream_observations
@@ -351,10 +358,7 @@ impl DnsState {
                 }
                 Err(error) => {
                     entry.failures = entry.failures.saturating_add(1);
-                    if error
-                        .chain()
-                        .any(|e| e.to_string().to_ascii_lowercase().contains("timed out"))
-                    {
+                    if failure::is_timeout(error) {
                         entry.timeouts = entry.timeouts.saturating_add(1);
                     }
                 }
@@ -387,22 +391,31 @@ impl DnsState {
             RecordType::A,
         ));
         let packet = request.to_vec()?;
-        tokio::time::timeout(Duration::from_secs(5), async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        failure::within_deadline(deadline, async {
             let mut last = anyhow!("DNS preview upstream has no servers");
             for address in &upstream.servers {
+                failure::ensure_budget(deadline)?;
                 let server = DnsEndpoint::parse(address)?;
                 let result = async {
                     let mut answer = transport
-                        .exchange_server_preview(&server, upstream, packet.clone(), false)
+                        .exchange_server_preview_until(
+                            &server,
+                            upstream,
+                            packet.clone(),
+                            false,
+                            deadline,
+                        )
                         .await
                         .and_then(|bytes| decode_upstream(&bytes, &request))?;
                     if !server.effective_tcp(false) && answer.metadata.truncation {
                         answer = transport
-                            .exchange_server_preview(
+                            .exchange_server_preview_until(
                                 &server.with_tcp(),
                                 upstream,
                                 packet.clone(),
                                 true,
+                                deadline,
                             )
                             .await
                             .and_then(|bytes| decode_upstream(&bytes, &request))?;
@@ -442,7 +455,7 @@ impl DnsState {
             Err(last)
         })
         .await
-        .context("DNS preview timed out")?
+        .context("DNS preview failed")
     }
 }
 pub fn domain_suffix_matches(domain: &str, suffix: &str) -> bool {

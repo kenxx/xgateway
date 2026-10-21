@@ -2,7 +2,7 @@
 use crate::{config::Config, rules::Rules};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 pub type Query = BTreeMap<String, String>;
 
 #[derive(Clone, Debug, Serialize)]
@@ -48,6 +48,7 @@ impl std::error::Error for ViewError {}
 #[derive(Clone, Debug)]
 pub struct GroupSnapshot {
     pub selected: Option<String>,
+    pub auto_timing: Option<crate::group::AutoTiming>,
     pub selected_source: String,
     pub selection_revision: u64,
     pub listen_port: Option<u16>,
@@ -58,6 +59,7 @@ impl Default for GroupSnapshot {
     fn default() -> Self {
         Self {
             selected: None,
+            auto_timing: None,
             selected_source: "default".into(),
             selection_revision: 0,
             listen_port: None,
@@ -70,6 +72,9 @@ impl Default for GroupSnapshot {
 pub struct NodeHealthSnapshot {
     pub up: Option<bool>,
     pub latency_ms: Option<u64>,
+    /// Preserve submillisecond evidence for selection; the wire DTO uses ms.
+    #[serde(skip)]
+    pub latency: Option<Duration>,
     pub consecutive_failures: u32,
     pub last_checked_at: Option<String>,
     pub next_check_at: Option<String>,
@@ -108,6 +113,7 @@ pub struct ReadView {
     pub node_definition_ids: BTreeMap<String, String>,
     /// Payload totals keyed by immutable node definition identity.
     pub node_counters: BTreeMap<String, (u64, u64)>,
+    pub proxy_counters_complete: bool,
     pub node_sessions_open: BTreeMap<String, u64>,
     pub system: Value,
     pub health: Value,
@@ -147,6 +153,7 @@ impl ReadView {
             node_health: BTreeMap::new(),
             node_definition_ids: BTreeMap::new(),
             node_counters: BTreeMap::new(),
+            proxy_counters_complete: true,
             node_sessions_open: BTreeMap::new(),
             system: json!({}),
             health: json!({}),

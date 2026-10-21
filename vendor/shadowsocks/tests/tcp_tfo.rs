@@ -30,8 +30,6 @@ use tokio::{
 
 #[tokio::test]
 async fn tcp_tunnel_tfo() {
-    let _ = env_logger::try_init();
-
     let svr_cfg = ServerConfig::new(("127.0.0.1", 41000), "", CipherKind::NONE).unwrap();
     let svr_cfg_client = svr_cfg.clone();
 
@@ -52,7 +50,9 @@ async fn tcp_tunnel_tfo() {
                 let addr = stream.handshake().await.unwrap();
                 let remote = match addr {
                     Address::SocketAddress(a) => TcpStream::connect(a).await.unwrap(),
-                    Address::DomainNameAddress(name, port) => TcpStream::connect((name.as_str(), port)).await.unwrap(),
+                    Address::DomainNameAddress(name, port) => {
+                        TcpStream::connect((name.as_str(), port)).await.unwrap()
+                    }
                 };
 
                 let (mut lr, mut lw) = tokio::io::split(stream);
@@ -86,7 +86,9 @@ async fn tcp_tunnel_tfo() {
     .unwrap();
 
     client
-        .write_all(b"GET / HTTP/1.1\r\nHost: www.example.com\r\nAccept: */*\r\nConnection: close\r\n\r\n")
+        .write_all(
+            b"GET / HTTP/1.1\r\nHost: www.example.com\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        )
         .await
         .unwrap();
 

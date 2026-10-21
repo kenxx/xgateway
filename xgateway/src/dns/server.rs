@@ -1,4 +1,5 @@
 use super::DnsState;
+use crate::resources::{self, Budgeted, FdClass};
 use anyhow::{Context, Result, anyhow, bail};
 use hickory_proto::op::Message;
 use socket2::{Domain, Protocol, Socket, Type};
@@ -18,8 +19,8 @@ use tokio::{
 };
 
 pub struct DnsServer {
-    udp: Arc<UdpSocket>,
-    tcp: TcpListener,
+    udp: Arc<Budgeted<UdpSocket>>,
+    tcp: Budgeted<TcpListener>,
     transparent: bool,
 }
 
@@ -37,6 +38,7 @@ impl DnsServer {
         }
         let udp = bind_udp(address, transparent)?;
         let actual = udp.local_addr()?;
+        let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
         let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
         socket.set_reuse_address(true)?;
         if transparent {
@@ -45,7 +47,7 @@ impl DnsServer {
         socket.set_nonblocking(true)?;
         socket.bind(&actual.into())?;
         socket.listen(1024)?;
-        let tcp = TcpListener::from_std(socket.into())?;
+        let tcp = Budgeted::new(TcpListener::from_std(socket.into())?, permit);
         Ok(Self {
             udp: Arc::new(udp),
             tcp,
@@ -56,15 +58,24 @@ impl DnsServer {
         Ok(self.udp.local_addr()?)
     }
 
-    pub async fn run(
+    pub async fn run(self, state: Arc<DnsState>, shutdown: watch::Receiver<bool>) -> Result<()> {
+        self.run_with_permits(state, shutdown, Arc::new(Semaphore::new(1024)))
+            .await
+    }
+
+    pub(super) async fn run_with_permits(
         self,
         state: Arc<DnsState>,
         mut shutdown: watch::Receiver<bool>,
+        permits: Arc<Semaphore>,
     ) -> Result<()> {
         let mut tasks = JoinSet::<()>::new();
-        let permits = Arc::new(Semaphore::new(1024));
+        // Idle TCP framing is bounded separately; only active queries consume
+        // the same forwarding capacity as UDP.
+        let tcp_sessions = Arc::new(Semaphore::new(1024));
+        let udp_requests = Arc::new(Semaphore::new(1024));
         let mut bytes = vec![0; 65_535];
-        let mut replies = HashMap::<SocketAddr, (Arc<UdpSocket>, Instant)>::new();
+        let mut replies = HashMap::<SocketAddr, (Arc<Budgeted<UdpSocket>>, Instant)>::new();
         let mut cleanup = interval(Duration::from_secs(30));
         loop {
             if *shutdown.borrow() {
@@ -79,34 +90,51 @@ impl DnsServer {
                 Some(result)=tasks.join_next(),if !tasks.is_empty()=>{if let Err(error)=result{tracing::warn!(%error,"DNS request task failed");}},
                 received=recv_datagram(&self.udp,&mut bytes,self.transparent)=>{
                     let (length,client,destination)=received?;
+                    let Ok(request_slot)=udp_requests.clone().try_acquire_owned() else{continue};
                     let Ok(permit)=permits.clone().try_acquire_owned() else{continue};
                     let sender=if self.transparent && destination!=self.udp.local_addr()? {
                         if let Some((socket,used))=replies.get_mut(&destination){*used=Instant::now();socket.clone()}
                         else {
-                            let socket=match bind_udp(destination,true){Ok(socket)=>Arc::new(socket),Err(error)=>{tracing::warn!(%error,%destination,"cannot bind DNS reply source");continue;}};
+                            replies.retain(|_,(_,used)|used.elapsed()<Duration::from_secs(120));
                             if replies.len()>=4096
                                 && let Some(oldest)=replies.iter().min_by_key(|(_,(_,used))|*used).map(|(address,_)|*address)
                             {replies.remove(&oldest);}
+                            let socket=match bind_udp(destination,true){
+                                Ok(socket)=>Arc::new(socket),
+                                Err(error)=>{
+                                    if !resources::is_local_resource_error(&error) {
+                                        tracing::warn!(%error,%destination,"cannot bind DNS reply source");
+                                    }
+                                    continue;
+                                }
+                            };
                             replies.insert(destination,(socket.clone(),Instant::now()));socket
                         }
                     }else{self.udp.clone()};
                     let packet=bytes[..length].to_vec();
                     let state=state.clone();
                     tasks.spawn(async move{
-                        let _permit=permit;
-                        match state.query(&packet,false).await.and_then(|answer|limit_udp_answer(&packet,answer)) {
-                            Ok(answer)=>{if let Err(error)=sender.send_to(&answer,client).await{tracing::debug!(%error,"DNS UDP reply failed");}},
+                        let _request_slot=request_slot;
+                        let result = state.query(&packet,false).await;
+                        drop(permit);
+                        match result.and_then(|answer|limit_udp_answer(&packet,answer)) {
+                            Ok(answer)=>{
+                                let result=timeout(Duration::from_secs(3),sender.send_to(&answer,client))
+                                    .await.context("DNS UDP reply timed out").and_then(|result|result.map_err(Into::into));
+                                if let Err(error)=result{tracing::debug!(%error,"DNS UDP reply failed");}
+                            },
                             Err(error)=>tracing::debug!(%error,"discard invalid DNS UDP query"),
                         }
                     });
                 },
-                accepted=self.tcp.accept()=>{
-                    let (stream,_) = accepted?;
-                    let Ok(permit)=permits.clone().try_acquire_owned()else{continue};
+                accepted=resources::accept_tcp(&self.tcp,FdClass::Dns,1)=>{
+                    let (stream,_,_reservation) = accepted?;
+                    let Ok(session)=tcp_sessions.clone().try_acquire_owned()else{continue};
                     let state=state.clone();
+                    let permits=permits.clone();
                     tasks.spawn(async move{
-                        let _permit=permit;
-                        if let Err(error)=serve_tcp(stream,state).await{tracing::debug!(%error,"DNS TCP session ended");}
+                        let _session=session;
+                        if let Err(error)=serve_tcp(stream,state,permits).await{tracing::debug!(%error,"DNS TCP session ended");}
                     });
                 }
             }
@@ -117,7 +145,8 @@ impl DnsServer {
     }
 }
 
-fn bind_udp(address: SocketAddr, transparent: bool) -> Result<UdpSocket> {
+fn bind_udp(address: SocketAddr, transparent: bool) -> Result<Budgeted<UdpSocket>> {
+    let permit = resources::global().try_acquire(FdClass::Dns, 1)?;
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
@@ -141,7 +170,7 @@ fn bind_udp(address: SocketAddr, transparent: bool) -> Result<UdpSocket> {
     socket
         .bind(&address.into())
         .with_context(|| format!("bind DNS UDP {address}"))?;
-    Ok(UdpSocket::from_std(socket.into())?)
+    Ok(Budgeted::new(UdpSocket::from_std(socket.into())?, permit))
 }
 
 async fn recv_datagram(
@@ -225,7 +254,11 @@ fn sockaddr(address: libc::sockaddr_in) -> SocketAddr {
     ))
 }
 
-async fn serve_tcp(mut stream: TcpStream, state: Arc<DnsState>) -> Result<()> {
+async fn serve_tcp(
+    mut stream: Budgeted<TcpStream>,
+    state: Arc<DnsState>,
+    permits: Arc<Semaphore>,
+) -> Result<()> {
     loop {
         let length = match timeout(Duration::from_secs(30), stream.read_u16()).await? {
             Ok(length) => length,
@@ -237,7 +270,13 @@ async fn serve_tcp(mut stream: TcpStream, state: Arc<DnsState>) -> Result<()> {
         }
         let mut request = vec![0; usize::from(length)];
         timeout(Duration::from_secs(30), stream.read_exact(&mut request)).await??;
-        let answer = state.query(&request, true).await?;
+        let permit = permits
+            .clone()
+            .try_acquire_owned()
+            .context("DNS forwarding capacity exhausted")?;
+        let answer = state.query(&request, true).await;
+        drop(permit);
+        let answer = answer?;
         let length = u16::try_from(answer.len()).context("DNS reply too large")?;
         timeout(Duration::from_secs(30), async {
             stream.write_all(&length.to_be_bytes()).await?;

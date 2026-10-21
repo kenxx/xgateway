@@ -13,6 +13,19 @@ use aya::programs::{
 use std::{os::fd::AsRawFd, os::unix::fs::PermissionsExt, path::PathBuf};
 
 impl Bpf {
+    /// Socket bindings and network cleanup still belong to the startup instance.
+    /// Reattaching BPF alone cannot safely adopt a newly created device.
+    pub fn validate_interface_instances(&self) -> Result<()> {
+        for (interface, expected) in &self.lan_interfaces {
+            let actual = interface_index(interface)?;
+            ensure!(
+                actual == *expected,
+                "restart_required: LAN interface {interface} instance changed ({expected} -> {actual})"
+            );
+        }
+        Ok(())
+    }
+
     pub fn classifier_attached(&self) -> bool {
         !self.attached_interfaces.is_empty()
             && self.attached_interfaces.iter().all(|interface| {
@@ -62,6 +75,7 @@ impl Bpf {
         self.attached_interfaces.insert(interface.to_owned());
         let ifindex = interface_index(interface)?;
         ensure!(ifindex != 0, "LAN interface {interface} is unavailable");
+        validate_interface_instance(self.lan_interfaces.get(interface).copied(), ifindex)?;
         self.publish_interface_config(interface, ifindex)?;
         let pin = self.guard_pin_root.join(format!("guard-{interface}"));
         let pending = self
@@ -279,6 +293,14 @@ impl Bpf {
     pub fn detach(&mut self) {
         self.links.clear();
     }
+}
+
+pub(super) fn validate_interface_instance(expected: Option<u32>, actual: u32) -> Result<()> {
+    ensure!(
+        expected.is_none_or(|expected| expected == actual),
+        "restart_required: LAN interface instance changed"
+    );
+    Ok(())
 }
 
 pub(super) fn interface_index(interface: &str) -> Result<u32> {

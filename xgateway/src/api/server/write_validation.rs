@@ -5,49 +5,14 @@ use axum::http::Method;
 use serde_json::Value;
 use std::collections::BTreeMap;
 pub(super) fn operation_type(method: &Method, path: &str) -> Option<&'static str> {
-    if path.ends_with('/') || path.contains("//") {
-        return None;
-    }
-    let parts = path.trim_start_matches('/').split('/').collect::<Vec<_>>();
-    if ((path.starts_with("/groups/")
-        || path.starts_with("/nodes/")
-        || path.starts_with("/rule-providers/"))
-        && path != "/rule-providers/update"
-        && parts.len() != 3)
-        || ((path.starts_with("/flows/") || path.starts_with("/dhcp/leases/"))
-            && path != "/flows/terminate"
-            && parts.len() != if path.starts_with("/dhcp/") { 3 } else { 2 })
-    {
-        return None;
-    }
-    match (method.as_str(), path) {
-        ("POST", "/config/validate") => Some("config.validate"),
-        ("POST", "/config/reload") => Some("config.reload"),
-        ("POST", "/system/host/reconcile") => Some("host.reconcile"),
-        ("POST", "/rule-providers/update") => Some("rule_provider.update"),
-        ("POST", "/flows/terminate") => Some("flow.terminate"),
-        ("DELETE", "/dns/cache") => Some("dns.cache_clear"),
-        ("PUT", p) | ("DELETE", p) if p.starts_with("/groups/") && p.ends_with("/selection") => {
-            Some("selection.changed")
-        }
-        ("POST", p) if p.starts_with("/groups/") && p.ends_with("/healthcheck") => {
-            Some("group.healthcheck")
-        }
-        ("POST", p) if p.starts_with("/nodes/") && p.ends_with("/healthcheck") => {
-            Some("node.healthcheck")
-        }
-        ("POST", p) if p.starts_with("/rule-providers/") && p.ends_with("/update") => {
-            Some("rule_provider.update")
-        }
-        ("DELETE", p) if p.starts_with("/flows/") => Some("flow.terminate"),
-        ("DELETE", p) if p.starts_with("/dhcp/leases/") => Some("dhcp.revoke"),
-        _ => None,
-    }
+    super::super::commands::CommandRoute::parse(method.as_str(), path)
+        .map(|route| route.operation_type())
 }
+
 fn decimal(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u64>().is_ok()
 }
-pub(super) fn validate_write(
+pub(crate) fn validate_write(
     method: &Method,
     path: &str,
     query: &BTreeMap<String, String>,

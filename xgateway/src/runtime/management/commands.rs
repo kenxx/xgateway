@@ -5,44 +5,41 @@ use super::*;
 impl GatewayApi {
     pub(super) async fn execute_inner(&self, command: Command) -> Result<Value> {
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
-        match command.path.as_str() {
-            "/config/validate" => self.validate(&command).await,
-            "/config/reload" => {
-                let expected = body_u32(&command.body, "expected_generation")?;
-                ensure!(self.current().generation == expected, "generation_conflict");
+        use crate::api::commands::{CommandRoute, ControlCommand};
+        match command.control.clone() {
+            ControlCommand::ValidateConfig => self.validate(&command).await,
+            ControlCommand::ReloadConfig {
+                candidate_id,
+                expected_generation,
+            } => {
+                ensure!(
+                    self.current().generation == expected_generation,
+                    "generation_conflict"
+                );
                 let candidate = self.candidates.take(
-                    body_string(&command.body, "candidate_id")?,
+                    &candidate_id,
                     &command.identity.actor,
-                    expected,
+                    expected_generation,
                 )?;
                 self.submit(candidate, command).await
             }
-            "/rule-providers/update" => self.update_providers(command, None).await,
-            "/system/host/reconcile" => self.reconcile(&command).await,
-            "/dns/cache" => self.clear_dns(&command).await,
-            "/flows/terminate" => self.terminate(&command, None).await,
-            path if path.starts_with("/groups/") && path.ends_with("/selection") => {
-                self.select(&command).await
-            }
-            path if path.ends_with("/healthcheck") => self.healthcheck(&command).await,
-            path if path.starts_with("/rule-providers/") && path.ends_with("/update") => {
-                let name = path
-                    .strip_prefix("/rule-providers/")
-                    .unwrap()
-                    .strip_suffix("/update")
-                    .unwrap()
-                    .to_owned();
-                self.update_providers(command, Some(name)).await
-            }
-            path if path.starts_with("/flows/") => {
-                self.terminate(&command, Some(path.trim_start_matches("/flows/")))
+            ControlCommand::UpdateProviders {
+                name,
+                expected_generation,
+            } => {
+                self.update_providers(command, name, expected_generation)
                     .await
             }
-            path if path.starts_with("/dhcp/leases/") => {
-                self.revoke(&command, path.trim_start_matches("/dhcp/leases/"))
-                    .await
-            }
-            _ => Err(ApiError::new("not_found", "resource not found", 404).into()),
+            ControlCommand::Mutation(route) => match route {
+                CommandRoute::ReconcileHost => self.reconcile(&command).await,
+                CommandRoute::ClearDns => self.clear_dns(&command).await,
+                CommandRoute::TerminateFlows(id) => self.terminate(&command, id.as_deref()).await,
+                CommandRoute::SelectGroup(name) => self.select(&command, &name).await,
+                CommandRoute::CheckGroup(name) => self.healthcheck(&command, &name, true).await,
+                CommandRoute::CheckNode(name) => self.healthcheck(&command, &name, false).await,
+                CommandRoute::RevokeLease(mac) => self.revoke(&command, &mac).await,
+                _ => Err(ApiError::new("invalid_argument", "invalid typed command", 400).into()),
+            },
         }
     }
 }

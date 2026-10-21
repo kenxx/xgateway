@@ -274,8 +274,9 @@ impl DecryptedReader {
             StreamType::Client => salt_len,
             StreamType::Server => 0,
         };
-        let require_eih =
-            self.stream_ty == StreamType::Server && method_support_eih(self.method) && self.user_manager.is_some();
+        let require_eih = self.stream_ty == StreamType::Server
+            && method_support_eih(self.method)
+            && self.user_manager.is_some();
         let eih_len = if require_eih { 16 } else { 0 };
         let header_len = salt_len + eih_len + 1 + 8 + request_salt_len + 2 + self.method.tag_len();
         if self.buffer.len() < header_len {
@@ -302,7 +303,10 @@ impl DecryptedReader {
                 Some(ref user_manager) => {
                     // Assume we have at least 1 EIH
                     if header_chunk.len() < 16 {
-                        error!("expecting EIH, but header chunk len: {}", header_chunk.len());
+                        error!(
+                            "expecting EIH, but header chunk len: {}",
+                            header_chunk.len()
+                        );
                         return Err(ProtocolError::MissingExtendedIdentityHeader).into();
                     }
 
@@ -310,20 +314,25 @@ impl DecryptedReader {
                     header_chunk = remain_header_chunk;
 
                     let key_material = [key, salt].concat();
-                    let identity_sub_key = blake3::derive_key(AEAD2022_EIH_SUBKEY_CONTEXT, &key_material);
+                    let identity_sub_key =
+                        blake3::derive_key(AEAD2022_EIH_SUBKEY_CONTEXT, &key_material);
                     let mut user_hash = Block::from([0u8; 16]);
                     match self.method {
                         CipherKind::AEAD2022_BLAKE3_AES_128_GCM => {
-                            let cipher = Aes128::new_from_slice(&identity_sub_key[0..16]).expect("AES-128");
+                            let cipher =
+                                Aes128::new_from_slice(&identity_sub_key[0..16]).expect("AES-128");
                             cipher.decrypt_block_b2b(
-                                <&Block as TryFrom<&[u8]>>::try_from(eih).expect("EIH key length mismatch"),
+                                <&Block as TryFrom<&[u8]>>::try_from(eih)
+                                    .expect("EIH key length mismatch"),
                                 &mut user_hash,
                             );
                         }
                         CipherKind::AEAD2022_BLAKE3_AES_256_GCM => {
-                            let cipher = Aes256::new_from_slice(&identity_sub_key[0..32]).expect("AES-256");
+                            let cipher =
+                                Aes256::new_from_slice(&identity_sub_key[0..32]).expect("AES-256");
                             cipher.decrypt_block_b2b(
-                                <&Block as TryFrom<&[u8]>>::try_from(eih).expect("EIH key length mismatch"),
+                                <&Block as TryFrom<&[u8]>>::try_from(eih)
+                                    .expect("EIH key length mismatch"),
                                 &mut user_hash,
                             );
                         }
@@ -339,7 +348,10 @@ impl DecryptedReader {
 
                     match user_manager.get_user_by_hash(user_hash) {
                         None => {
-                            return Err(ProtocolError::InvalidClientUser(Bytes::copy_from_slice(user_hash))).into();
+                            return Err(ProtocolError::InvalidClientUser(Bytes::copy_from_slice(
+                                user_hash,
+                            )))
+                            .into();
                         }
                         Some(user) => {
                             trace!("{:?} chosen by EIH", user);
@@ -369,7 +381,11 @@ impl DecryptedReader {
             StreamType::Server => 0,
         };
         if stream_ty != expected_stream_ty {
-            return Err(ProtocolError::InvalidStreamType(expected_stream_ty, stream_ty)).into();
+            return Err(ProtocolError::InvalidStreamType(
+                expected_stream_ty,
+                stream_ty,
+            ))
+            .into();
         }
 
         let timestamp = header_reader.get_u64();
@@ -411,7 +427,11 @@ impl DecryptedReader {
         Ok(Some(data_length as usize)).into()
     }
 
-    fn poll_read_length<S>(&mut self, cx: &mut task::Context<'_>, stream: &mut S) -> Poll<io::Result<Option<usize>>>
+    fn poll_read_length<S>(
+        &mut self,
+        cx: &mut task::Context<'_>,
+        stream: &mut S,
+    ) -> Poll<io::Result<Option<usize>>>
     where
         S: AsyncRead + Unpin + ?Sized,
     {
@@ -430,7 +450,12 @@ impl DecryptedReader {
         Ok(Some(length)).into()
     }
 
-    fn poll_read_data<S>(&mut self, cx: &mut task::Context<'_>, stream: &mut S, size: usize) -> Poll<ProtocolResult<()>>
+    fn poll_read_data<S>(
+        &mut self,
+        cx: &mut task::Context<'_>,
+        stream: &mut S,
+        size: usize,
+    ) -> Poll<ProtocolResult<()>>
     where
         S: AsyncRead + Unpin + ?Sized,
     {
@@ -454,7 +479,12 @@ impl DecryptedReader {
         Ok(()).into()
     }
 
-    fn poll_read_exact<S>(&mut self, cx: &mut task::Context<'_>, stream: &mut S, size: usize) -> Poll<io::Result<usize>>
+    fn poll_read_exact<S>(
+        &mut self,
+        cx: &mut task::Context<'_>,
+        stream: &mut S,
+        size: usize,
+    ) -> Poll<io::Result<usize>>
     where
         S: AsyncRead + Unpin + ?Sized,
     {
@@ -464,8 +494,9 @@ impl DecryptedReader {
             let remaining = size - self.buffer.len();
             let buffer = &mut self.buffer.chunk_mut()[..remaining];
 
-            let mut read_buf =
-                ReadBuf::uninit(unsafe { slice::from_raw_parts_mut(buffer.as_mut_ptr() as *mut _, remaining) });
+            let mut read_buf = ReadBuf::uninit(unsafe {
+                slice::from_raw_parts_mut(buffer.as_mut_ptr() as *mut _, remaining)
+            });
             ready!(Pin::new(&mut *stream).poll_read(cx, &mut read_buf))?;
 
             let n = read_buf.filled().len();
@@ -502,7 +533,9 @@ impl DecryptedReader {
     /// Returning (DataChunkCount, RemainingBytes)
     pub fn current_data_chunk_remaining(&self) -> (u64, usize) {
         match self.state {
-            DecryptReadState::BufferedData { pos } => (self.data_chunk_count, self.buffer.len() - pos),
+            DecryptReadState::BufferedData { pos } => {
+                (self.data_chunk_count, self.buffer.len() - pos)
+            }
             _ => (self.data_chunk_count, 0),
         }
     }
@@ -566,8 +599,8 @@ impl EncryptedWriter {
                     let enc_key = &sub_key[0..16];
                     let cipher = Aes128::new_from_slice(enc_key).expect("AES-128");
 
-                    let ipsk_plain_text =
-                        <&Block as TryFrom<&[u8]>>::try_from(ipsk_plain_text).expect("ipsk length mismatch");
+                    let ipsk_plain_text = <&Block as TryFrom<&[u8]>>::try_from(ipsk_plain_text)
+                        .expect("ipsk length mismatch");
                     let mut block = Block::from([0u8; 16]);
                     cipher.encrypt_block_b2b(ipsk_plain_text, &mut block);
 
@@ -582,8 +615,8 @@ impl EncryptedWriter {
                     let enc_key = &sub_key[0..32];
                     let cipher = Aes256::new_from_slice(enc_key).expect("AES-256");
 
-                    let ipsk_plain_text =
-                        <&Block as TryFrom<&[u8]>>::try_from(ipsk_plain_text).expect("ipsk length mismatch");
+                    let ipsk_plain_text = <&Block as TryFrom<&[u8]>>::try_from(ipsk_plain_text)
+                        .expect("ipsk length mismatch");
                     let mut block = Block::from([0u8; 16]);
                     cipher.encrypt_block_b2b(ipsk_plain_text, &mut block);
 
@@ -607,7 +640,10 @@ impl EncryptedWriter {
                 }
 
                 let key_material = [ipsk, nonce].concat();
-                sub_key = Some(blake3::derive_key(AEAD2022_EIH_SUBKEY_CONTEXT, &key_material));
+                sub_key = Some(blake3::derive_key(
+                    AEAD2022_EIH_SUBKEY_CONTEXT,
+                    &key_material,
+                ));
             }
 
             if let Some(ref sub_key) = sub_key {
@@ -735,7 +771,8 @@ impl EncryptedWriter {
                     plaintext_len,
                 } => {
                     while *pos < self.buffer.len() {
-                        let n = ready!(Pin::new(&mut *stream).poll_write(cx, &self.buffer[*pos..]))?;
+                        let n =
+                            ready!(Pin::new(&mut *stream).poll_write(cx, &self.buffer[*pos..]))?;
                         if n == 0 {
                             return Err(ErrorKind::UnexpectedEof.into()).into();
                         }
@@ -754,5 +791,172 @@ impl EncryptedWriter {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::Waker;
+
+    /// Allows exactly a prefix of a ciphertext frame through before blocking.
+    #[derive(Default)]
+    struct ControlledWriter {
+        bytes: Vec<u8>,
+        budget: Option<usize>,
+        blocked: Option<Waker>,
+    }
+
+    impl ControlledWriter {
+        fn unblock(&mut self) {
+            self.budget = None;
+            if let Some(waker) = self.blocked.take() {
+                waker.wake();
+            }
+        }
+    }
+
+    impl AsyncWrite for ControlledWriter {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut task::Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let count = self.budget.unwrap_or(buf.len()).min(buf.len());
+            if count == 0 && !buf.is_empty() {
+                self.blocked = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
+            self.bytes.extend_from_slice(&buf[..count]);
+            if let Some(budget) = &mut self.budget {
+                *budget -= count;
+            }
+            Poll::Ready(Ok(count))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    fn ready_len(result: Poll<io::Result<usize>>) -> usize {
+        match result {
+            Poll::Ready(Ok(count)) => count,
+            other => panic!("expected a completed write, got {other:?}"),
+        }
+    }
+
+    /// Authenticate every frame and reconstruct the exact bytes received by the peer.
+    fn decrypt_wire(method: CipherKind, key: &[u8], wire: &[u8]) -> Vec<u8> {
+        let (salt, mut remaining) = wire.split_at(method.salt_len());
+        let mut cipher = TcpCipher::new(method, key, salt);
+        let mut plaintext = Vec::new();
+        let mut first = true;
+        while !remaining.is_empty() {
+            let header_len = if first { 1 + 8 + 2 } else { 2 };
+            let (header, rest) = remaining.split_at(header_len + method.tag_len());
+            let mut header = header.to_vec();
+            assert!(cipher.decrypt_packet(&mut header));
+            if first {
+                assert_eq!(header[0], 0, "client stream type");
+            }
+            let length = usize::from(u16::from_be_bytes([
+                header[header_len - 2],
+                header[header_len - 1],
+            ]));
+            let (payload, rest) = rest.split_at(length + method.tag_len());
+            let mut payload = payload.to_vec();
+            assert!(cipher.decrypt_packet(&mut payload));
+            plaintext.extend_from_slice(&payload[..length]);
+            remaining = rest;
+            first = false;
+        }
+        plaintext
+    }
+
+    fn pending_then_growing_plaintext(method: CipherKind, first_frame: bool) {
+        let key = vec![0x42; method.key_len()];
+        let salt = vec![0x24; method.salt_len()];
+        let mut encrypted = EncryptedWriter::new(StreamType::Client, method, &key, &salt);
+        let mut stream = ControlledWriter::default();
+        let mut cx = task::Context::from_waker(Waker::noop());
+        let mut expected = Vec::new();
+        if !first_frame {
+            let prelude = b"already completed first frame";
+            assert_eq!(
+                ready_len(encrypted.poll_write_encrypted(&mut cx, &mut stream, prelude)),
+                prelude.len()
+            );
+            expected.extend_from_slice(prelude);
+        }
+
+        let original = b"the original plaintext";
+        let mut grown = original.to_vec();
+        grown.extend_from_slice(b" + bytes appended after Pending");
+        stream.budget = Some(7);
+        let before = stream.bytes.len();
+        assert!(
+            encrypted
+                .poll_write_encrypted(&mut cx, &mut stream, original)
+                .is_pending()
+        );
+        assert_eq!(
+            stream.bytes.len(),
+            before + 7,
+            "must partially write before Pending"
+        );
+        assert!(
+            stream.blocked.is_some(),
+            "must actually encounter backpressure"
+        );
+
+        stream.unblock();
+        let consumed = ready_len(encrypted.poll_write_encrypted(&mut cx, &mut stream, &grown));
+        assert_eq!(
+            consumed,
+            original.len(),
+            "must not acknowledge appended plaintext"
+        );
+        let tail = &grown[consumed..];
+        assert_eq!(
+            ready_len(encrypted.poll_write_encrypted(&mut cx, &mut stream, tail)),
+            tail.len()
+        );
+        expected.extend_from_slice(&grown);
+        assert_eq!(decrypt_wire(method, &key, &stream.bytes), expected);
+    }
+
+    #[test]
+    fn first_frame_pending_growth_aes128() {
+        pending_then_growing_plaintext(CipherKind::AEAD2022_BLAKE3_AES_128_GCM, true);
+    }
+
+    #[test]
+    fn later_frame_pending_growth_aes128() {
+        pending_then_growing_plaintext(CipherKind::AEAD2022_BLAKE3_AES_128_GCM, false);
+    }
+
+    #[test]
+    fn first_frame_pending_growth_aes256() {
+        pending_then_growing_plaintext(CipherKind::AEAD2022_BLAKE3_AES_256_GCM, true);
+    }
+
+    #[test]
+    fn later_frame_pending_growth_aes256() {
+        pending_then_growing_plaintext(CipherKind::AEAD2022_BLAKE3_AES_256_GCM, false);
+    }
+
+    #[test]
+    fn first_frame_pending_growth_chacha20() {
+        pending_then_growing_plaintext(CipherKind::AEAD2022_BLAKE3_CHACHA20_POLY1305, true);
+    }
+
+    #[test]
+    fn later_frame_pending_growth_chacha20() {
+        pending_then_growing_plaintext(CipherKind::AEAD2022_BLAKE3_CHACHA20_POLY1305, false);
     }
 }

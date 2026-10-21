@@ -1,0 +1,119 @@
+//! Kernel bucket cursors survive key deletion and resume bounded maintenance.
+use anyhow::{Context, Result};
+use aya::maps::MapData;
+use std::os::fd::{AsFd, AsRawFd};
+use xgateway_common::FlowKey;
+
+/// Hash batch cursors are bucket positions, not the last key. Concurrent LRU
+/// eviction cannot restart a scan at its first key and stall the control plane.
+#[derive(Default)]
+pub(super) struct BatchCursor<V> {
+    cursor: u64,
+    started: bool,
+    done: bool,
+    rows: std::collections::VecDeque<(FlowKey, V)>,
+}
+impl<V: aya::Pod + Default> BatchCursor<V> {
+    fn next(&mut self, map: &MapData) -> Option<Result<(FlowKey, V)>> {
+        if let Some(row) = self.rows.pop_front() {
+            return Some(Ok(row));
+        }
+        if self.done {
+            return None;
+        }
+        #[repr(C)]
+        struct Batch {
+            in_batch: u64,
+            out_batch: u64,
+            keys: u64,
+            values: u64,
+            count: u32,
+            map_fd: u32,
+            elem_flags: u64,
+            flags: u64,
+        }
+        let mut keys = vec![FlowKey::default(); 256];
+        let mut values = vec![V::default(); 256];
+        loop {
+            let mut output = 0u64;
+            let mut attr = Batch {
+                in_batch: if self.started {
+                    (&self.cursor as *const u64) as u64
+                } else {
+                    0
+                },
+                out_batch: (&mut output as *mut u64) as u64,
+                keys: keys.as_mut_ptr() as u64,
+                values: values.as_mut_ptr() as u64,
+                count: keys.len() as u32,
+                map_fd: map.fd().as_fd().as_raw_fd() as u32,
+                elem_flags: 0,
+                flags: 0,
+            };
+            let result = unsafe {
+                libc::syscall(
+                    libc::SYS_bpf,
+                    24u32,
+                    &mut attr as *mut Batch,
+                    std::mem::size_of::<Batch>(),
+                )
+            };
+            let error = std::io::Error::last_os_error();
+            if result != 0 && error.raw_os_error() == Some(libc::ENOSPC) && keys.len() < 262_144 {
+                // A bucket must fit in one batch; grow for a pathological collision.
+                keys.resize(keys.len() * 2, FlowKey::default());
+                values.resize(keys.len(), V::default());
+                continue;
+            }
+            if result != 0 && error.raw_os_error() != Some(libc::ENOENT) {
+                self.done = true;
+                return Some(Err(error).context("bounded hash batch lookup"));
+            }
+            self.done = result != 0;
+            self.cursor = output;
+            self.started = true;
+            let count = (attr.count as usize).min(keys.len());
+            for index in 0..count {
+                self.rows.push_back((keys[index], values[index]));
+            }
+            if let Some(row) = self.rows.pop_front() {
+                return Some(Ok(row));
+            }
+            // A successful empty batch without progress would otherwise loop.
+            self.done = true;
+            return None;
+        }
+    }
+}
+
+pub(super) struct MapBatches<'a, V> {
+    map: &'a MapData,
+    cursor: BatchCursor<V>,
+}
+impl<'a, V: aya::Pod + Default> MapBatches<'a, V> {
+    pub fn new(map: &'a MapData) -> Self {
+        Self {
+            map,
+            cursor: BatchCursor::default(),
+        }
+    }
+}
+impl<V: aya::Pod + Default> Iterator for MapBatches<'_, V> {
+    type Item = Result<(FlowKey, V)>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.cursor.next(self.map)
+    }
+}
+
+pub(super) fn scan_budget<V: aya::Pod + Default>(
+    map: &MapData,
+    cursor: &mut BatchCursor<V>,
+    budget: usize,
+) -> Result<Vec<(FlowKey, V)>> {
+    if cursor.done && cursor.rows.is_empty() {
+        *cursor = BatchCursor::default();
+    }
+    std::iter::from_fn(|| cursor.next(map))
+        .take(budget)
+        .collect()
+}

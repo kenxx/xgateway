@@ -8,9 +8,9 @@ mod request;
 mod response;
 mod routing;
 mod static_ui;
-mod write_validation;
+pub(crate) mod write_validation;
 
-pub use listeners::{bind_unix, serve_metrics, serve_tcp, serve_unix};
+pub use listeners::{bind_tcp, bind_unix, serve_metrics, serve_tcp, serve_unix};
 pub use routing::{metrics_router, router};
 
 use super::{Backend, auth::TokenSet, persistence::ControlStore, snapshots::SnapshotCache};
@@ -29,6 +29,7 @@ pub struct App {
     pub tokens: Arc<ArcSwap<TokenSet>>,
     pub snapshots: Arc<SnapshotCache>,
     jobs: Arc<Semaphore>,
+    pub runner: Arc<super::operation_runner::OperationRunner>,
     streams: Arc<Mutex<BTreeMap<String, usize>>>,
     stopping: Arc<AtomicBool>,
     ui_directory: Option<PathBuf>,
@@ -52,10 +53,16 @@ impl App {
             tokens,
             snapshots: Arc::new(snapshots),
             jobs: Arc::new(Semaphore::new(64)),
+            runner: Arc::new(super::operation_runner::OperationRunner::default()),
             streams: Arc::new(Mutex::new(BTreeMap::new())),
             stopping: Arc::new(AtomicBool::new(false)),
             ui_directory: None,
         }
+    }
+
+    pub fn with_runner(mut self, runner: Arc<super::operation_runner::OperationRunner>) -> Self {
+        self.runner = runner;
+        self
     }
 
     /// Static files are exposed only by the TCP management router. The API,

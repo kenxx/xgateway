@@ -137,12 +137,19 @@ DNS 的 loopback-only `systemd-resolved`（如 `127.0.0.53:53`）通常无需停
 
 ## 源码打包
 
-在对应架构的 Debian/Ubuntu 原生 runner 安装 `dpkg-dev`，完成该 GNU target 的 Rust 和 eBPF 构建后：
+在对应架构的 Debian/Ubuntu 原生 runner 安装 `dpkg-dev`，准备 Node/pnpm、Rust、固定版本的 nightly 与 bpf-linker，并从已提交、干净的源码工作树构建：
 
 ```sh
+python3 scripts/build-release.py x86_64-unknown-linux-gnu
+./scripts/package-release.sh x86_64-unknown-linux-gnu
 ./scripts/package-deb.py x86_64-unknown-linux-gnu
 # arm64 原生 runner：
+python3 scripts/build-release.py aarch64-unknown-linux-gnu
 ./scripts/package-deb.py aarch64-unknown-linux-gnu
 ```
 
-脚本使用显式 target 目录中的两个二进制和 eBPF 对象，检查 ELF 架构，从 Cargo workspace 读取版本，并使用提交时间或 `SOURCE_DATE_EPOCH` 固定包时间戳。发行版本 `0.0.1` 生成 `dist/xgateway_0.0.1_amd64.deb` 及 `.sha256`；预发布 `0.0.1-alpha.1` 的 Debian 版本为 `0.0.1~alpha.1`，符合 Debian 预发布排序。它仅制作包，不安装、不修改构建宿主网络。
+统一构建入口执行 Web 依赖冻结安装和构建、daemon/CLI 构建、同架构 eBPF 构建，全部成功后在 `target/<target>/release/xgateway-build.json` 写入来源提交、版本、目标架构及两个二进制、eBPF 和完整 Web 资产的 SHA-256。失败的重建会撤销旧记录。设置 `CARGO_TARGET_DIR` 时，记录随对应输出目录移动。
+
+两个打包入口都要求这份记录与当前干净工作树、提交、版本和实际产物逐项一致；残留的旧 ELF、旧 Web 目录、缺少记录或构建后的修改会被拒绝。打包完成前还会核对复制到暂存目录的产物。`build-provenance.json` 随 tar 包及 Debian 包的 `/usr/share/doc/xgateway/` 一同发布，便于追溯；它是本地构建记录，并非独立签名证明。
+
+打包脚本检查 ELF 架构，并使用提交时间或 `SOURCE_DATE_EPOCH` 固定包时间戳。发行版本 `0.0.1` 生成 `dist/xgateway_0.0.1_amd64.deb` 及 `.sha256`；预发布 `0.0.1-alpha.1` 的 Debian 版本为 `0.0.1~alpha.1`，符合 Debian 预发布排序。打包不安装、不修改构建宿主网络。

@@ -46,7 +46,9 @@ async fn inbound_udp_fragmentation_option() {
 
     let mut opts = AcceptOpts::default();
     opts.udp.allow_fragmentation = true;
-    let socket = ShadowUdpSocket::listen_with_opts(&addr, opts).await.unwrap();
+    let socket = ShadowUdpSocket::listen_with_opts(&addr, opts)
+        .await
+        .unwrap();
     assert_ne!(ipv4_mtu_discovery(&socket), libc::IP_PMTUDISC_DO);
 }
 
@@ -60,7 +62,9 @@ async fn handle_udp_server_client(
 
     match remote_addr {
         Address::SocketAddress(sa) => remote_socket.connect(sa).await?,
-        Address::DomainNameAddress(ref domain, port) => remote_socket.connect((domain.as_str(), port)).await?,
+        Address::DomainNameAddress(ref domain, port) => {
+            remote_socket.connect((domain.as_str(), port)).await?
+        }
     }
 
     remote_socket.send(payload).await?;
@@ -125,7 +129,9 @@ async fn udp_tunnel_echo(
         let svr_cfg_server = Arc::new(svr_cfg_server);
         let context = ctx_server;
 
-        let socket = ProxySocket::bind(context.clone(), &svr_cfg_server).await.unwrap();
+        let socket = ProxySocket::bind(context.clone(), &svr_cfg_server)
+            .await
+            .unwrap();
         barrier_server.wait().await;
 
         let mut recv_buf = vec![0u8; 65536];
@@ -177,22 +183,24 @@ async fn udp_tunnel_echo(
 #[cfg(feature = "aead-cipher")]
 #[tokio::test]
 async fn udp_tunnel_aead() {
-    let _ = env_logger::try_init();
-
     let server_addr = "127.0.0.1:21001".parse::<SocketAddr>().unwrap();
     let local_addr = "127.0.0.1:21101".parse::<SocketAddr>().unwrap();
     let target_addr = "127.0.0.1:21201".parse::<SocketAddr>().unwrap();
 
-    udp_tunnel_echo(server_addr, local_addr, target_addr, "pas$$", CipherKind::AES_128_GCM)
-        .await
-        .unwrap();
+    udp_tunnel_echo(
+        server_addr,
+        local_addr,
+        target_addr,
+        "pas$$",
+        CipherKind::AES_128_GCM,
+    )
+    .await
+    .unwrap();
 }
 
 #[cfg(feature = "stream-cipher")]
 #[tokio::test]
 async fn udp_tunnel_stream() {
-    let _ = env_logger::try_init();
-
     let server_addr = "127.0.0.1:22001".parse::<SocketAddr>().unwrap();
     let local_addr = "127.0.0.1:22101".parse::<SocketAddr>().unwrap();
     let target_addr = "127.0.0.1:22201".parse::<SocketAddr>().unwrap();
@@ -210,22 +218,24 @@ async fn udp_tunnel_stream() {
 
 #[tokio::test]
 async fn udp_tunnel_none() {
-    let _ = env_logger::try_init();
-
     let server_addr = "127.0.0.1:23001".parse::<SocketAddr>().unwrap();
     let local_addr = "127.0.0.1:23101".parse::<SocketAddr>().unwrap();
     let target_addr = "127.0.0.1:23201".parse::<SocketAddr>().unwrap();
 
-    udp_tunnel_echo(server_addr, local_addr, target_addr, "pas$$", CipherKind::NONE)
-        .await
-        .unwrap();
+    udp_tunnel_echo(
+        server_addr,
+        local_addr,
+        target_addr,
+        "pas$$",
+        CipherKind::NONE,
+    )
+    .await
+    .unwrap();
 }
 
 #[cfg(feature = "aead-cipher-2022")]
 #[tokio::test]
 async fn udp_tunnel_aead_2022_aes() {
-    let _ = env_logger::try_init();
-
     let server_addr = "127.0.0.1:24001".parse::<SocketAddr>().unwrap();
     let local_addr = "127.0.0.1:24101".parse::<SocketAddr>().unwrap();
     let target_addr = "127.0.0.1:24201".parse::<SocketAddr>().unwrap();
@@ -244,8 +254,6 @@ async fn udp_tunnel_aead_2022_aes() {
 #[cfg(feature = "aead-cipher-2022")]
 #[tokio::test]
 async fn udp_tunnel_aead_2022_chacha20() {
-    let _ = env_logger::try_init();
-
     let server_addr = "127.0.0.1:25001".parse::<SocketAddr>().unwrap();
     let local_addr = "127.0.0.1:25101".parse::<SocketAddr>().unwrap();
     let target_addr = "127.0.0.1:25201".parse::<SocketAddr>().unwrap();

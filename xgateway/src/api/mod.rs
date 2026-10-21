@@ -1,9 +1,11 @@
 //! Management API v1, matching the reviewed v0.2 design.
 pub mod auth;
 pub mod candidates;
+pub mod commands;
 pub mod history;
 pub mod host;
 pub mod openapi;
+pub mod operation_runner;
 pub mod persistence;
 pub mod server;
 #[cfg(test)]
@@ -20,6 +22,7 @@ use std::collections::BTreeMap;
 pub type ApiResult<T> = std::result::Result<T, ApiError>;
 #[derive(Clone)]
 pub struct Command {
+    pub control: commands::ControlCommand,
     pub method: String,
     pub path: String,
     pub query: BTreeMap<String, String>,
@@ -49,6 +52,10 @@ pub trait Backend: Send + Sync {
 }
 
 pub fn map_error(error: anyhow::Error) -> ApiError {
+    map_error_ref(&error)
+}
+
+pub fn map_error_ref(error: &anyhow::Error) -> ApiError {
     if let Some(error) = error.downcast_ref::<ApiError>() {
         return error.clone();
     }

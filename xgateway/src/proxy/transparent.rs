@@ -1,5 +1,6 @@
 //! Linux transparent socket plumbing; ancillary buffers are aligned before
 //! using libc's CMSG accessors and truncated packets are never forwarded.
+use crate::resources::{self, Budgeted, FdClass};
 use anyhow::{Context, Result, bail};
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
 use std::{
@@ -61,10 +62,11 @@ fn socket(bind: SocketAddr, protocol: Protocol, target: Option<u16>) -> Result<S
     Ok(socket)
 }
 
-pub fn tcp_listener(bind: SocketAddr, target: u16) -> Result<TcpListener> {
+pub fn tcp_listener(bind: SocketAddr, target: u16) -> Result<Budgeted<TcpListener>> {
+    let permit = resources::global().try_acquire(FdClass::Proxy, 1)?;
     let socket = socket(bind, Protocol::TCP, Some(target))?;
     socket.listen(1024)?;
-    Ok(TcpListener::from_std(socket.into())?)
+    Ok(Budgeted::new(TcpListener::from_std(socket.into())?, permit))
 }
 
 pub fn original_tcp_destination(stream: &TcpStream, target: u16) -> Result<SocketAddr> {
@@ -85,14 +87,15 @@ pub struct OriginalDatagram {
     pub packet: Vec<u8>,
 }
 pub struct TransparentUdp {
-    io: AsyncFd<std::net::UdpSocket>,
+    io: Budgeted<AsyncFd<std::net::UdpSocket>>,
 }
 impl TransparentUdp {
     pub fn bind(bind: SocketAddr, target: u16) -> Result<Self> {
+        let permit = resources::global().try_acquire(FdClass::Proxy, 1)?;
         let datagram: std::net::UdpSocket = socket(bind, Protocol::UDP, Some(target))?.into();
         // SAFETY: this owned socket remains open and unchanged until AsyncFd drops it.
         Ok(Self {
-            io: unsafe { AsyncFd::register(datagram)? },
+            io: Budgeted::new(unsafe { AsyncFd::register(datagram)? }, permit),
         })
     }
     pub async fn recv(&self) -> Result<OriginalDatagram> {
@@ -183,11 +186,13 @@ fn recv_original(socket: &std::net::UdpSocket) -> io::Result<OriginalDatagram> {
     })
 }
 
+type ReplySocketCache = HashMap<SocketAddr, (Arc<Budgeted<UdpSocket>>, Instant)>;
+
 /// Response sockets preserve the original destination as their source. The
 /// cache is shared across sessions so simultaneous clients for one endpoint
 /// reuse a single transparent socket; idle entries expire independently.
 pub struct ReplySockets {
-    inner: Mutex<HashMap<SocketAddr, (Arc<UdpSocket>, Instant)>>,
+    inner: Mutex<ReplySocketCache>,
     idle: Duration,
 }
 impl ReplySockets {
@@ -211,8 +216,12 @@ impl ReplySockets {
                 if cache.len() >= 16_384 {
                     bail!("transparent UDP reply socket cache is full")
                 }
+                let permit = resources::global().try_acquire(FdClass::Proxy, 1)?;
                 let response = UdpSocket::from_std(socket(source, Protocol::UDP, None)?.into())?;
-                cache.insert(source, (Arc::new(response), Instant::now()));
+                cache.insert(
+                    source,
+                    (Arc::new(Budgeted::new(response, permit)), Instant::now()),
+                );
             }
             let (response, used) = cache.get_mut(&source).unwrap();
             *used = Instant::now();
@@ -240,7 +249,10 @@ mod tests {
         let destination = raw.local_addr().unwrap().as_socket().unwrap();
         let io = TransparentUdp {
             // SAFETY: AsyncFd owns this socket; no code closes or replaces its descriptor.
-            io: unsafe { AsyncFd::register(raw.into()).unwrap() },
+            io: Budgeted::new(
+                unsafe { AsyncFd::register(raw.into()).unwrap() },
+                resources::global().try_acquire(FdClass::Proxy, 1).unwrap(),
+            ),
         };
         let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         sender.send_to(b"payload", destination).await.unwrap();

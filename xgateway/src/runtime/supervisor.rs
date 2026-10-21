@@ -7,6 +7,11 @@ pub async fn run(
     object: &Path,
     metrics_addr: Option<SocketAddr>,
 ) -> Result<()> {
+    let fd_budget = crate::resources::initialize().context("initialize file descriptor budget")?;
+    tracing::info!(budget=?fd_budget.snapshot(),"file descriptor budget initialized");
+    if let Err(error) = crate::proxy::prepare_http_tls() {
+        tracing::warn!(%error, "DIRECT HTTPS trust initialization failed; HTTPS requests will report this error");
+    }
     let config_path = match std::fs::canonicalize(config_path) {
         Ok(path) => path,
         Err(_) => config_path
@@ -173,22 +178,26 @@ pub(super) async fn run_initialized(
                 .await
                 .with_context(|| format!("prepare DHCP on LAN {}", lan.name))?;
         dhcp_handles.insert(lan.name.clone(), dhcp.management_handle());
+        let socket_permit =
+            crate::resources::global().try_acquire(crate::resources::FdClass::Control, 1)?;
         let socket = dhcp
             .bind()
             .with_context(|| format!("bind DHCP on LAN {}", lan.name))?;
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
         dhcp_tx.insert(lan.name.clone(), sender);
-        dhcp_actors.push((dhcp, socket, receiver));
+        // Keep the permit after the socket in this tuple, so cancellation
+        // before launch closes the prebound socket before returning capacity.
+        dhcp_actors.push((dhcp, socket, receiver, socket_permit));
     }
     let dhcp_handle = crate::dhcp::DhcpHandle::aggregate(dhcp_handles);
     let servers = new_listeners(&snapshot, selector.clone()).await?;
     let metrics_listener = if let Some(addr) = metrics_addr {
-        Some(tokio::net::TcpListener::bind(addr).await?)
+        Some(api::server::bind_tcp(addr.into()).await?)
     } else {
         None
     };
     let api_listener = if let Some(addr) = snapshot.config.api.as_ref().and_then(|api| api.listen) {
-        Some(tokio::net::TcpListener::bind(addr).await?)
+        Some(api::server::bind_tcp(addr.into()).await?)
     } else {
         None
     };
@@ -211,6 +220,7 @@ pub(super) async fn run_initialized(
         dhcp: dhcp_handle,
         store: store.clone(),
         control: control.clone(),
+        runner: Arc::new(api::operation_runner::OperationRunner::default()),
         tokens: tokens.clone(),
         config_path: config_path.to_owned(),
         effective: Mutex::new(bootstrap.inputs.clone()),
@@ -228,7 +238,6 @@ pub(super) async fn run_initialized(
         provider_observations: Mutex::new(BTreeMap::new()),
         updating: std::sync::atomic::AtomicBool::new(true),
         stopping: std::sync::atomic::AtomicBool::new(false),
-        commits: Mutex::new(Vec::new()),
     });
     api.recover().await?;
     prepare_bootstrap_publication(&api, &mut bootstrap).await?;
@@ -257,6 +266,7 @@ pub(super) async fn run_initialized(
         tokens,
         SnapshotCache::new(selector.sessions.instance_id()),
     )
+    .with_runner(api.runner.clone())
     .with_ui_directory(
         snapshot
             .config
@@ -295,8 +305,8 @@ pub(super) async fn run_initialized(
     for dns_server in dns_servers {
         tasks.spawn(dns_server.run(dns.clone(), shutdown_rx.clone()));
     }
-    for (dhcp, socket, commands) in dhcp_actors {
-        tasks.spawn(dhcp.serve_with_commands(socket, shutdown_rx.clone(), commands));
+    for actor in dhcp_actors {
+        tasks.spawn(serve_dhcp_actor(actor, shutdown_rx.clone()));
     }
     if let Some(listener) = metrics_listener {
         tasks.spawn(api::server::serve_metrics(
@@ -393,6 +403,7 @@ pub(super) async fn run_initialized(
                     if let Err(error)=prepared {tracing::error!(%error,"automatic update rejected");retry_at=Instant::now()+Duration::from_secs(5);}
                 },
                 _=tick.tick()=>{
+                    if let Err(error)=api.runner.check() {break Err(error);}
                     let current=selector.snapshot.load_full();
                     if automatic.is_none() && Instant::now()>=retry_at {
                         let providers=reload_actor.is_none() && manager.due(&current.config.rule_providers);
@@ -446,6 +457,20 @@ pub(super) async fn run_initialized(
         );
         outcome = Err(FatalShutdownError.into());
     }
+    if mutation_barrier.is_ok() {
+        // Validation downloads/probes may still be in flight after all mutation
+        // owners are quiescent. Their execution can stop; their runner must finish.
+        api.runner.cancel_executions();
+    }
+    // Queued jobs must acquire the gates to observe stopping and finalize.
+    // Every mutation rechecks stopping after acquiring its gate.
+    drop(mutation_barrier);
+    match tokio::time::timeout(Duration::from_secs(6), api.runner.drain()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) if outcome.is_ok() => outcome = Err(error),
+        Ok(Err(_)) => {}
+        Err(_) => outcome = Err(FatalShutdownError.into()),
+    }
     // Persistent TCP protection remains pinned when the classifier detaches.
     bpf.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -475,6 +500,22 @@ pub(super) async fn run_initialized(
         let _ = tokio::fs::remove_file(&api.unix_socket).await;
     }
     outcome
+}
+
+async fn serve_dhcp_actor(
+    actor: (
+        DhcpService,
+        tokio::net::UdpSocket,
+        tokio::sync::mpsc::Receiver<DhcpUpdate>,
+        crate::resources::FdPermit,
+    ),
+    shutdown: watch::Receiver<bool>,
+) -> Result<()> {
+    // The async argument is one owner even before the first poll; tuple field
+    // order closes the socket before releasing the permit on early abort.
+    let (dhcp, socket, commands, socket_permit) = actor;
+    let _socket_permit = socket_permit;
+    dhcp.serve_with_commands(socket, shutdown, commands).await
 }
 
 #[derive(Debug)]
@@ -527,4 +568,39 @@ pub(super) async fn next_preparation(
         .task)
         .await
         .context("reload preparation task failed")?
+}
+
+#[cfg(test)]
+mod fd_tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+
+    #[tokio::test]
+    async fn unpolled_dhcp_actor_releases_prebound_socket_and_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(&directory.path().join("dhcp.db"))
+            .await
+            .unwrap();
+        let config = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+        let lan = &config.lans[0];
+        let dhcp = DhcpService::new_for_lan(&lan.name, &lan.dhcp, &lan.lan_config(), store)
+            .await
+            .unwrap();
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let fd_path = format!("/proc/self/fd/{}", socket.as_raw_fd());
+        let socket_identity = std::fs::read_link(&fd_path).unwrap();
+        let budget = crate::resources::FdBudget::with_capacity(1, 0, 0);
+        let permit = budget
+            .try_acquire(crate::resources::FdClass::Control, 1)
+            .unwrap();
+        let (_, commands) = tokio::sync::mpsc::channel(1);
+        let (_, shutdown) = watch::channel(false);
+        let actor = serve_dhcp_actor((dhcp, socket, commands, permit), shutdown);
+        assert_eq!(budget.snapshot().used_control, 1);
+        drop(actor);
+        // Parallel tests may reuse the descriptor number; the original socket
+        // identity must be gone regardless of what owns that number afterward.
+        assert_ne!(std::fs::read_link(&fd_path).ok(), Some(socket_identity));
+        assert_eq!(budget.snapshot().used_total, 0);
+    }
 }

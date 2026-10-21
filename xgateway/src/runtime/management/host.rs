@@ -6,6 +6,7 @@ impl GatewayApi {
     pub(super) async fn reconcile(&self, command: &Command) -> Result<Value> {
         let expected = body_u32(&command.body, "expected_generation")?;
         ensure!(expected == self.current().generation, "generation_conflict");
+        self.validate_host_interface_instances()?;
         let host = self
             .host
             .lock()
@@ -37,6 +38,7 @@ impl GatewayApi {
         let _resource = self.resource_gate.lock().await;
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
         ensure!(expected == self.current().generation, "generation_conflict");
+        self.validate_host_interface_instances()?;
         if plan.in_sync.is_none() {
             return Err(
                 ApiError::new("dependency_unavailable", "host inspection incomplete", 503).into(),
@@ -57,6 +59,11 @@ impl GatewayApi {
             ))
             .await?;
         for action in &plan.planned {
+            if self.validate_host_interface_instances().is_err() {
+                plan.failed
+                    .push(json!({"action":action,"error":"restart_required"}));
+                break;
+            }
             if self.stopping.load(Ordering::Acquire) || expected != self.current().generation {
                 plan.failed
                     .push(json!({"action":action,"error":"host repair interrupted"}));
@@ -118,6 +125,21 @@ impl GatewayApi {
                 .await?;
             Err(ApiError::new("dependency_unavailable", "host repair incomplete", 503).into())
         }
+    }
+
+    fn validate_host_interface_instances(&self) -> Result<()> {
+        self.bpf
+            .lock()
+            .map_err(|_| anyhow!("BPF lock poisoned"))?
+            .validate_interface_instances()
+            .map_err(|_| {
+                ApiError::new(
+                    "restart_required",
+                    "LAN interface instance changed; restart to recreate all LAN resources",
+                    422,
+                )
+                .into()
+            })
     }
 }
 pub(super) fn combine_host_sync(host: Option<bool>, attachment: Option<bool>) -> Option<bool> {

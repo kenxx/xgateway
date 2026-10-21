@@ -66,6 +66,7 @@ async fn managed_builtin_tcp(
                 SsClient::default(),
                 traffic,
                 handle,
+                None,
             ),
         )
         .run(),
@@ -768,6 +769,15 @@ async fn provider_group_direct_and_reject_and_direct_health_probe_send_expected_
     let url = format!("http://{address}/rules.yaml?fixture=1");
     assert_eq!(
         timeout(WAIT, downloader.download(&url, "proxy"))
+            .await
+            .unwrap()
+            .unwrap(),
+        b"provider-direct"
+    );
+    let request = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert!(request.starts_with(b"GET /rules.yaml?fixture=1 HTTP/1.1\r\n"));
+    assert_eq!(
+        timeout(WAIT, downloader.download(&url, "DIRECT"))
             .await
             .unwrap()
             .unwrap(),

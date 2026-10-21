@@ -95,4 +95,28 @@ impl HostOwnership {
         let resource = resource.to_owned();
         self.db(move|db,id|Ok(db.query_row("SELECT 1 FROM host_resource_owner WHERE resource=?1 AND host_id=?2 AND owner='xgateway'",params![resource,id],|_|Ok(())).optional()?.is_some())).await
     }
+
+    /// Absence is a clean release. Crash recovery keeps the unreleased baseline,
+    /// while the next acquisition after release records the administrator's value.
+    pub async fn release_sysctl(&self, key: &str, original: &str, applied: &str) -> Result<()> {
+        let (key, original, applied) = (key.to_owned(), original.to_owned(), applied.to_owned());
+        self.db(move |db, id| {
+            db.execute(
+                "DELETE FROM host_sysctl_baseline WHERE host_id=?1 AND key=?2 AND original=?3 AND applied=?4 AND owner='xgateway'",
+                params![id, key, original, applied],
+            )?;
+            Ok(())
+        }).await
+    }
+
+    pub async fn release(&self, resource: &str) -> Result<()> {
+        let resource = resource.to_owned();
+        self.db(move |db, id| {
+            db.execute(
+                "DELETE FROM host_resource_owner WHERE resource=?1 AND host_id=?2 AND owner='xgateway'",
+                params![resource, id],
+            )?;
+            Ok(())
+        }).await
+    }
 }

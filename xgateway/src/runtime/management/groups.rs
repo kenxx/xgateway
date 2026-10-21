@@ -3,15 +3,10 @@
 use super::*;
 
 impl GatewayApi {
-    pub(super) async fn select(&self, command: &Command) -> Result<Value> {
+    pub(super) async fn select(&self, command: &Command, name: &str) -> Result<Value> {
         let _commit = self.commit_gate.lock().await;
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
         let current = self.current();
-        let name = command
-            .path
-            .strip_prefix("/groups/")
-            .and_then(|p| p.strip_suffix("/selection"))
-            .context("invalid group route")?;
         self.control
             .ensure_domain_ready(&format!("selection:{name}"))
             .await?;
@@ -78,24 +73,20 @@ impl GatewayApi {
             .await?;
         Ok(result)
     }
-    pub(super) async fn healthcheck(&self, command: &Command) -> Result<Value> {
+    pub(super) async fn healthcheck(
+        &self,
+        command: &Command,
+        name: &str,
+        group: bool,
+    ) -> Result<Value> {
         let current = self.current();
         ensure!(
             body_u32(&command.body, "expected_generation")? == current.generation,
             "generation_conflict"
         );
-        let checks = if let Some(name) = command
-            .path
-            .strip_prefix("/groups/")
-            .and_then(|p| p.strip_suffix("/healthcheck"))
-        {
+        let checks = if group {
             current.groups.probe_targets(name)?
         } else {
-            let name = command
-                .path
-                .strip_prefix("/nodes/")
-                .and_then(|p| p.strip_suffix("/healthcheck"))
-                .context("invalid health route")?;
             let (node, url) = current.groups.node_for_probe(name)?;
             vec![(crate::group::ResolvedTarget::Proxy(node), url)]
         };
@@ -113,19 +104,147 @@ impl GatewayApi {
             let _commit = self.commit_gate.lock().await;
             ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
             let latest = self.current();
-            let applied = latest.generation == current.generation
+            let matching_definition = latest.generation == current.generation
                 && latest
                     .groups
                     .target_for_probe(target.name())
                     .is_ok_and(|(latest, _)| latest.same_definition(&target));
-            let value = json!({"node":target.node().map(|node| &node.name),"target":{"type":match &target {crate::group::ResolvedTarget::Direct=>"direct",crate::group::ResolvedTarget::Reject=>"reject",crate::group::ResolvedTarget::Proxy(_)=>"node"},"name":target.name()},"definition_id":crate::proxy::resolved_target_definition_id(&target),"up":result.is_ok(),
-                "latency_ms":result.as_ref().ok().map(|d|d.as_millis() as u64),"applied":applied,"reason":if applied{Value::Null}else{json!("stale_generation")},
-                "error":if result.is_err(){json!("probe failed")}else{Value::Null}});
-            if applied {
+            let health = if matching_definition {
+                latest.groups.health(target.name())
+            } else {
+                current.groups.health(target.name())
+            };
+            let value = healthcheck_value(&target, &result, matching_definition, health.as_ref());
+            if matching_definition {
+                // Resource exhaustion advances the probe schedule but leaves
+                // health unchanged; `applied` describes a health observation.
                 latest.groups.report_probe(target.name(), result);
             }
             results.push(value);
         }
         Ok(json!({"config_generation":current.generation,"checks":results}))
+    }
+}
+
+fn healthcheck_value(
+    target: &crate::group::ResolvedTarget,
+    result: &Result<Duration>,
+    matching_definition: bool,
+    previous: Option<&crate::group::NodeHealth>,
+) -> Value {
+    let local_resource = result
+        .as_ref()
+        .is_err_and(crate::resources::is_local_resource_error);
+    let up = if local_resource {
+        previous.and_then(|health| health.last_checked_at.map(|_| health.available))
+    } else {
+        Some(result.is_ok())
+    };
+    let reason = if !matching_definition {
+        Some("stale_generation")
+    } else if local_resource {
+        Some("local_resource_exhausted")
+    } else {
+        None
+    };
+    let error = if local_resource {
+        Some("local socket resources exhausted; health unchanged")
+    } else if result.is_err() {
+        Some("probe failed")
+    } else {
+        None
+    };
+    json!({
+        "node": target.node().map(|node| &node.name),
+        "target": {
+            "type": match target {
+                crate::group::ResolvedTarget::Direct => "direct",
+                crate::group::ResolvedTarget::Reject => "reject",
+                crate::group::ResolvedTarget::Proxy(_) => "node",
+            },
+            "name": target.name(),
+        },
+        "definition_id": crate::proxy::resolved_target_definition_id(target),
+        "up": up,
+        "latency_ms": result.as_ref().ok().map(|d| d.as_millis().min(u64::MAX as u128) as u64),
+        "applied": matching_definition && !local_resource,
+        "reason": reason,
+        "error": error,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::{NodeHealth, ResolvedTarget};
+
+    fn observed(available: bool) -> NodeHealth {
+        NodeHealth {
+            available,
+            latency: Some(Duration::from_millis(7)),
+            consecutive_failures: if available { 0 } else { 3 },
+            last_checked_at: Some(SystemTime::now()),
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn manual_probe_local_resources_preserve_known_health_and_unknown() {
+        for code in [libc::EMFILE, libc::ENFILE] {
+            let result = Err(std::io::Error::from_raw_os_error(code).into());
+            for up in [true, false] {
+                let value =
+                    healthcheck_value(&ResolvedTarget::Direct, &result, true, Some(&observed(up)));
+                assert_eq!(value["up"], up);
+                assert_eq!(value["applied"], false);
+                assert_eq!(value["reason"], "local_resource_exhausted");
+                assert!(value["latency_ms"].is_null());
+            }
+        }
+        let budget = crate::resources::FdBudget::with_capacity(0, 0, 0);
+        let result = Err(budget
+            .try_acquire(crate::resources::FdClass::Proxy, 1)
+            .unwrap_err()
+            .into());
+        let mut unknown = observed(true);
+        unknown.last_checked_at = None;
+        for previous in [None, Some(&unknown)] {
+            let value = healthcheck_value(&ResolvedTarget::Direct, &result, true, previous);
+            assert!(value["up"].is_null());
+            assert_eq!(value["reason"], "local_resource_exhausted");
+            assert_eq!(value["applied"], false);
+        }
+        let stale = healthcheck_value(
+            &ResolvedTarget::Direct,
+            &result,
+            false,
+            Some(&observed(true)),
+        );
+        assert_eq!(stale["reason"], "stale_generation");
+        assert_eq!(stale["up"], true);
+        assert_eq!(stale["applied"], false);
+    }
+
+    #[test]
+    fn manual_probe_real_results_keep_success_failure_and_stale_semantics() {
+        let result = Err(anyhow!("remote connection refused"));
+        let failure = healthcheck_value(
+            &ResolvedTarget::Direct,
+            &result,
+            true,
+            Some(&observed(true)),
+        );
+        assert_eq!(failure["up"], false);
+        assert_eq!(failure["applied"], true);
+        assert!(failure["reason"].is_null());
+        let result = Ok(Duration::from_millis(23));
+        let success = healthcheck_value(&ResolvedTarget::Direct, &result, true, None);
+        assert_eq!(success["up"], true);
+        assert_eq!(success["applied"], true);
+        assert_eq!(success["latency_ms"], 23);
+        let stale = healthcheck_value(&ResolvedTarget::Direct, &result, false, None);
+        assert_eq!(stale["up"], true);
+        assert_eq!(stale["applied"], false);
+        assert_eq!(stale["reason"], "stale_generation");
     }
 }

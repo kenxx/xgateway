@@ -32,7 +32,7 @@ struct Observations {
     snapshot: Arc<Snapshot>,
     metadata: crate::api::persistence::ControlMetadata,
     selections: BTreeMap<String, crate::api::persistence::SelectionState>,
-    choices: HashMap<String, (Option<String>, &'static str)>,
+    choices: HashMap<String, crate::group::SelectionObservation>,
     health: HashMap<String, (crate::group::NodeHealth, SystemTime)>,
     history: BTreeMap<u32, Arc<Snapshot>>,
     attributed: Vec<AttributedSessionCountersSnapshot>,
@@ -61,8 +61,9 @@ impl GatewayApi {
                 .map(|group| group.name.clone())
                 .collect::<Vec<_>>();
             let selections = self.control.selections_for(&names).await?;
-            let choices = snapshot.groups.selection_snapshot();
-            let health = snapshot.groups.health_snapshot();
+            let observations = snapshot.groups.observation_snapshot();
+            let choices = observations.selections;
+            let health = observations.health;
             let pending = self.control.pending_intents().await?;
             (snapshot, metadata, selections, choices, health, pending)
         };
@@ -82,11 +83,6 @@ impl GatewayApi {
             snapshot.rules.clone(),
             targets.clone(),
         );
-        // Continuation pages already contain their captured metadata. Do not
-        // reread maps, session rows, files, or host commands for a signed cursor.
-        if query.contains_key("cursor") {
-            return Ok(view);
-        }
         let mut history = self
             .selector
             .history
@@ -146,6 +142,7 @@ impl GatewayApi {
         } else {
             vec![]
         };
+        view.proxy_counters_complete = self.selector.sessions.attributed_counters_complete();
         let need_flow_map =
             matches!(endpoint, "/flows" | "/stats" | "/groups") || endpoint.starts_with("/groups/");
         let need_stats = matches!(endpoint, "/stats" | "/rules");

@@ -1,5 +1,77 @@
 use super::*;
 
+#[test]
+fn retired_attribution_is_bounded_and_global_totals_and_live_identities_survive() {
+    let registry = SessionRegistry::with_limits("compaction", 8, Duration::ZERO);
+    let control = TestFlows::new();
+    let live = register(&registry, SessionProtocol::Tcp, control.clone(), 1);
+    let live_definition = live.entry.attribution.node_definition_id.clone();
+    live.handle().upload(7);
+    for generation in 8..6008 {
+        let owner = registry
+            .register(
+                SessionProtocol::Udp,
+                "10.0.0.2:2".parse().unwrap(),
+                "203.0.113.2:443".parse().unwrap(),
+                3,
+                "proxy",
+                &node(),
+                SessionAttribution {
+                    config_generation: Some(generation),
+                    ..Default::default()
+                },
+                control.clone(),
+            )
+            .unwrap();
+        owner.handle().upload(2);
+        owner.handle().download(3);
+        drop(owner);
+    }
+    registry.prune();
+    let details = registry.attributed_counters();
+    assert_eq!(
+        details.len(),
+        crate::proxy::counter_history::IDLE_COUNTER_LIMIT + 1
+    );
+    assert!(!registry.attributed_counters_complete());
+    assert!(registry.attributed_counter_evictions() > 0);
+    assert!(details.iter().any(|row| row.config_generation == Some(7)
+        && row.node_definition_id == live_definition
+        && row.counters.open == 1));
+    let totals = registry.counters();
+    assert_eq!(
+        (totals.created_total, totals.closed_total, totals.open),
+        (6001, 6000, 1)
+    );
+    assert_eq!(totals.payload_from_client_total, 12007);
+    assert_eq!(totals.payload_to_client_total, 18000);
+    assert_eq!(registry.protocol_open(), (1, 0));
+    for row in registry.named_counters() {
+        assert_eq!(row.counters.created_total, 6001);
+        assert_eq!(row.counters.payload_from_client_total, 12007);
+        assert_eq!(row.counters.payload_to_client_total, 18000);
+    }
+    assert_eq!(registry.name_overflow().created_total, 0);
+}
+
+#[test]
+fn new_name_cardinality_is_bounded_without_losing_existing_lifetime_totals() {
+    let registry = SessionRegistry::new("names");
+    let original = registry.named_counter("node", "original");
+    for n in 0..10_000 {
+        registry
+            .named_counter("node", &format!("node-{n}"))
+            .created
+            .fetch_add(1, Ordering::Relaxed);
+    }
+    assert_eq!(registry.named_counters().len(), 8192);
+    assert_eq!(registry.name_overflow().created_total, 10_000 - 8191);
+    let retained = registry.named_counter("node", "original");
+    assert!(Arc::ptr_eq(&original, &retained));
+    retained.created.fetch_add(5, Ordering::Relaxed);
+    assert_eq!(original.snapshot().created_total, 5);
+}
+
 #[tokio::test]
 async fn flow_lru_loss_does_not_erase_registry_or_historical_attribution() {
     let registry = SessionRegistry::new("lru");

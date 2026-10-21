@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from release_artifacts import release_input
+from release_artifacts import release_input, verify_staged_payload
 from web_assets import install_web_assets, web_build
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +43,7 @@ def install_payload(stage, inputs):
     install_web_assets(stage / "usr/share/xgateway/ui")
     doc = stage / "usr/share/doc/xgateway"
     install_file(ROOT / "README.md", doc / "README.md")
+    install_file(inputs.provenance, doc / "build-provenance.json")
     install_file(ROOT / "deploy/debian/copyright", doc / "copyright")
     install_file(ROOT / "xgateway/proto/v2fly/LICENSE", doc / "licenses/v2fly-MIT.txt")
     install_file(ROOT / "xgateway/proto/v2fly/SOURCE", doc / "licenses/v2fly-SOURCE.txt")
@@ -133,6 +134,8 @@ def package(target):
         stage.mkdir(mode=0o755)
         shared_dependencies = shared_library_dependencies(inputs, work)
         install_payload(stage, inputs)
+        verify_staged_payload(inputs, stage / "usr/bin/xgatewayd", stage / "usr/bin/xgatewayctl",
+                              stage / "usr/lib/xgateway/xgateway-ebpf", stage / "usr/share/xgateway/ui")
         metadata(stage, inputs, shared_dependencies)
         dist = ROOT / "dist"
         dist.mkdir(mode=0o755, exist_ok=True)

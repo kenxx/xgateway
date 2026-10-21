@@ -35,6 +35,7 @@ pub(super) struct GatewayApi {
     pub dhcp: crate::dhcp::DhcpHandle,
     pub store: Store,
     pub control: ControlStore,
+    pub runner: Arc<api::operation_runner::OperationRunner>,
     pub tokens: Arc<ArcSwap<TokenSet>>,
     pub config_path: PathBuf,
     pub effective: Mutex<Inputs>,
@@ -52,7 +53,6 @@ pub(super) struct GatewayApi {
     pub provider_observations: Mutex<BTreeMap<String, Value>>,
     pub updating: AtomicBool,
     pub stopping: AtomicBool,
-    pub commits: Mutex<Vec<Instant>>,
 }
 impl GatewayApi {
     fn current(&self) -> Arc<Snapshot> {

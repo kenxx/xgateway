@@ -7,9 +7,9 @@ impl GatewayApi {
         &self,
         command: Command,
         name: Option<String>,
+        expected: u32,
     ) -> Result<Value> {
         let current = self.current();
-        let expected = body_u32(&command.body, "expected_generation")?;
         ensure!(expected == current.generation, "generation_conflict");
         let names = if let Some(name) = name {
             let spec = current

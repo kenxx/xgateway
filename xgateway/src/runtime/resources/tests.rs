@@ -295,3 +295,36 @@ async fn database_stage_snapshot_keeps_effective_pending_and_running_operation_p
         assert!(path.exists());
     }
 }
+
+#[test]
+fn reload_error_adapter_preserves_real_rate_and_history_budget_details() {
+    let resources = ResourceLimits::default();
+    let now = Instant::now();
+    for _ in 0..6 {
+        resources.reserve_estimate(1, now).unwrap().committed(now);
+    }
+    let rate = resources
+        .reserve_estimate(1, now)
+        .err()
+        .unwrap()
+        .context("reload admission");
+    let response = crate::runtime::reload::reload_api_error(&rate);
+    assert_eq!(response.code, "resource_limit");
+    assert_eq!(response.http_status, 429);
+    assert_eq!(response.details["resource"], "configuration_commit_rate");
+    assert_eq!(response.details["retry_after_seconds"], 60);
+    let resources = ResourceLimits {
+        shared: Arc::new(Mutex::new(State::default())),
+        budget: 100,
+    };
+    let budget = resources
+        .reserve_estimate(101, now)
+        .err()
+        .unwrap()
+        .context("reload admission");
+    let response = crate::runtime::reload::reload_api_error(&budget);
+    assert_eq!(response.http_status, 429);
+    assert_eq!(response.details["resource"], "configuration_history");
+    assert_eq!(response.details["budget_bytes"], "100");
+    assert_eq!(response.details["requested_estimated_bytes"], "101");
+}

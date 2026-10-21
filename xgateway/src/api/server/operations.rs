@@ -9,7 +9,7 @@ use super::{
     request::{strict_json, visible},
     response::{response, view_error},
     routing::Transport,
-    write_validation::{operation_type, validate_write},
+    write_validation::operation_type,
 };
 use crate::config::ApiRole;
 use axum::{
@@ -91,7 +91,8 @@ pub(super) async fn handle(
     } else {
         strict_json(&bytes)?
     };
-    validate_write(&method, endpoint, &query, &body)?;
+    let typed =
+        super::super::commands::ControlCommand::parse(method.as_str(), endpoint, &query, &body)?;
     // Canonical typed arguments are also the idempotency semantics.
     if endpoint == "/dns/cache"
         && let Some(domain) = query.get_mut("domain")
@@ -129,79 +130,52 @@ pub(super) async fn handle(
     } else {
         None
     };
-    let mut permit = None;
     let accepted = if let Some(replay) = replay {
         replay
     } else {
-        permit = Some(
-            transport
-                .app
-                .jobs
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| ApiError::new("resource_limit", "control queue full", 429))?,
-        );
-        // Internal preparation freezes filter IDs before acceptance. The idempotency
-        // signature above remains tied to the client's original semantic request.
+        let permit = transport
+            .app
+            .jobs
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::new("resource_limit", "control queue full", 429))?;
+        // Freeze internal IDs before admission; the signature retains the
+        // client's semantic request. Acceptance hands off to an owned runner.
         body = backend.prepare_command(endpoint.into(), body).await?;
         let meta = control.metadata().await.map_err(map_error)?;
-        control
-            .accept_operation(NewOperation {
-                operation_type: operation_type.into(),
-                actor: identity.actor.clone(),
-                credential_revision: Some(identity.credential_revision.clone()),
-                request_id: id.into(),
-                base_generation: meta.config_generation,
-                idempotency_key: key,
-                signature,
-                now: now(),
-            })
+        let path = endpoint.to_owned();
+        transport
+            .app
+            .runner
+            .accept_and_submit(
+                backend.clone(),
+                control.clone(),
+                NewOperation {
+                    operation_type: operation_type.into(),
+                    actor: identity.actor.clone(),
+                    credential_revision: Some(identity.credential_revision.clone()),
+                    request_id: id.into(),
+                    base_generation: meta.config_generation,
+                    idempotency_key: key,
+                    signature,
+                    now: now(),
+                },
+                move |operation| Command {
+                    control: typed,
+                    method: method.to_string(),
+                    path,
+                    query,
+                    body,
+                    identity,
+                    operation,
+                },
+                Some(permit),
+            )
             .await
-            .map_err(map_error)?
+            .map_err(|_| ApiError::new("interrupted", "operation acceptance owner stopped", 503))??
+            .accepted
     };
     let operation_id = accepted.operation.id.clone();
-    if !accepted.replayed {
-        let job_permit = permit
-            .take()
-            .expect("new operation has a reserved job slot");
-        let command = Command {
-            method: method.to_string(),
-            path: endpoint.into(),
-            query,
-            body,
-            identity,
-            operation: accepted.operation.clone(),
-        };
-        let backend = backend.clone();
-        let control = control.clone();
-        let operation_id = operation_id.clone();
-        tokio::spawn(async move {
-            let _permit = job_permit;
-            if control
-                .start_operation(&operation_id, "preparing", now())
-                .await
-                .is_err()
-            {
-                return;
-            }
-            let result = backend.execute(command).await;
-            // Publication may finish the operation with its intent/outbox transaction.
-            if control
-                .operation(&operation_id)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|operation| operation.status.is_terminal())
-            {
-                return;
-            }
-            if let Err(error) = control.finish_operation(&operation_id, result, now()).await {
-                tracing::error!(operation_id,error_type=%std::any::type_name_of_val(&error),"cannot finish management operation");
-            }
-        });
-    }
-    // A concurrent replay may have reserved a slot, but never needs to keep it.
-    drop(permit);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
     let operation = loop {
         let operation = control

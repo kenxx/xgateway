@@ -90,6 +90,84 @@ fn probe_at(manager: &GroupManager, node: &str, millis: u64, now: Instant) {
     manager.probe_result_at(&mut inner, node, Ok(Duration::from_millis(millis)), now);
 }
 
+fn captured_preview(manager: &GroupManager, now: Instant) -> crate::api::views::ReadView {
+    use crate::api::views::{GroupSnapshot, NodeHealthSnapshot, ReadMeta, ReadView};
+    use std::collections::BTreeMap;
+
+    let mut config =
+        crate::config::Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    {
+        let inner = manager.inner.lock().unwrap();
+        config.groups = inner.groups.values().cloned().collect();
+        config.nodes = inner
+            .nodes
+            .values()
+            .map(|node| node.as_ref().clone())
+            .collect();
+    }
+    let rules =
+        crate::rules::Rules::compile(&["MATCH,DIRECT".into()], &BTreeMap::new(), &BTreeMap::new())
+            .unwrap();
+    let mut view = ReadView::new(
+        ReadMeta {
+            instance_id: "group-preview".into(),
+            config_generation: 1,
+            control_revision: 0,
+            observed_at: "2026-10-20T00:00:00Z".into(),
+            updating: false,
+        },
+        Arc::new(config),
+        Arc::new(rules),
+        BTreeMap::new(),
+    );
+    let observations = manager.observation_snapshot_at(Some(now));
+    for (name, state) in observations.selections {
+        view.groups.insert(
+            name,
+            GroupSnapshot {
+                selected: state.selected,
+                selected_source: state.source.into(),
+                auto_timing: Some(state.timing),
+                ..Default::default()
+            },
+        );
+    }
+    for (name, (health, _)) in observations.health {
+        view.node_health.insert(
+            name,
+            NodeHealthSnapshot {
+                up: health.last_checked_at.map(|_| health.available),
+                latency: health.latency,
+                latency_ms: health.latency.map(|duration| duration.as_millis() as u64),
+                ..Default::default()
+            },
+        );
+    }
+    view
+}
+
+fn assert_preview_choice(manager: &GroupManager, group: &str, now: Instant, expected: &str) {
+    let before = manager.selection_snapshot();
+    let view = captured_preview(manager, now);
+    for _ in 0..3 {
+        let preview = view.preview_node(
+            group,
+            Some(Ipv4Addr::LOCALHOST),
+            Some(Ipv4Addr::LOCALHOST),
+            None,
+        );
+        assert_eq!(preview["target"]["name"], expected);
+    }
+    assert_eq!(manager.selection_snapshot(), before);
+    assert_eq!(
+        manager
+            .select_target_at(group, Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None, now)
+            .unwrap()
+            .name(),
+        expected,
+    );
+}
+
 fn fail(manager: &GroupManager, node: &str) {
     for _ in 0..manager.options.failure_threshold {
         manager.passive_failure(node);
@@ -185,6 +263,102 @@ fn auto_tolerance_minimum_dwell_and_unavailable_current() {
         choose_at(&manager, "auto", now + Duration::from_secs(61)).name,
         "b"
     );
+}
+
+#[test]
+fn auto_preview_matches_live_dwell_tolerance_and_submillisecond_boundaries() {
+    for (elapsed, improvement, expected) in [
+        (Duration::from_secs(29), Duration::from_millis(60), "a"),
+        (Duration::from_secs(30), Duration::from_millis(50), "a"),
+        (
+            Duration::from_secs(30),
+            Duration::from_millis(50) + Duration::from_nanos(1),
+            "b",
+        ),
+        (Duration::from_secs(30), Duration::from_millis(60), "b"),
+    ] {
+        let manager = GroupManager::new(&[automatic("auto", &["a", "b"])], &nodes()).unwrap();
+        let now = Instant::now();
+        probe_at(&manager, "a", 150, now);
+        probe_at(&manager, "b", 200, now);
+        assert_eq!(choose_at(&manager, "auto", now).name, "a");
+        {
+            let mut inner = manager.inner.lock().unwrap();
+            manager.probe_result_at(
+                &mut inner,
+                "b",
+                Ok(Duration::from_millis(150) - improvement),
+                now,
+            );
+        }
+        assert_preview_choice(&manager, "auto", now + elapsed, expected);
+    }
+}
+
+#[test]
+fn auto_preview_matches_nested_switch_failure_and_reject_recovery() {
+    let manager = GroupManager::new(
+        &[
+            automatic("outer", &["inner", "c", "REJECT"]),
+            automatic("inner", &["selected", "b"]),
+            select("selected", &["a"], "a"),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    probe_at(&manager, "a", 150, now);
+    probe_at(&manager, "b", 200, now);
+    probe_at(&manager, "c", 250, now);
+    assert_preview_choice(&manager, "outer", now, "a");
+    probe_at(&manager, "b", 50, now);
+    assert_preview_choice(&manager, "outer", now + Duration::from_secs(30), "b");
+    fail(&manager, "b");
+    assert_preview_choice(&manager, "outer", now + Duration::from_secs(31), "a");
+    fail(&manager, "a");
+    fail(&manager, "c");
+    assert_preview_choice(&manager, "outer", now + Duration::from_secs(32), "REJECT");
+    probe_at(&manager, "b", 50, now);
+    assert_preview_choice(&manager, "outer", now + Duration::from_secs(33), "b");
+}
+
+#[test]
+fn auto_preview_requires_missing_dwell_evidence_only_when_it_can_change_the_choice() {
+    let manager = GroupManager::new(&[automatic("auto", &["a", "b"])], &nodes()).unwrap();
+    let now = Instant::now();
+    probe_at(&manager, "a", 150, now);
+    probe_at(&manager, "b", 200, now);
+    assert_eq!(choose_at(&manager, "auto", now).name, "a");
+    probe_at(&manager, "b", 50, now);
+    let mut view = captured_preview(&manager, now + Duration::from_secs(30));
+    view.groups.get_mut("auto").unwrap().auto_timing = None;
+    let preview = view.preview_node("auto", None, None, None);
+    assert_eq!(preview["status"], "indeterminate");
+    assert_eq!(preview["reason"], "missing_auto_timing");
+    assert_eq!(manager.selected_member("auto").as_deref(), Some("a"));
+}
+
+#[test]
+fn auto_preview_nested_round_robin_keeps_live_cursor_and_selection() {
+    let manager = GroupManager::new(
+        &[
+            automatic("auto", &["round", "c"]),
+            lb("round", &["a", "b"], LbStrategy::RoundRobin),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    let view = captured_preview(&manager, now);
+    for _ in 0..3 {
+        assert_eq!(
+            view.preview_node("auto", None, None, None)["status"],
+            "indeterminate"
+        );
+    }
+    assert_eq!(manager.selected_member("auto"), None);
+    assert_eq!(choose_at(&manager, "auto", now).name, "a");
+    assert_eq!(choose_at(&manager, "auto", now).name, "b");
 }
 
 #[test]
@@ -428,9 +602,16 @@ async fn explicit_override_survives_default_reload_and_invalid_member_is_removed
 }
 
 #[tokio::test]
-async fn stale_persisted_choice_replaced_and_invalid_reload_preserves_live_state() {
+async fn constructing_or_preparing_groups_preserves_unpublished_persisted_choices() {
     let store = Store::open(":memory:").await.unwrap();
-    store.set_selection("proxy", "removed", 1).await.unwrap();
+    let control = crate::api::persistence::ControlStore::open(store.clone())
+        .await
+        .unwrap();
+    store.set_selection("proxy", "c", 1).await.unwrap();
+    store.set_selection("removed_group", "b", 1).await.unwrap();
+    let persisted = store.load_selections().await.unwrap();
+    let revision = control.metadata().await.unwrap().control_revision;
+    let selection = control.selection("proxy").await.unwrap();
     let manager = GroupManager::with_store(
         &[select("proxy", &["a", "b"], "a")],
         &nodes(),
@@ -439,7 +620,11 @@ async fn stale_persisted_choice_replaced_and_invalid_reload_preserves_live_state
     .await
     .unwrap();
     assert_eq!(choose(&manager, "proxy").name, "a");
-    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
+    let prepared = manager
+        .prepare_reload(&[select("proxy", &["b"], "b")], &nodes())
+        .unwrap();
+    assert_eq!(choose(&prepared, "proxy").name, "b");
+    assert_eq!(store.load_selections().await.unwrap(), persisted);
     assert!(
         manager
             .reload(&[select("proxy", &["missing"], "missing")], &nodes())
@@ -447,7 +632,94 @@ async fn stale_persisted_choice_replaced_and_invalid_reload_preserves_live_state
             .is_err()
     );
     assert_eq!(choose(&manager, "proxy").name, "a");
-    assert_eq!(store.get_selection("proxy").await.unwrap().as_deref(), None);
+    assert_eq!(store.load_selections().await.unwrap(), persisted);
+    assert_eq!(control.metadata().await.unwrap().control_revision, revision);
+    assert_eq!(control.selection("proxy").await.unwrap(), selection);
+
+    // Recovery chooses a frozen configuration after the disk configuration was
+    // constructed. Its valid override must still be available to the next load.
+    let restored = GroupManager::with_store(
+        &[select("proxy", &["a", "b", "c"], "a")],
+        &nodes(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(choose(&restored, "proxy").name, "c");
+    assert_eq!(restored.selected_source("proxy"), "api");
+    assert_eq!(store.load_selections().await.unwrap(), persisted);
+}
+
+#[tokio::test]
+async fn pure_nested_select_recovers_with_bounded_probes_and_preserves_backoff_on_reload() {
+    let groups = [
+        select("proxy", &["nested", "b"], "nested"),
+        select("nested", &["a", "c"], "a"),
+    ];
+    let manager = GroupManager::new(&groups, &nodes()).unwrap();
+    let now = Instant::now();
+    assert!(manager.due_targets(now).is_empty());
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        for _ in 0..manager.options.failure_threshold {
+            manager.failure_at(&mut inner, "a", now);
+        }
+    }
+    assert!(
+        manager
+            .select_node_at("proxy", Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, None, now)
+            .is_err()
+    );
+    assert_eq!(manager.selected_member("nested").as_deref(), Some("a"));
+    let due_at = now + RECOVERY_PROBE_INTERVAL;
+    assert!(
+        manager
+            .due_targets(due_at - Duration::from_nanos(1))
+            .is_empty()
+    );
+    let due = manager.due_targets(due_at);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].0.name(), "a");
+    assert_eq!(due[0].1, RECOVERY_PROBE_URL);
+    assert!(manager.due_targets(due_at).is_empty());
+
+    // A replacement worker takes ownership of the old pending recovery; an
+    // unchanged in-place reload retains the current worker's in-flight claim.
+    manager.reload(&groups, &nodes()).await.unwrap();
+    assert!(manager.due_targets(due_at).is_empty());
+    let candidate = manager.prepare_reload(&groups, &nodes()).unwrap();
+    let claimed = std::thread::scope(|scope| {
+        let attempts = (0..8)
+            .map(|_| scope.spawn(|| candidate.due_targets(due_at).len()))
+            .collect::<Vec<_>>();
+        attempts
+            .into_iter()
+            .map(|attempt| attempt.join().unwrap())
+            .sum::<usize>()
+    });
+    assert_eq!(claimed, 1);
+    assert!(candidate.due_targets(due_at).is_empty());
+    {
+        let mut inner = candidate.inner.lock().unwrap();
+        candidate.probe_result_at(&mut inner, "a", Err(anyhow::anyhow!("still down")), due_at);
+    }
+    let retry_at = due_at + RECOVERY_PROBE_INTERVAL * 2;
+    assert!(
+        candidate
+            .due_targets(retry_at - Duration::from_nanos(1))
+            .is_empty()
+    );
+    assert_eq!(candidate.due_targets(retry_at).len(), 1);
+    probe_at(&candidate, "a", 12, retry_at);
+    assert_eq!(choose_at(&candidate, "proxy", retry_at).name, "a");
+    assert_eq!(candidate.selected_member("nested").as_deref(), Some("a"));
+    // A select member's successful recovery does not enable periodic probes.
+    assert!(
+        candidate
+            .due_targets(retry_at + Duration::from_secs(7200))
+            .is_empty()
+    );
+    assert!(!manager.health("a").unwrap().available);
 }
 
 #[tokio::test]
@@ -1368,4 +1640,46 @@ fn builtin_deep_dag_caches_unavailable_branches_and_commits_only_selected_path()
         manager.inner.lock().unwrap().group_states["dead"].round_robin,
         1
     );
+}
+
+#[test]
+fn local_resource_probe_failures_preserve_health_and_release_scheduling() {
+    let manager = GroupManager::new(&[fallback("fallback", &["a", "b"])], &nodes()).unwrap();
+    manager.report_probe("a", Ok(Duration::from_millis(12)));
+    for _ in 0..10 {
+        manager.report_probe(
+            "a",
+            Err(std::io::Error::from_raw_os_error(libc::EMFILE).into()),
+        );
+    }
+    let healthy = manager.health("a").unwrap();
+    assert!(healthy.available);
+    assert_eq!(healthy.consecutive_failures, 0);
+    assert_eq!(healthy.latency, Some(Duration::from_millis(12)));
+    assert!(healthy.last_error.is_none());
+
+    for _ in 0..10 {
+        manager.passive_failure("b");
+    }
+    let before = manager.health("b").unwrap();
+    assert!(!before.available);
+    let now = Instant::now();
+    {
+        let mut inner = manager.inner.lock().unwrap();
+        inner.health.get_mut("b").unwrap().in_flight = true;
+        manager.probe_result_at(
+            &mut inner,
+            "b",
+            Err(std::io::Error::from_raw_os_error(libc::ENFILE).into()),
+            now,
+        );
+        let state = inner.health.get("b").unwrap();
+        assert!(!state.in_flight);
+        assert!(state.next_probe > now);
+    }
+    let after = manager.health("b").unwrap();
+    assert!(!after.available);
+    assert_eq!(after.consecutive_failures, before.consecutive_failures);
+    assert_eq!(after.last_checked_at, before.last_checked_at);
+    assert_eq!(after.last_error, before.last_error);
 }

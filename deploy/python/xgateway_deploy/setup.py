@@ -16,6 +16,7 @@ from .common import DeploymentError, atomic_write, command, private_directory, p
 from .configuration import build_config
 from .host import network_prerequisites, runtime_prerequisites
 from .web import ensure_web_token, existing_web_config, web_setup_summary
+from .yaml_config import load_config, unix_socket
 
 CONFIG = Path("/etc/xgateway/config.yaml")
 SERVICE = "xgateway.service"
@@ -118,8 +119,8 @@ def run_configuration(args, config, encoded, old_config):
     if active and args.no_start:
         raise DeploymentError("--no-start cannot replace an active service; stop it explicitly first")
     pid = None
-    socket = (config.get("api") or {}).get("unix-socket", "/run/xgateway/api.sock")
-    previous_socket = socket if args.enable_web else "/run/xgateway/api.sock"
+    socket = unix_socket(config)
+    previous_socket = unix_socket(load_config(old_config)) if old_config is not None else socket
     previous_sha256 = active_config_digest(previous_socket) if active else None
     if active:
         value = command(["systemctl", "show", "--property=MainPID", "--value", SERVICE]).stdout.strip()

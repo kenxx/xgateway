@@ -1,31 +1,24 @@
 //! Validated provider cache: never publish bytes that failed to parse.
 use crate::{config::ProviderConfig, rules::RuleSet};
 use anyhow::{Context, Result, bail};
+#[cfg(test)]
+use std::time::Duration;
 use std::{
     collections::BTreeMap,
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 pub type DownloadFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
 pub trait ProviderDownloader: Send + Sync {
     fn download<'a>(&'a self, url: &'a str, via: &'a str) -> DownloadFuture<'a>;
 }
+#[derive(Default)]
 pub struct DirectDownloader {
-    client: reqwest::Client,
-}
-impl Default for DirectDownloader {
-    fn default() -> Self {
-        Self {
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("TLS client"),
-        }
-    }
+    _private: (),
 }
 impl ProviderDownloader for DirectDownloader {
     fn download<'a>(&'a self, url: &'a str, via: &'a str) -> DownloadFuture<'a> {
@@ -33,22 +26,7 @@ impl ProviderDownloader for DirectDownloader {
             if via != "DIRECT" {
                 bail!("provider {url} requires proxy transport for {via}")
             }
-            let response = self.client.get(url).send().await?.error_for_status()?;
-            if response
-                .content_length()
-                .is_some_and(|s| s > 64 * 1024 * 1024)
-            {
-                bail!("provider exceeds 64 MiB limit")
-            }
-            let mut response = response;
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
-                if bytes.len() + chunk.len() > 64 * 1024 * 1024 {
-                    bail!("provider exceeds 64 MiB limit")
-                }
-                bytes.extend_from_slice(&chunk)
-            }
-            Ok(bytes)
+            crate::proxy::download_direct(url).await
         })
     }
 }

@@ -1,11 +1,11 @@
 //! Existing transport HTTP contract tests.
 use super::*;
-use crate::api::server::{bind_unix, serve_tcp, serve_unix};
-use tokio::{net::TcpListener, sync::watch};
+use crate::api::server::{bind_tcp, bind_unix, serve_tcp, serve_unix};
+use tokio::sync::watch;
 #[tokio::test]
 async fn actual_tcp_listener_serves_authenticated_http_and_shuts_down() {
     let fixture = fixture().await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = bind_tcp("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let address = listener.local_addr().unwrap();
     let (tx, rx) = watch::channel(false);
     let task = tokio::spawn(serve_tcp(listener, fixture.app, rx));
@@ -79,7 +79,7 @@ async fn actual_unix_listener_checks_peer_root_and_uses_same_http_contract() {
 #[tokio::test]
 async fn tcp_shutdown_closes_an_open_sse_stream() {
     let fixture = fixture().await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = bind_tcp("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let address = listener.local_addr().unwrap();
     let (tx, rx) = watch::channel(false);
     let task = tokio::spawn(serve_tcp(listener, fixture.app, rx));
