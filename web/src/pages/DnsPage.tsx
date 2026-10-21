@@ -100,7 +100,7 @@ export default function DnsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="网络服务"
         title="DNS"
@@ -127,7 +127,7 @@ export default function DnsPage() {
       />
       <MutationStatus mutation={mutation} />
       <div
-        className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5"
+        className="console-tabs"
         role="tablist"
         aria-label="DNS 资源"
       >
@@ -137,7 +137,7 @@ export default function DnsPage() {
             role="tab"
             aria-selected={tab === key}
             onClick={() => changeTab(key)}
-            className={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition ${tab === key ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'}`}
+            className="console-tab"
           >
             <Icon className="size-4" />
             {label}
@@ -145,7 +145,7 @@ export default function DnsPage() {
         ))}
       </div>
       {tab === 'upstreams' && (
-        <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+        <details className="rounded-none border border-slate-200 bg-white p-3 text-sm text-slate-600">
           <summary className="cursor-pointer font-medium text-slate-800">
             上游协议与配置
           </summary>
@@ -155,7 +155,7 @@ export default function DnsPage() {
               UDP 客户端也可使用 TCP、DoT 或 DoH 上游。裸 IP 保持兼容行为，上游 UDP/TCP
               跟随客户端。
             </p>
-            <pre className="overflow-x-auto rounded-lg bg-slate-50 p-3 font-mono text-xs leading-6 text-slate-700">
+            <pre className="overflow-x-auto rounded-none bg-slate-50 p-3 font-mono text-xs leading-6 text-slate-700">
               {`- name: global
   servers:
     - tcp://1.1.1.1:53
@@ -183,7 +183,7 @@ export default function DnsPage() {
       >
         <form
           onSubmit={applyFilters}
-          className="mb-5 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5"
+          className="mb-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5"
         >
           {tab !== 'upstreams' && (
             <Field label="域名后缀">
@@ -421,14 +421,14 @@ export default function DnsPage() {
         }}
         onConfirm={clearCache}
       >
-        <div className="space-y-4">
+        <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
               disabled={mutation.busy}
               checked={clearAll}
               onChange={(e) => setClearAll(e.target.checked)}
-              className="accent-indigo-600"
+              className="accent-[#126577]"
             />
             清理全部域名及记录类型
           </label>

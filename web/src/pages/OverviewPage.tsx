@@ -77,28 +77,28 @@ export default function OverviewPage() {
       value: formatCounter(openSessions),
       hint: '当前 TCP + UDP 代理会话',
       icon: Activity,
-      color: 'bg-indigo-50 text-indigo-500',
+      color: 'text-[#126577]',
     },
     {
       label: '累计接收',
       value: formatBytes(sample?.proxy.payload_to_client_total),
       hint: '代理有效载荷 · 发往客户端',
       icon: ArrowDownLeft,
-      color: 'bg-sky-50 text-sky-500',
+      color: 'text-[#126577]',
     },
     {
       label: '累计发送',
       value: formatBytes(sample?.proxy.payload_from_client_total),
       hint: '代理有效载荷 · 来自客户端',
       icon: ArrowUpRight,
-      color: 'bg-violet-50 text-violet-500',
+      color: 'text-[#126577]',
     },
     {
       label: 'DNS 缓存命中',
       value: hitRatio,
       hint: `${formatCounter(sample?.dns.queries_total)} 次累计查询`,
       icon: Globe2,
-      color: 'bg-emerald-50 text-emerald-500',
+      color: 'text-[#126577]',
     },
   ];
   const liveEvents = events
@@ -108,7 +108,7 @@ export default function OverviewPage() {
     .slice(-5)
     .reverse();
   return (
-    <div className="space-y-6 animate-rise">
+    <div className="space-y-3 animate-rise">
       <PageHeader
         eyebrow="GATEWAY OVERVIEW"
         title="网关概览"
@@ -124,15 +124,15 @@ export default function OverviewPage() {
           </Button>
         }
       />
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-5 py-4">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border border-[#cbd6de] border-l-[3px] border-l-[#16838d] bg-white px-3 py-2">
+        <div className="flex items-center gap-2">
           <span
-            className={`flex h-9 w-9 items-center justify-center rounded-full ${health.data?.status === 'ok' ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'}`}
+            className={`flex size-7 items-center justify-center border ${health.data?.status === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-500'}`}
           >
-            <ShieldCheck size={18} />
+            <ShieldCheck size={15} />
           </span>
           <div>
-            <p className="text-sm font-medium text-slate-800">
+            <p className="text-xs font-semibold text-[#20394c]">
               {health.data?.status === 'ok'
                 ? '网关运行正常'
                 : health.data?.status === 'degraded'
@@ -141,7 +141,7 @@ export default function OverviewPage() {
                     ? '网关健康检查失败'
                     : '正在读取网关状态'}
             </p>
-            <p className="mt-1 text-[11px] text-slate-400">
+            <p className="mt-0.5 font-mono text-[10px] text-slate-500">
               {data
                 ? `xgateway ${data.version} · ${data.kernel ?? '内核版本未提供'}`
                 : '以 API 返回的运行状态为准'}
@@ -149,7 +149,7 @@ export default function OverviewPage() {
           </div>
         </div>
         <Badge tone={connection.eventStatus === 'live' ? 'success' : 'warning'}>
-          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+          <span className="size-1.5 bg-current" />
           {connection.eventStatus === 'live' ? '事件连接正常' : '事件正在连接'}
         </Badge>
       </div>
@@ -158,27 +158,27 @@ export default function OverviewPage() {
         .map((query, index) => (
           <ErrorState key={index} error={query.error} onRetry={query.refresh} />
         ))}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(({ label, value, hint, icon: Icon, color }) => (
           <Card key={label}>
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-slate-500">{label}</p>
-              <span className={`rounded-lg p-2 ${color}`}>
-                <Icon size={17} />
+              <p className="text-[11px] font-semibold text-[#51697a]">{label}</p>
+              <span className={color}>
+                <Icon size={14} />
               </span>
             </div>
-            <p className="mt-5 break-words text-3xl font-semibold tracking-tight text-slate-900">
+            <p className="console-number mt-2 break-words text-2xl font-semibold leading-none text-[#172f43]">
               {value}
             </p>
-            <p className="mt-3 text-[10px] text-slate-400">{hint}</p>
+            <p className="mt-2 border-t border-[#e3e9ed] pt-1.5 text-[10px] text-slate-500">{hint}</p>
           </Card>
         ))}
       </div>
-      <div className="grid items-start gap-6 xl:grid-cols-[1.6fr_1fr]">
+      <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1.6fr)_minmax(300px,1fr)]">
         <Card
           title={
             <span className="flex items-center gap-2">
-              <Layers3 size={16} className="text-indigo-500" />
+              <Layers3 size={14} className="text-[#126577]" />
               出口策略
             </span>
           }
@@ -186,7 +186,7 @@ export default function OverviewPage() {
           action={
             <Link
               to="/groups"
-              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+              className="text-[11px] font-semibold text-[#126577] hover:text-[#0b4c5c]"
             >
               管理策略组 →
             </Link>
@@ -210,7 +210,7 @@ export default function OverviewPage() {
                   key: 'selected',
                   label: '当前出口',
                   render: (group) => (
-                    <span className="text-indigo-600">
+                    <span className="font-medium text-[#126577]">
                       {group.selected ?? group.resolution.node ?? '—'}
                     </span>
                   ),
@@ -229,7 +229,7 @@ export default function OverviewPage() {
               }
             />
           ) : (
-            <p className="py-8 text-center text-xs text-slate-400">正在读取策略组…</p>
+            <p className="py-4 text-center text-xs text-slate-500">正在读取策略组…</p>
           )}
           {groups.stale && (
             <p className="mt-3 text-xs text-amber-600">
@@ -244,13 +244,13 @@ export default function OverviewPage() {
         <Card
           title={
             <span className="flex items-center gap-2">
-              <Server size={16} className="text-indigo-500" />
+              <Server size={14} className="text-[#126577]" />
               运行信息
             </span>
           }
           action={data && <Badge tone="info">配置 v{data.meta.config_generation}</Badge>}
         >
-          <dl className="space-y-4 text-xs">
+          <dl className="divide-y divide-[#e3e9ed] text-[11px]">
             {[
               ['LAN 网络', lans.length ? lans.map((lan) => `${lan.lan_id} (${lan.interface})`).join('、') : undefined],
               ['网关地址', lans.length ? lans.map((lan) => `${lan.lan_id}: ${lan.address}`).join('、') : undefined],
@@ -264,29 +264,29 @@ export default function OverviewPage() {
             ].map(([label, value]) => (
               <div
                 key={label}
-                className="flex justify-between gap-4 border-b border-slate-100 pb-3 last:border-0 last:pb-0"
+                className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 py-1.5"
               >
-                <dt className="shrink-0 text-slate-400">{label}</dt>
-                <dd className="break-all text-right font-medium text-slate-700">{value ?? '—'}</dd>
+                <dt className="text-slate-500">{label}</dt>
+                <dd className="break-all text-right font-medium text-[#354e61]">{value ?? '—'}</dd>
               </div>
             ))}
           </dl>
         </Card>
       </div>
-      <div className="grid items-start gap-6 xl:grid-cols-2">
+      <div className="grid items-start gap-3 xl:grid-cols-2">
         <Card
           title={
             <span className="flex items-center gap-2">
-              <Network size={16} className="text-indigo-500" />
+              <Network size={14} className="text-[#126577]" />
               组件健康
             </span>
           }
           description="状态来自 daemon 的最新检查。"
         >
           {health.data ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-2">
               {Object.entries(health.data.components).map(([name, component]) => (
-                <div key={name} className="rounded-lg border border-slate-100 p-3">
+                <div key={name} className="border border-[#dce4e9] bg-[#fbfcfd] p-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-slate-700">{name}</span>
                     <Badge
@@ -306,7 +306,7 @@ export default function OverviewPage() {
                     </Badge>
                   </div>
                   {component.message && (
-                    <p className="mt-2 break-words text-[11px] leading-5 text-slate-500">
+                    <p className="mt-1 break-words text-[10px] leading-4 text-slate-500">
                       {component.message}
                     </p>
                   )}
@@ -320,31 +320,27 @@ export default function OverviewPage() {
         <Card
           title={
             <span className="flex items-center gap-2">
-              <Clock3 size={16} className="text-indigo-500" />
+              <Clock3 size={14} className="text-[#126577]" />
               最近活动
             </span>
           }
           description={`本次连接已跟踪 ${operations.length} 个操作。`}
           action={
-            <Link to="/activity" className="text-xs font-medium text-indigo-600">
+            <Link to="/activity" className="text-[11px] font-semibold text-[#126577]">
               查看活动 →
             </Link>
           }
         >
           {liveEvents.length ? (
-            <div className="space-y-4">
+            <div className="divide-y divide-[#e3e9ed]">
               {liveEvents.map((event, index) => (
                 <div
                   key={`${event.id ?? event.receivedAt}-${index}`}
-                  className="flex items-start gap-3"
+                  className="flex items-center gap-2 py-1.5"
                 >
-                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-indigo-400" />
-                  <div>
-                    <p className="text-xs font-medium text-slate-700">{event.type}</p>
-                    <p className="mt-1 text-[10px] text-slate-400">
-                      {formatDate(event.receivedAt)}
-                    </p>
-                  </div>
+                  <span className="size-1.5 shrink-0 bg-[#16838d]" />
+                  <p className="min-w-0 flex-1 truncate text-[11px] font-medium text-[#354e61]">{event.type}</p>
+                  <p className="shrink-0 font-mono text-[10px] text-slate-500">{formatDate(event.receivedAt)}</p>
                 </div>
               ))}
             </div>
@@ -357,8 +353,8 @@ export default function OverviewPage() {
         </Card>
       </div>
       {sample && (
-        <div className="px-1">
-          <p className="text-[11px] leading-6 text-slate-400">
+        <div>
+          <p className="text-[10px] leading-4 text-slate-500">
             流量为当前计数周期的累计代理有效载荷，不包括 DIRECT 流量。周期开始于{' '}
             {formatDate(sample.counter_since)}。
           </p>

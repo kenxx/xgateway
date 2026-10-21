@@ -70,7 +70,7 @@ export default function NodesPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="代理出口"
         title="节点"
@@ -87,7 +87,7 @@ export default function NodesPage() {
         }
       />
       <Card>
-        <div className="grid gap-4 sm:grid-cols-2 lg:max-w-2xl">
+        <div className="grid gap-3 sm:grid-cols-2 lg:max-w-2xl">
           <Field label="生命周期">
             <Select value={status} onChange={(event) => setStatus(event.target.value)}>
               <option value="active">当前生效</option>
@@ -106,7 +106,7 @@ export default function NodesPage() {
       </Card>
       {!isAdmin && <p className="text-sm text-slate-500">当前为只读账户，可查看节点和测速结果。</p>}
       {data?.meta.updating && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <div className="rounded-none border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
           配置正在发布，暂时无法启动测速。
         </div>
       )}
@@ -123,12 +123,12 @@ export default function NodesPage() {
         <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
       )}
       {collection.snapshotExpired && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p className="rounded-none border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
           分页快照已过期，请刷新后继续翻页。
         </p>
       )}
       {collection.stale && !collection.snapshotExpired && (
-        <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+        <p className="rounded-none border border-cyan-200 bg-cyan-50 px-3 py-3 text-sm text-cyan-900">
           网关已有新的变更。当前页保留原快照，刷新可读取最新健康状态。
         </p>
       )}
@@ -138,7 +138,7 @@ export default function NodesPage() {
         action={data?.total != null ? <Badge>{data.total} 个节点</Badge> : undefined}
       >
         {collection.loading && !data ? (
-          <p className="py-6 text-sm text-slate-500">正在读取节点…</p>
+          <p className="py-3 text-sm text-slate-500">正在读取节点…</p>
         ) : (
           <DataTable<Node>
             rows={data?.items ?? []}
@@ -216,7 +216,7 @@ export default function NodesPage() {
                 render: (node) => (
                   <div className="space-y-1 whitespace-nowrap text-xs tabular-nums text-slate-600">
                     <p className="flex items-center gap-1.5">
-                      <ArrowUp size={12} className="text-indigo-500" />
+                      <ArrowUp size={12} className="text-[#16838d]" />
                       {trafficBytes(node.payload_from_client_total)}
                     </p>
                     <p className="flex items-center gap-1.5">

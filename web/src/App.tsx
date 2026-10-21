@@ -75,10 +75,10 @@ const pages = sections.flatMap((section) => section.items);
 function ConnectionPage() {
   const { connection, disconnect } = useGateway();
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader eyebrow="CONNECTION" title="连接设置" description="当前控制台会话与访问权限。" />
       <Card title="当前连接" action={<Badge tone="success">已认证</Badge>}>
-        <dl className="space-y-4 text-sm">
+        <dl className="space-y-2 text-xs">
           {[
             ['API 地址', connection.endpoint],
             ['身份', connection.actor],
@@ -87,14 +87,14 @@ function ConnectionPage() {
           ].map(([label, value]) => (
             <div
               key={label}
-              className="grid gap-2 border-b border-slate-100 pb-4 sm:grid-cols-[140px_1fr]"
+              className="grid gap-2 border-b border-[#dce4e9] py-2 sm:grid-cols-[120px_1fr]"
             >
               <dt className="text-slate-400">{label}</dt>
               <dd className="break-all text-slate-700">{value ?? '—'}</dd>
             </div>
           ))}
         </dl>
-        <p className="my-5 text-xs leading-6 text-slate-500">
+        <p className="my-3 text-[11px] leading-5 text-slate-500">
           token
           仅保存在页面内存中。断开连接会清除当前身份、事件与操作列表；服务器已接受的后台操作会继续执行。
         </p>
@@ -113,7 +113,7 @@ export default function App() {
   if (connection.status !== 'connected') return <ConnectPage />;
   const current = pages.find((page) => page.path === location.pathname);
   return (
-    <div className="min-h-screen bg-[#f4f6fa]">
+    <div className="min-h-screen bg-[#eef2f5]">
       {mobileOpen && (
         <button
           aria-label="关闭导航"
@@ -122,13 +122,16 @@ export default function App() {
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col bg-[#11182a] text-slate-300 transition-transform lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-40 flex w-52 flex-col border-r border-[#0c2639] bg-[#142b3d] text-[#b1c2ce] transition-transform lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <div className="flex h-[76px] shrink-0 items-center gap-3 border-b border-white/5 px-6">
-          <Waypoints size={27} className="text-indigo-400" />
-          <span className="text-lg font-semibold tracking-tight text-white">
-            xgateway<span className="ml-1 text-indigo-400">.</span>
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/15 px-3">
+          <span className="flex size-7 items-center justify-center border border-[#397585] bg-[#1d4857] text-[#a8e3e6]">
+            <Waypoints size={16} strokeWidth={1.8} />
           </span>
+          <div className="min-w-0 leading-none">
+            <span className="block text-[13px] font-semibold tracking-tight text-white">xgateway</span>
+            <span className="mt-1 block font-mono text-[9px] tracking-[0.14em] text-[#7ea1ae]">CONTROL PLANE</span>
+          </div>
           <button
             aria-label="关闭导航"
             className="ml-auto text-slate-400 lg:hidden"
@@ -137,10 +140,10 @@ export default function App() {
             <X size={18} />
           </button>
         </div>
-        <nav aria-label="主导航" className="flex-1 overflow-y-auto px-3 py-4">
+        <nav aria-label="主导航" className="scrollbar-thin flex-1 overflow-y-auto px-2 py-2">
           {sections.map((section) => (
-            <div key={section.label} className="mb-5">
-              <p className="mb-2 px-3 text-[10px] tracking-widest text-slate-500">
+            <div key={section.label} className="mb-2">
+              <p className="border-b border-white/10 px-2 py-1.5 font-mono text-[9px] font-semibold tracking-[0.12em] text-[#7894a4]">
                 {section.label}
               </p>
               {section.items.map(({ path, label, icon: Icon }) => (
@@ -150,47 +153,47 @@ export default function App() {
                   end={path === '/'}
                   onClick={() => setMobileOpen(false)}
                   className={({ isActive }) =>
-                    `my-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] transition-colors ${isActive ? 'bg-indigo-500/15 font-medium text-indigo-300' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'}`
+                    `my-0.5 flex min-h-8 items-center gap-2 border-l-2 px-2 text-[11px] transition-colors ${isActive ? 'border-[#51cad2] bg-[#25485a] font-semibold text-white' : 'border-transparent text-[#a8bac7] hover:bg-white/5 hover:text-white'}`
                   }
                 >
-                  <Icon size={17} strokeWidth={1.7} />
+                  <Icon size={14} strokeWidth={1.8} />
                   {label}
                 </NavLink>
               ))}
             </div>
           ))}
         </nav>
-        <div className="shrink-0 border-t border-white/5 p-4">
+        <div className="shrink-0 border-t border-white/15 p-2">
           <NavLink
             to="/connection"
             onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-3 rounded-lg p-2 text-xs hover:bg-white/5"
+            className="flex items-center gap-2 p-1.5 text-[11px] hover:bg-white/5"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-700/40 text-slate-300">
-              <Cable size={17} />
+            <span className="flex size-7 items-center justify-center border border-white/15 bg-white/5 text-[#aed9df]">
+              <Cable size={14} />
             </span>
             <div className="min-w-0">
               <p className="truncate text-slate-200">{connection.actor}</p>
-              <p className="mt-1 text-[10px] text-slate-500">
+              <p className="mt-0.5 text-[9px] text-[#839cac]">
                 {connection.role === 'admin' ? '管理员' : '只读身份'} · 连接设置
               </p>
             </div>
             <ChevronRight size={14} className="ml-auto text-slate-500" />
           </NavLink>
-          <div className="mt-4 flex items-center justify-between px-2 text-[10px] text-slate-500">
+          <div className="mt-1 flex items-center justify-between border-t border-white/10 px-1.5 pt-2 font-mono text-[9px] text-[#8ea7b5]">
             <span>v{connection.system?.version ?? '—'}</span>
             <span
-              className={`flex items-center gap-1.5 ${connection.eventStatus === 'live' ? 'text-emerald-400/80' : 'text-amber-400/80'}`}
+              className={`flex items-center gap-1.5 ${connection.eventStatus === 'live' ? 'text-emerald-300' : 'text-amber-300'}`}
             >
-              <span className="h-1 w-1 rounded-full bg-current" />
+              <span className="size-1.5 bg-current" />
               {connection.eventStatus === 'live' ? '事件在线' : '事件重连中'}
             </span>
           </div>
         </div>
       </aside>
-      <div className="lg:ml-60">
-        <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-5 backdrop-blur sm:px-8">
-          <div className="flex items-center gap-3">
+      <div className="min-w-0 lg:ml-52">
+        <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-2 border-b border-[#cbd6de] bg-white px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               aria-label="打开导航"
               onClick={() => setMobileOpen(true)}
@@ -198,13 +201,13 @@ export default function App() {
             >
               <Menu size={21} />
             </button>
-            <span className="hidden text-xs text-slate-400 sm:inline">控制台</span>
-            <ChevronRight size={13} className="hidden text-slate-300 sm:inline" />
-            <span className="text-xs font-medium text-slate-600">
+            <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] text-[#678091] sm:inline">工作台</span>
+            <ChevronRight size={12} className="hidden text-[#b5c5cf] sm:inline" />
+            <span className="truncate text-xs font-semibold text-[#20394c]">
               {current?.label ?? '连接设置'}
             </span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-3">
             <Badge tone={connection.role === 'admin' ? 'info' : 'neutral'}>
               <ShieldCheck size={12} />
               {connection.role === 'admin' ? '管理员' : '只读'}
@@ -214,7 +217,7 @@ export default function App() {
               target="_blank"
               rel="noreferrer"
               aria-label="项目文档"
-              className="text-slate-400 hover:text-indigo-600"
+              className="text-[#657c8c] hover:text-[#126577]"
             >
               <CircleHelp size={18} />
             </a>
@@ -222,13 +225,13 @@ export default function App() {
               onClick={disconnect}
               aria-label="断开连接"
               title="断开连接"
-              className="text-slate-400 hover:text-rose-600"
+              className="text-[#657c8c] hover:text-rose-700"
             >
               <LogOut size={17} />
             </button>
           </div>
         </header>
-        <main className="mx-auto max-w-[1600px] p-5 sm:p-8">
+        <main className="mx-auto max-w-[1920px] p-3 sm:p-4">
           <Routes>
             {pages.map(({ path, page: Page }) => (
               <Route key={path} path={path} element={<Page />} />
@@ -236,7 +239,7 @@ export default function App() {
             <Route path="/connection" element={<ConnectionPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-          <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-[10px] text-slate-400">
+          <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd6de] pt-2 font-mono text-[9px] text-[#718796]">
             <span className="flex items-center gap-1.5">
               <Radio size={12} />
               xgateway · 网络控制台
@@ -245,7 +248,7 @@ export default function App() {
               href="https://github.com/kenxx/xgateway"
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1 hover:text-indigo-500"
+              className="flex items-center gap-1 hover:text-[#126577]"
             >
               项目与文档
               <ArrowUpRight size={12} />

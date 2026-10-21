@@ -157,7 +157,7 @@ export default function HostPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         title="宿主状态"
         eyebrow="系统资源"
@@ -173,23 +173,23 @@ export default function HostPage() {
       {error != null && <ErrorState error={error} />}
       {host ? (
         <>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Card>
-              <p className="flex items-center gap-2 text-sm text-slate-500">
-                <Shield size={16} />
+              <p className="flex items-center gap-2 text-[11px] text-slate-500">
+                <Shield size={14} />
                 总体一致性
               </p>
-              <div className="mt-4">
+              <div className="mt-2">
                 <SyncBadge value={host.in_sync} />
               </div>
-              <p className="mt-3 text-xs text-slate-400">检查于 {dateTime(host.checked_at)}</p>
+              <p className="mt-1 text-[10px] text-slate-500">检查于 {dateTime(host.checked_at)}</p>
             </Card>
             <Card>
-              <p className="flex items-center gap-2 text-sm text-slate-500">
-                <Cpu size={16} />
+              <p className="flex items-center gap-2 text-[11px] text-slate-500">
+                <Cpu size={14} />
                 内核参数漂移
               </p>
-              <p className="mt-3 text-3xl font-semibold text-slate-900">
+              <p className="console-number mt-1 text-xl font-semibold text-[#20394c]">
                 {driftCount}
                 <span className="ml-2 text-sm font-normal text-slate-400">
                   / {host.sysctl.length} 项
@@ -197,12 +197,12 @@ export default function HostPage() {
               </p>
             </Card>
             <Card>
-              <p className="flex items-center gap-2 text-sm text-slate-500">
-                <Network size={16} />
+              <p className="flex items-center gap-2 text-[11px] text-slate-500">
+                <Network size={14} />
                 期望配置版本
               </p>
-              <p className="mt-3 text-3xl font-semibold text-slate-900">{host.config_generation}</p>
-              <p className="mt-2 text-xs text-slate-400">未完成的检查项会明确显示为未确认</p>
+              <p className="console-number mt-1 text-xl font-semibold text-[#20394c]">{host.config_generation}</p>
+              <p className="mt-1 text-[10px] text-slate-500">未完成的检查项会明确显示为未确认</p>
             </Card>
           </div>
           {host.lan_interfaces && (
@@ -260,9 +260,9 @@ export default function HostPage() {
               ]}
             />
           </Card>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-3 lg:grid-cols-2">
             <Card title="策略路由" action={<SyncBadge value={host.policy_routing.in_sync} />}>
-              <dl className="mb-4 grid grid-cols-2 gap-4 text-sm">
+              <dl className="mb-2 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-slate-500">策略规则已存在</dt>
                   <dd className="mt-2 font-medium">{scalar(host.policy_routing.rule_present)}</dd>
@@ -278,7 +278,7 @@ export default function HostPage() {
               <DetailJson title="查看期望规则与实际路由" value={host.policy_routing} />
             </Card>
             <Card title="防火墙" action={<SyncBadge value={host.nftables.in_sync} />}>
-              <dl className="mb-4 grid grid-cols-2 gap-4 text-sm">
+              <dl className="mb-2 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-slate-500">所属规则表</dt>
                   <dd className="mt-2 font-mono text-xs">{scalar(host.nftables.table)}</dd>
@@ -339,7 +339,7 @@ export default function HostPage() {
               ]}
               empty={<EmptyState title="未返回 TC 挂载记录" />}
             />
-            <div className="mt-4">
+            <div className="mt-2">
               <DetailJson title="连接终止保护状态" value={host.termination_enforcement} />
             </div>
           </Card>
@@ -405,7 +405,7 @@ export default function HostPage() {
               </p>
             )}
             {plan && (
-              <div className="mt-5 space-y-4">
+              <div className="mt-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-medium">
                     基于配置版本 {plan.config_generation}，共 {plan.planned.length} 项计划
@@ -445,7 +445,7 @@ export default function HostPage() {
                 />
                 <DetailJson title="查看完整修复计划" value={plan} />
                 {applyUncertain ? (
-                  <p className="rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                  <p className="rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-800">
                     本次修复的最终结果尚未确认。可在操作中心查询已接受的任务，或手动重试原请求。重试保留原配置版本与幂等标识，已接受的请求会返回原操作。
                   </p>
                 ) : (
@@ -474,7 +474,7 @@ export default function HostPage() {
               </div>
             )}
             {applyResult && (
-              <div className="mt-5 rounded-xl border border-slate-200 p-4">
+              <div className="mt-3 rounded-none border border-slate-200 p-3">
                 <div className="mb-3 flex items-center gap-3">
                   <h3 className="text-sm font-semibold">修复结果</h3>
                   <Badge tone={applyResult.status === 'succeeded' ? 'success' : 'danger'}>
@@ -513,17 +513,17 @@ export default function HostPage() {
         onConfirm={apply}
         onClose={() => setConfirmOpen(false)}
       >
-        <div className="space-y-4">
+        <div className="space-y-2">
           <p className="text-sm text-slate-600">
             预览涉及 {plan?.planned.length ?? 0} 项资源，基准配置版本{' '}
             {plan?.config_generation ?? '—'}。实际执行时会重新检查当前状态。
           </p>
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+          <label className="flex cursor-pointer items-start gap-3 rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-900">
             <input
               type="checkbox"
               checked={acknowledged}
               onChange={(event) => setAcknowledged(event.target.checked)}
-              className="mt-1 h-4 w-4 shrink-0 accent-indigo-600"
+              className="mt-1 h-4 w-4 shrink-0 accent-[#126577]"
             />
             我已审阅计划，确认修复范围与网络影响，并允许修改宿主资源。
           </label>

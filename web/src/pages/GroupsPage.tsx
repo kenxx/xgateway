@@ -117,7 +117,7 @@ export default function GroupsPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="流量路由"
         title="策略组"
@@ -135,7 +135,7 @@ export default function GroupsPage() {
       />
       <Card>
         <form
-          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[180px_180px_1fr_auto] xl:items-end"
+          className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[180px_180px_1fr_auto] xl:items-end"
           onSubmit={(event) => {
             event.preventDefault();
             setAppliedName(name.trim());
@@ -171,14 +171,14 @@ export default function GroupsPage() {
       </Card>
       {!isAdmin && <p className="text-sm text-slate-500">当前为只读账户，可查看策略和状态。</p>}
       {data?.meta.updating && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <div className="rounded-none border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
           配置正在发布，暂时无法修改选择或启动测速。
         </div>
       )}
       {notice && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          className="rounded-none border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-800"
         >
           {notice}
         </div>
@@ -196,12 +196,12 @@ export default function GroupsPage() {
         <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
       )}
       {collection.snapshotExpired && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p className="rounded-none border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
           分页快照已过期，请刷新后继续翻页。
         </p>
       )}
       {collection.stale && !collection.snapshotExpired && (
-        <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+        <p className="rounded-none border border-cyan-200 bg-cyan-50 px-3 py-3 text-sm text-cyan-900">
           网关已有新的变更。当前页保留原快照，刷新可读取最新选择和健康状态。
         </p>
       )}
@@ -218,7 +218,7 @@ export default function GroupsPage() {
           />
         </Card>
       )}
-      <div className="grid gap-4 2xl:grid-cols-2">
+      <div className="grid gap-3 2xl:grid-cols-2">
         {data?.items.map((group) => {
           const key = `${group.config_generation}:${group.name}`;
           const writable =
@@ -235,7 +235,7 @@ export default function GroupsPage() {
               key={key}
               title={
                 <span className="flex items-center gap-2">
-                  <Layers3 size={17} className="text-indigo-500" />
+                  <Layers3 size={17} className="text-[#16838d]" />
                   <span className="break-all">{group.name}</span>
                 </span>
               }
@@ -245,32 +245,32 @@ export default function GroupsPage() {
                 </Badge>
               }
             >
-              <div className="mb-5 flex flex-wrap items-center gap-2">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
                 <Badge>{typeLabels[group.type]}</Badge>
-                <span className="text-xs text-slate-500">配置版本 {group.config_generation}</span>
+                <span className="font-mono text-[10px] text-slate-500">配置版本 {group.config_generation}</span>
                 {group.listen_port != null && (
-                  <span className="text-xs text-slate-500">监听端口 {group.listen_port}</span>
+                  <span className="font-mono text-[10px] text-slate-500">监听端口 {group.listen_port}</span>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
-                <div>
-                  <p className="text-xs text-slate-500">打开的代理会话</p>
-                  <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+              <div className="grid grid-cols-2 divide-x divide-[#dce4e9] border-y border-[#dce4e9] bg-[#f7f9fa] py-2">
+                <div className="px-2">
+                  <p className="text-[10px] text-slate-500">代理会话</p>
+                  <p className="console-number mt-0.5 text-lg font-semibold text-[#20394c]">
                     {group.proxy_sessions_open.toLocaleString('zh-CN')}
                   </p>
                 </div>
-                <div>
-                  <p className="text-xs text-slate-500">FLOW 缓存观察 · 近似</p>
-                  <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+                <div className="px-2">
+                  <p className="text-[10px] text-slate-500">FLOW 观察 · 近似</p>
+                  <p className="console-number mt-0.5 text-lg font-semibold text-[#20394c]">
                     {group.flow_observations.count?.toLocaleString('zh-CN') ?? '—'}
                   </p>
                 </div>
               </div>
-              <div className="mt-4 rounded-lg bg-slate-50 p-3">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
+              <div className="mt-2 border border-[#dce4e9] bg-[#fbfcfd] px-2.5 py-2">
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   <span className="text-slate-500">当前解析</span>
                   <ChevronRight size={13} className="text-slate-400" />
-                  <span className="font-medium text-slate-900">
+                  <span className="font-semibold text-[#20394c]">
                     {group.resolution.target
                       ? memberLabel(group.resolution.target.name)
                       : group.resolution.status === 'determined'
@@ -279,7 +279,7 @@ export default function GroupsPage() {
                   </span>
                 </div>
                 {group.resolution.status === 'indeterminate' && (
-                  <p className="mt-1.5 break-words text-xs text-slate-500">
+                  <p className="mt-1 break-words text-[10px] text-slate-500">
                     候选出口：{group.resolution.candidates.map(memberLabel).join('、') || '无'}
                     {group.strategy === 'round-robin' || group.resolution.reason === 'nested_group_depends_on_future_sessions'
                       ? '；由下一条连接的轮询结果决定。'
@@ -287,16 +287,16 @@ export default function GroupsPage() {
                   </p>
                 )}
                 {group.resolution.status === 'unavailable' && (
-                  <p className="mt-1.5 text-xs text-rose-600">
+                  <p className="mt-1 text-[10px] text-rose-700">
                     当前选择无法解析到可用出口，请检查成员健康状态。
                   </p>
                 )}
               </div>
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 {group.members.map((member) => (
                   <span
                     key={member}
-                    className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-1 text-xs ${group.selected === member ? 'border-indigo-200 bg-indigo-50 font-medium text-indigo-700' : 'border-slate-200 text-slate-600'}`}
+                    className={`inline-flex max-w-full items-center gap-1 rounded-none border px-2 py-1 text-xs ${group.selected === member ? 'border-cyan-200 bg-cyan-50 font-medium text-[#126577]' : 'border-slate-200 text-slate-600'}`}
                   >
                     {group.selected === member && <Check size={12} />}
                     <span className="truncate">{memberLabel(member)}</span>
@@ -304,7 +304,7 @@ export default function GroupsPage() {
                 ))}
               </div>
               {group.type === 'select' && (
-                <div className="mt-4 space-y-3">
+                <div className="mt-2 space-y-3">
                   <p className="text-xs text-slate-500">
                     当前来源：{group.selected_source === 'api' ? 'API 持久选择' : '配置默认'} ·
                     配置默认：{group.default ?? '—'}
@@ -344,8 +344,8 @@ export default function GroupsPage() {
                   )}
                 </div>
               )}
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                <p className="text-xs text-slate-500">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#dce4e9] pt-2">
+                <p className="text-[10px] text-slate-500">
                   {group.status === 'draining'
                     ? `排空截止：${trafficTime(group.drain_deadline)}`
                     : '选择只影响新连接；组测速包含直连与代理节点，REJECT 无需测速。'}

@@ -172,7 +172,7 @@ export default function ConfigPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         title="配置管理"
         eyebrow="配置与变更"
@@ -188,17 +188,17 @@ export default function ConfigPage() {
       {error != null && <ErrorState error={error} />}
       {config ? (
         <>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Card>
-              <p className="text-sm text-slate-500">当前配置版本</p>
-              <p className="mt-3 text-3xl font-semibold tracking-tight text-slate-900">
+              <p className="text-[11px] text-slate-500">当前配置版本</p>
+              <p className="console-number mt-1 text-xl font-semibold text-[#20394c]">
                 {config.config_generation}
               </p>
-              <p className="mt-2 text-xs text-slate-500">加载于 {dateTime(config.loaded_at)}</p>
+              <p className="mt-1 text-[10px] text-slate-500">加载于 {dateTime(config.loaded_at)}</p>
             </Card>
             <Card>
-              <p className="text-sm text-slate-500">服务器源文件</p>
-              <div className="mt-4">
+              <p className="text-[11px] text-slate-500">服务器源文件</p>
+              <div className="mt-2">
                 <Badge
                   tone={
                     config.source_changed === true
@@ -217,8 +217,8 @@ export default function ConfigPage() {
               </div>
             </Card>
             <Card>
-              <p className="text-sm text-slate-500">依赖文件</p>
-              <div className="mt-4">
+              <p className="text-[11px] text-slate-500">依赖文件</p>
+              <div className="mt-2">
                 <Badge
                   tone={
                     config.dependency_changed === true
@@ -238,7 +238,7 @@ export default function ConfigPage() {
             </Card>
           </div>
           {config.source_error && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            <div className="rounded-none border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               源文件检查未完成：{config.source_error}
             </div>
           )}
@@ -261,8 +261,8 @@ export default function ConfigPage() {
                 ['2', '准备候选并审阅', '查看节点、规则与结构变更'],
                 ['3', '确认后生效', '使用候选 ID 与配置版本提交'],
               ].map(([step, title, detail]) => (
-                <li key={step} className="flex gap-3 rounded-xl bg-slate-50 p-4">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-sm font-semibold text-indigo-600 ring-1 ring-slate-200">
+                <li key={step} className="flex gap-3 rounded-none bg-slate-50 p-3">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-none bg-white text-sm font-semibold text-[#126577] ring-1 ring-slate-200">
                     {step}
                   </span>
                   <div>
@@ -273,7 +273,7 @@ export default function ConfigPage() {
               ))}
             </ol>
             {!admin && (
-              <p className="mt-4 text-sm text-slate-500">
+              <p className="mt-2 text-sm text-slate-500">
                 当前凭证为只读，配置校验与提交需要管理员权限。
               </p>
             )}
@@ -307,18 +307,18 @@ export default function ConfigPage() {
                 </Badge>
               }
             >
-              <div className="grid gap-5 lg:grid-cols-2">
+              <div className="grid gap-3 lg:grid-cols-2">
                 {candidate.diff.lans && (
-                  <div className="rounded-xl border border-slate-200 p-4">
+                  <div className="rounded-none border border-slate-200 p-3">
                     <h3 className="mb-3 text-sm font-medium">LAN 网络与 DHCP 变更</h3>
                     <Changes value={candidate.diff.lans} />
                   </div>
                 )}
-                <div className="rounded-xl border border-slate-200 p-4">
+                <div className="rounded-none border border-slate-200 p-3">
                   <h3 className="mb-3 text-sm font-medium">节点变更</h3>
                   <Changes value={candidate.diff.nodes} />
                 </div>
-                <div className="rounded-xl border border-slate-200 p-4">
+                <div className="rounded-none border border-slate-200 p-3">
                   <h3 className="mb-3 text-sm font-medium">代理组变更</h3>
                   <Changes value={candidate.diff.groups} />
                 </div>
@@ -332,9 +332,9 @@ export default function ConfigPage() {
                 <span>宿主结构变化：{scalar(objectValue(candidate.diff.host).changed)}</span>
               </div>
               {candidate.diagnostics.length > 0 && (
-                <div className="mb-4 space-y-2">
+                <div className="mb-2 space-y-2">
                   {candidate.diagnostics.map((diagnostic, index) => (
-                    <div key={index} className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                    <div key={index} className="rounded-none bg-amber-50 p-3 text-sm text-amber-900">
                       <strong>{diagnostic.code}</strong> · {diagnostic.message}
                       {diagnostic.source && (
                         <p className="mt-1 text-xs">
@@ -348,7 +348,7 @@ export default function ConfigPage() {
                 </div>
               )}
               {candidate.restart_required && (
-                <div className="mb-4 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                <div className="mb-2 rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-800">
                   此候选包含不能热更新的字段，需在服务器安排服务重启。
                   {candidate.restart_fields?.length ? (
                     <p className="mt-1 break-words font-mono text-xs">
@@ -358,12 +358,12 @@ export default function ConfigPage() {
                 </div>
               )}
               {reloadUncertain ? (
-                <p className="mb-4 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                <p className="mb-2 rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-800">
                   本次提交的最终结果尚未确认。可在操作中心查询已接受的任务，或手动重试同一次提交；重试使用相同幂等标识，已接受的请求会返回原操作。
                 </p>
               ) : (
                 (expired || conflict) && (
-                  <p className="mb-4 text-sm text-rose-600">
+                  <p className="mb-2 text-sm text-rose-600">
                     {expired
                       ? '候选已过期，请重新校验。'
                       : '实例或生效配置版本已变化，请刷新后重新校验。'}
@@ -371,7 +371,7 @@ export default function ConfigPage() {
                 )
               )}
               <DetailJson title="查看完整差异与候选摘要" value={candidate} />
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <p className="break-all font-mono text-xs text-slate-400">
                   {candidate.candidate_id}
                 </p>
@@ -404,7 +404,7 @@ export default function ConfigPage() {
                   <DetailJson key={key} title={label} value={config.config[key]} />
                 ))}
             </div>
-            <div className="mt-4">
+            <div className="mt-2">
               <DetailJson title="查看完整脱敏配置" value={config.config} />
             </div>
             <MetaLine meta={config.meta} />
@@ -456,7 +456,7 @@ export default function ConfigPage() {
         onClose={() => setConfirmOpen(false)}
       >
         {candidate && (
-          <div className="space-y-2 rounded-xl bg-slate-50 p-4 text-sm">
+          <div className="space-y-2 rounded-none bg-slate-50 p-3 text-sm">
             <p>
               基准配置版本：<strong>{candidate.base_generation}</strong>
             </p>

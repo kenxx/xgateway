@@ -61,33 +61,33 @@ export default function OperationsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         title="操作中心"
         eyebrow="任务状态"
         description="跟踪本次连接发起的操作，也可通过操作 ID 查询服务端持久记录。"
       />
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-3">
         <Card>
-          <p className="flex items-center gap-2 text-sm text-slate-500">
+          <p className="flex items-center gap-2 text-[11px] text-slate-500">
             <Clock3 size={16} />
             排队或执行中
           </p>
-          <p className="mt-3 text-3xl font-semibold text-indigo-600">{running}</p>
+          <p className="console-number mt-1 text-xl font-semibold text-[#126577]">{running}</p>
         </Card>
         <Card>
-          <p className="flex items-center gap-2 text-sm text-slate-500">
+          <p className="flex items-center gap-2 text-[11px] text-slate-500">
             <CircleCheck size={16} />
             已完成
           </p>
-          <p className="mt-3 text-3xl font-semibold text-slate-900">{succeeded}</p>
+          <p className="console-number mt-1 text-xl font-semibold text-[#20394c]">{succeeded}</p>
         </Card>
         <Card>
-          <p className="flex items-center gap-2 text-sm text-slate-500">
+          <p className="flex items-center gap-2 text-[11px] text-slate-500">
             <ListChecks size={16} />
             执行失败
           </p>
-          <p className="mt-3 text-3xl font-semibold text-slate-900">{failed}</p>
+          <p className="console-number mt-1 text-xl font-semibold text-[#20394c]">{failed}</p>
         </Card>
       </div>
       <Card
@@ -216,7 +216,7 @@ export default function OperationsPage() {
             </div>
           }
         >
-          <p className="mb-5 break-all font-mono text-xs text-slate-500">{selected.id}</p>
+          <p className="mb-3 break-all font-mono text-xs text-slate-500">{selected.id}</p>
           <dl className="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
             {[
               ['操作类型', selected.type],
@@ -236,12 +236,12 @@ export default function OperationsPage() {
             ))}
           </dl>
           {selected.status === 'pending' || selected.status === 'running' ? (
-            <p className="mt-5 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-800">
+            <p className="mt-3 rounded-none bg-cyan-50 p-3 text-sm text-cyan-900">
               服务端仍在处理此操作。客户端停止等待不会取消操作，可稍后刷新持久状态。
             </p>
           ) : null}
           {selected.error && (
-            <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4">
+            <div className="mt-3 rounded-none border border-rose-200 bg-rose-50 p-3">
               <div className="mb-2 flex flex-wrap gap-2">
                 <Badge tone="danger">{selected.error.code}</Badge>
                 {selected.error.http_status && <Badge>HTTP {selected.error.http_status}</Badge>}
@@ -254,7 +254,7 @@ export default function OperationsPage() {
               )}
             </div>
           )}
-          <div className="mt-5">
+          <div className="mt-3">
             <DetailJson
               title={
                 selected.status === 'failed' && selected.result

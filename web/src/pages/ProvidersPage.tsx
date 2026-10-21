@@ -61,7 +61,7 @@ export default function ProvidersPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="路由策略"
         title="规则订阅"
@@ -228,7 +228,7 @@ export default function ProvidersPage() {
           />
         </CollectionView>
       </Card>
-      <div className="rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 text-slate-500">
+      <div className="rounded-none border border-slate-200 bg-white px-3 py-2 text-sm leading-6 text-slate-500">
         更新以当前已加载配置为基准。更新全部远程订阅时，任一下载或解析失败都会保留所有原有有效版本；内容不变则保持配置代次。
       </div>
     </div>
