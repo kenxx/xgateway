@@ -8,58 +8,61 @@ function protocolLabel(address: string) {
   if (address.startsWith('tcp://')) return 'TCP';
   if (address.startsWith('tls://') || address.startsWith('dot://')) return 'DoT';
   if (address.startsWith('https://')) return 'DoH';
-  return 'UDP / TCP（兼容）';
+  return 'UDP / TCP';
 }
 
 export default function DnsUpstreamList({ rows }: { rows: DnsUpstream[] }) {
   if (!rows.length)
     return <EmptyState title="没有 DNS 上游" description="上游由网关的配置文件定义。" />;
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       {rows.map((row) => (
-        <section key={row.name} className="overflow-hidden rounded-xl border border-slate-200">
-          <div className="flex items-center justify-between gap-3 bg-slate-50 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">{row.name}</h3>
+        <section key={row.name} className="border border-[#cbd6de] bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#cbd6de] bg-[#edf2f5] px-2.5 py-1.5">
+            <h3 className="text-[11px] font-semibold text-[#20394c]">{row.name}</h3>
             <Badge tone="info">经由 {row.via}</Badge>
           </div>
-          <div className="divide-y divide-slate-100">
-            {row.servers.map((server) => (
-              <div key={server.address} className="grid gap-4 p-4 sm:grid-cols-2 xl:grid-cols-6">
-                <div className="xl:col-span-2">
-                  <div className="mb-2">
-                    <Badge tone="neutral">{protocolLabel(server.address)}</Badge>
-                  </div>
-                  <p className="break-all font-mono text-sm text-slate-800">{server.address}</p>
-                  <p className="mt-2 text-xs text-slate-400">
-                    最后响应：{dateLabel(server.last_response_at)}
-                  </p>
-                </div>
-                <div>
-                  <Badge
-                    tone={
-                      server.up === true ? 'success' : server.up === false ? 'danger' : 'neutral'
-                    }
-                  >
-                    {server.up === true ? '正常' : server.up === false ? '不可用' : '尚未观测'}
-                  </Badge>
-                  <p className="mt-2 text-xs text-slate-500">
-                    延迟 {server.latency_ms == null ? '—' : `${server.latency_ms} ms`}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400">请求尝试</p>
-                  <p className="mt-2 font-mono text-sm">{counter(server.queries_total)}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400">超时</p>
-                  <p className="mt-2 font-mono text-sm">{counter(server.timeouts_total)}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400">失败</p>
-                  <p className="mt-2 font-mono text-sm">{counter(server.failures_total)}</p>
-                </div>
-              </div>
-            ))}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-[11px]">
+              <thead className="bg-[#f5f8fa] text-[10px] font-semibold uppercase tracking-wide text-[#51697a]">
+                <tr className="border-b border-[#dce4e9]">
+                  <th scope="col" className="px-2.5 py-1.5">协议</th>
+                  <th scope="col" className="px-2.5 py-1.5">服务器</th>
+                  <th scope="col" className="px-2.5 py-1.5">状态</th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right">延迟</th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right">请求</th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right">超时</th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right">失败</th>
+                  <th scope="col" className="px-2.5 py-1.5">最后响应</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e3e9ed]">
+                {row.servers.map((server) => (
+                  <tr key={server.address} className="hover:bg-[#f2f7f8]">
+                    <td className="whitespace-nowrap px-2.5 py-1.5">
+                      <Badge tone="neutral">{protocolLabel(server.address)}</Badge>
+                    </td>
+                    <td className="max-w-sm break-all px-2.5 py-1.5 font-mono text-[#20394c]">
+                      {server.address}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-1.5">
+                      <Badge tone={server.up === true ? 'success' : server.up === false ? 'danger' : 'neutral'}>
+                        {server.up === true ? '正常' : server.up === false ? '不可用' : '尚未观测'}
+                      </Badge>
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-1.5 text-right font-mono">
+                      {server.latency_ms == null ? '—' : `${server.latency_ms} ms`}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-right font-mono">{counter(server.queries_total)}</td>
+                    <td className="px-2.5 py-1.5 text-right font-mono">{counter(server.timeouts_total)}</td>
+                    <td className="px-2.5 py-1.5 text-right font-mono">{counter(server.failures_total)}</td>
+                    <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-slate-500">
+                      {dateLabel(server.last_response_at)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       ))}

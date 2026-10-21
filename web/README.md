@@ -2,6 +2,8 @@
 
 pnpm + Vite + TypeScript + React + Tailwind CSS。页面通过 `/api/v1` 控制真实 daemon；不附带模拟数据服务。产品版本取自 `/system`。
 
+界面布局、配色、组件尺寸和表格密度见 [控制台界面规范](DESIGN.md)。
+
 ## 开发
 
 Node 24+，pnpm 11.25.0：

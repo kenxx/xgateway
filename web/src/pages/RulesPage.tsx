@@ -46,7 +46,7 @@ export default function RulesPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="路由策略"
         title="规则"
@@ -65,7 +65,7 @@ export default function RulesPage() {
       >
         <form
           onSubmit={applyFilters}
-          className="mb-5 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-4"
+          className="mb-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-4"
         >
           <Field label="配置代次" hint="留空查看当前；历史代次须仍在保留期内。">
             <Input
@@ -157,12 +157,12 @@ export default function RulesPage() {
                 label: '统计详情',
                 render: (row) => (
                   <details className="min-w-40">
-                    <summary className="cursor-pointer text-xs text-indigo-600">
+                    <summary className="cursor-pointer text-xs text-[#126577]">
                       查看全部指标
                     </summary>
                     <dl className="mt-3 space-y-2">
                       {counterNames.map(([key, label]) => (
-                        <div key={key} className="flex justify-between gap-5 text-xs">
+                        <div key={key} className="flex justify-between gap-3 text-xs">
                           <dt className="text-slate-500">{label}</dt>
                           <dd className="font-mono">{counter(row.counters[key])}</dd>
                         </div>

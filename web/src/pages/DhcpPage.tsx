@@ -82,7 +82,7 @@ export default function DhcpPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="网络服务"
         title="DHCP"
@@ -97,7 +97,7 @@ export default function DhcpPage() {
           </>
         }
       />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile
           label="地址池容量"
           value={poolTotal('size')}
@@ -138,7 +138,7 @@ export default function DhcpPage() {
       <Card title="租约与保留地址" description={`本次快照共 ${counter(list.data?.total)} 条记录`}>
         <form
           onSubmit={applyFilters}
-          className="mb-5 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-6"
+          className="mb-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-6"
         >
           <Field label="LAN 网络">
             <Select value={draft.lan} onChange={(e) => setDraft({ ...draft, lan: e.target.value })}>
@@ -306,8 +306,8 @@ export default function DhcpPage() {
         onConfirm={revokeLease}
       >
         {revoking && (
-          <div className="space-y-4">
-            <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-4 text-sm">
+          <div className="space-y-2">
+            <dl className="grid grid-cols-2 gap-3 rounded-none bg-slate-50 p-3 text-sm">
               <dt className="text-slate-500">LAN 网络</dt>
               <dd className="font-medium">{revoking.lan_id ?? '默认 LAN'}</dd>
               <dt className="text-slate-500">客户端</dt>

@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   Cable,
-  Check,
   KeyRound,
   LoaderCircle,
   ShieldCheck,
@@ -18,6 +17,7 @@ export default function ConnectPage() {
   const [token, setToken] = useState('');
   const [error, setError] = useState<unknown>(null);
   const busy = connection.status === 'connecting';
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -29,134 +29,129 @@ export default function ConnectPage() {
       setError(failure);
     }
   }
+
   return (
-    <div className="min-h-screen bg-white lg:grid lg:grid-cols-[1.05fr_1fr]">
-      <section className="auth-grid relative flex min-h-[300px] flex-col overflow-hidden bg-[#11182a] px-8 py-8 text-white lg:min-h-screen lg:px-16 lg:py-12">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-400/30 bg-indigo-500/20 text-indigo-300">
-            <Waypoints size={23} />
+    <div className="grid min-h-screen bg-[#eef2f5] lg:grid-cols-[minmax(320px,0.8fr)_minmax(420px,1.2fr)]">
+      <section className="auth-grid flex min-h-64 flex-col border-b border-[#1c4554] bg-[#142b3d] p-5 text-white sm:p-8 lg:min-h-screen lg:border-b-0 lg:border-r lg:p-10">
+        <div className="flex items-center gap-3 border-b border-white/15 pb-4">
+          <span className="flex size-9 items-center justify-center border border-[#4d8d99] bg-[#1d4857] text-[#b4ebed]">
+            <Waypoints size={19} strokeWidth={1.8} />
           </span>
-          <span className="text-xl font-semibold tracking-tight">
-            xgateway
-            <span className="ml-2 text-xs font-normal tracking-wide text-slate-400">CONSOLE</span>
-          </span>
-        </div>
-        <div className="relative z-10 my-auto max-w-lg py-12 lg:py-20">
-          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-indigo-400/20 bg-indigo-500/10 px-3 py-1.5 text-[11px] tracking-widest text-indigo-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
-            网络控制，尽在一处
+          <div>
+            <p className="text-base font-semibold leading-none tracking-tight">xgateway</p>
+            <p className="mt-1 font-mono text-[10px] tracking-[0.16em] text-[#8eb1bf]">CONTROL PLANE</p>
           </div>
-          <h1 className="text-4xl font-semibold leading-[1.35] tracking-tight sm:text-5xl">
-            看清每一条路径。
-            <br />
-            <span className="text-indigo-300">掌控你的网关。</span>
-          </h1>
-          <p className="mt-6 max-w-sm text-sm leading-7 text-slate-400">
-            从出口选择到 DNS、DHCP 和连接状态，直接管理正在运行的 xgateway。
+        </div>
+
+        <div className="my-auto py-7 lg:py-12">
+          <p className="mb-4 font-mono text-[10px] font-semibold tracking-[0.2em] text-[#75d7dd]">
+            NETWORK OPERATIONS / 01
           </p>
-          <div className="mt-9 hidden space-y-4 text-sm text-slate-300 sm:block">
-            {['查看真实状态与流量统计', '切换策略组，管理代理会话', '审阅配置变更与操作结果'].map(
-              (item) => (
-                <p key={item} className="flex items-center gap-3">
-                  <Check size={16} className="text-indigo-400" />
-                  {item}
-                </p>
-              ),
-            )}
+          <h1 className="max-w-lg text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">
+            网关运行状态，
+            <br />
+            一目了然。
+          </h1>
+          <p className="mt-4 max-w-md text-xs leading-6 text-[#afc3ce]">
+            在同一工作台查看出口策略、连接、DNS、DHCP 与配置变更。
+          </p>
+          <div className="mt-7 grid max-w-md grid-cols-3 border border-white/20 text-[11px]">
+            {[
+              ['01', '运行监控'],
+              ['02', '策略控制'],
+              ['03', '变更审计'],
+            ].map(([number, label]) => (
+              <div key={number} className="border-r border-white/20 p-3 last:border-r-0">
+                <p className="font-mono text-[#75d7dd]">{number}</p>
+                <p className="mt-1 text-[#d2dfe5]">{label}</p>
+              </div>
+            ))}
           </div>
         </div>
-        <div className="absolute -right-24 bottom-12 h-80 w-80 rounded-full border border-indigo-400/10">
-          <div className="absolute inset-8 rounded-full border border-indigo-400/10" />
-          <div className="absolute inset-16 rounded-full border border-indigo-400/10" />
-          <div className="absolute inset-24 rounded-full bg-indigo-400/5" />
-        </div>
-        <p className="relative z-10 text-[11px] tracking-widest text-slate-500">
+        <p className="border-t border-white/15 pt-3 font-mono text-[10px] tracking-wide text-[#8ea8b6]">
           LINUX GATEWAY · IPv4 · SS2022
         </p>
       </section>
-      <main className="flex items-center justify-center px-6 py-12 sm:px-12 lg:py-20">
-        <div className="animate-rise w-full max-w-sm">
-          <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-            <Cable size={24} />
+
+      <main className="flex items-center justify-center p-4 sm:p-8">
+        <div className="w-full max-w-md border border-[#cbd6de] bg-white">
+          <div className="flex items-center justify-between border-b border-[#cbd6de] bg-[#f4f7f9] px-4 py-2.5">
+            <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-[#527084]">
+              AUTHENTICATION
+            </span>
+            <Cable size={15} className="text-[#126577]" />
           </div>
-          <p className="text-[11px] font-semibold tracking-widest text-indigo-500">连接管理 API</p>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-900">
-            进入网关控制台
-          </h2>
-          <p className="mt-3 text-sm leading-6 text-slate-500">
-            使用管理员或只读 token 连接，权限由网关验证。
-          </p>
-          <form onSubmit={(event) => void submit(event)} className="mt-8 space-y-5">
-            <Field
-              label="API 基础地址"
-              hint="默认使用当前站点。独立部署时，将 /api/v1 反向代理到网关。"
-            >
-              <Input
-                value={endpoint}
-                onChange={(event) => setEndpoint(event.target.value)}
-                disabled={busy}
-                required
-                spellCheck={false}
-                autoComplete="off"
-                aria-label="API 基础地址"
-              />
-            </Field>
-            <Field
-              label={
-                <span className="flex items-center gap-2">
-                  <KeyRound size={13} />
-                  Bearer token
-                </span>
-              }
-              hint="token 仅保存在当前页面内存，刷新页面后需要重新输入。"
-            >
-              <Input
-                type="password"
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-                placeholder="粘贴网关访问 token"
-                disabled={busy}
-                required
-                autoComplete="off"
-                spellCheck={false}
-                aria-label="Bearer token"
-              />
-            </Field>
-            {(error || connection.error) != null && (
-              <ErrorState error={error ?? connection.error} />
-            )}
-            <Button type="submit" className="w-full" disabled={busy || !token.trim()}>
-              {busy ? (
-                <>
-                  <LoaderCircle size={16} className="animate-spin" />
-                  正在连接…
-                </>
-              ) : (
-                <>
-                  连接网关
-                  <ArrowRight size={16} />
-                </>
+          <div className="p-4 sm:p-5">
+            <h2 className="text-lg font-semibold text-[#172f43]">连接网关</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              使用管理员或只读 token 连接，权限由网关验证。
+            </p>
+            <form onSubmit={(event) => void submit(event)} className="mt-5 space-y-3">
+              <Field label="API 基础地址" hint="默认使用当前站点；独立部署时请代理 /api/v1。">
+                <Input
+                  value={endpoint}
+                  onChange={(event) => setEndpoint(event.target.value)}
+                  disabled={busy}
+                  required
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-label="API 基础地址"
+                />
+              </Field>
+              <Field
+                label={
+                  <span className="flex items-center gap-1.5">
+                    <KeyRound size={12} /> Bearer token
+                  </span>
+                }
+                hint="token 仅保存在当前页面内存，刷新后需重新输入。"
+              >
+                <Input
+                  type="password"
+                  value={token}
+                  onChange={(event) => setToken(event.target.value)}
+                  placeholder="粘贴网关访问 token"
+                  disabled={busy}
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Bearer token"
+                />
+              </Field>
+              {(error || connection.error) != null && (
+                <ErrorState error={error ?? connection.error} />
               )}
-            </Button>
-          </form>
-          <div className="mt-8 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="flex items-center gap-2 text-xs font-medium text-slate-700">
-              <Terminal size={14} />
-              首次连接
-            </p>
-            <p className="mt-2 text-xs leading-6 text-slate-500">已有配置的网关运行：</p>
-            <code className="mt-2 block overflow-x-auto whitespace-nowrap text-[11px] text-slate-600">
-              {'sudo xgateway-setup --enable-web \\'}
-              <br /> --web-listen 127.0.0.1:9091
-            </code>
-            <p className="mt-2 text-xs leading-6 text-slate-500">
-              按命令输出的说明读取 token。通过 SSH 隧道或 HTTPS 代理访问远程网关。
+              <Button type="submit" className="w-full" disabled={busy || !token.trim()}>
+                {busy ? (
+                  <>
+                    <LoaderCircle size={14} className="animate-spin" /> 正在连接…
+                  </>
+                ) : (
+                  <>
+                    连接网关 <ArrowRight size={14} />
+                  </>
+                )}
+              </Button>
+            </form>
+          </div>
+          <div className="border-t border-[#dce4e9] bg-[#f7f9fa] px-4 py-3 sm:px-5">
+            <details className="group">
+              <summary className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-[#354e61]">
+                <Terminal size={13} /> 首次连接与 Web 启用
+              </summary>
+              <p className="mt-2 text-[11px] leading-5 text-slate-500">已有配置的网关运行：</p>
+              <code className="mt-1 block overflow-x-auto whitespace-nowrap border border-[#dce4e9] bg-white p-2 font-mono text-[10px] text-[#354e61]">
+                {'sudo xgateway-setup --enable-web \\'}
+                <br /> --web-listen 127.0.0.1:9091
+              </code>
+              <p className="mt-2 text-[11px] leading-5 text-slate-500">
+                按命令输出读取 token；远程访问使用 SSH 隧道或 HTTPS 代理。
+              </p>
+            </details>
+            <p className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-500">
+              <ShieldCheck size={12} /> 只读身份可查看状态，管理员可执行控制操作。
             </p>
           </div>
-          <p className="mt-6 flex items-center gap-2 text-[11px] text-slate-400">
-            <ShieldCheck size={14} />
-            只读身份可查看状态；管理员可执行控制操作。
-          </p>
         </div>
       </main>
     </div>

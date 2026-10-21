@@ -126,7 +126,7 @@ export default function FlowsPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <PageHeader
         eyebrow="实时观察"
         title="连接与会话"
@@ -144,13 +144,13 @@ export default function FlowsPage() {
       />
       <Card>
         <form
-          className="space-y-4"
+          className="space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
             applyFilters();
           }}
         >
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Field label="记录类型">
               <Select value={filters.kind} onChange={(event) => update('kind', event.target.value)}>
                 <option value="">全部记录</option>
@@ -196,7 +196,7 @@ export default function FlowsPage() {
               </Select>
             </Field>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Field label="客户端 IPv4">
               <Input
                 value={filters.client_ip}
@@ -273,7 +273,7 @@ export default function FlowsPage() {
       {notice && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          className="rounded-none border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-800"
         >
           {notice}
         </div>
@@ -291,12 +291,12 @@ export default function FlowsPage() {
         <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
       )}
       {collection.snapshotExpired && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p className="rounded-none border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
           分页快照已过期，请刷新后继续翻页。
         </p>
       )}
       {collection.stale && !collection.snapshotExpired && (
-        <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+        <p className="rounded-none border border-cyan-200 bg-cyan-50 px-3 py-3 text-sm text-cyan-900">
           网关已有新的变更。当前页保留原快照，刷新可采集最新连接状态。
         </p>
       )}
@@ -314,7 +314,7 @@ export default function FlowsPage() {
         }
       >
         {collection.loading && !data ? (
-          <p className="py-6 text-sm text-slate-500">正在采集连接与会话…</p>
+          <p className="py-3 text-sm text-slate-500">正在采集连接与会话…</p>
         ) : (
           <DataTable<Flow>
             rows={data?.items ?? []}
@@ -372,7 +372,7 @@ export default function FlowsPage() {
                   ) : (
                     <div className="space-y-1 whitespace-nowrap text-xs tabular-nums text-slate-600">
                       <p className="flex items-center gap-1.5">
-                        <ArrowUp size={12} className="text-indigo-500" />
+                        <ArrowUp size={12} className="text-[#16838d]" />
                         {trafficBytes(flow.payload_from_client_total)}
                       </p>
                       <p className="flex items-center gap-1.5">
@@ -495,7 +495,7 @@ export default function FlowsPage() {
             )}
           </dl>
           {selected.rule && (
-            <div className="mt-5 border-t border-slate-100 pt-4">
+            <div className="mt-3 border-t border-slate-100 pt-4">
               <p className="mb-1.5 text-xs text-slate-500">
                 创建时匹配的规则 · 索引 {selected.rule.index}
               </p>
@@ -536,7 +536,7 @@ export default function FlowsPage() {
         }}
       >
         {pending && (
-          <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+          <div className="rounded-none bg-slate-50 p-3 text-sm text-slate-700">
             <p className="break-all font-mono text-xs">
               {endpoint(pending, 'client')} → {endpoint(pending, 'destination')}
             </p>

@@ -42,11 +42,11 @@ export function scalar(value: unknown): string {
 
 export function DetailJson({ title = '查看详细数据', value }: { title?: string; value: unknown }) {
   return (
-    <details className="group rounded-xl border border-slate-200 bg-slate-50">
-      <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-600">
+    <details className="group rounded-none border border-slate-200 bg-slate-50">
+      <summary className="cursor-pointer px-3 py-3 text-sm font-medium text-slate-600">
         {title}
       </summary>
-      <div className="border-t border-slate-200 p-4">
+      <div className="border-t border-slate-200 p-3">
         <JsonView value={value} />
       </div>
     </details>

@@ -113,7 +113,7 @@ export default function RuleMatchPreview() {
 
   return (
     <Card title="规则匹配预览" description="检查新流的规则判定；现有会话仍保留创建时的路由。">
-      <form onSubmit={(event) => void preview(event)} className="space-y-4">
+      <form onSubmit={(event) => void preview(event)} className="space-y-2">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="域名">
             <Input
@@ -162,7 +162,7 @@ export default function RuleMatchPreview() {
             {connection.role === 'admin' && (
               <label className="flex items-center gap-2 text-xs text-slate-500">
                 <input
-                  className="accent-indigo-600"
+                  className="accent-[#126577]"
                   type="checkbox"
                   checked={draft.resolve}
                   disabled={busy}
@@ -185,12 +185,12 @@ export default function RuleMatchPreview() {
         </div>
       </form>
       {error != null && (
-        <div className="mt-4">
+        <div className="mt-2">
           <ErrorState error={error} />
         </div>
       )}
       {result && (
-        <div className="mt-5 space-y-4 border-t border-slate-100 pt-5">
+        <div className="mt-3 space-y-2 border-t border-slate-100 pt-5">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="info">{scopeLabels[result.scope] ?? result.scope}</Badge>
             <span className="text-xs text-slate-500">配置版本 {result.config_generation}</span>
@@ -209,7 +209,7 @@ export default function RuleMatchPreview() {
                 <p className="text-sm text-slate-500">诊断未返回可用于判定的 A 记录。</p>
               )}
               {result.diagnostic != null && (
-                <details className="rounded-lg border border-slate-200 p-3">
+                <details className="rounded-none border border-slate-200 p-3">
                   <summary className="cursor-pointer text-xs text-slate-500">查看诊断详情</summary>
                   <div className="mt-2">
                     <JsonView value={result.diagnostic} />
@@ -230,7 +230,7 @@ export default function RuleMatchPreview() {
 function PreviewResult({ result }: { result: RulePreview }) {
   const incomplete = result.match_status === 'incomplete';
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+    <div className="space-y-3 rounded-none border border-slate-200 bg-slate-50 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={incomplete ? 'warning' : 'success'}>
           {incomplete ? '缺少判定信息' : '已确定判定'}

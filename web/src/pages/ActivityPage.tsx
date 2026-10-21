@@ -64,7 +64,7 @@ export default function ActivityPage() {
   const selected = page?.items.find((item) => item.id === expanded);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
         title="活动与审计"
         eyebrow="变更记录"
@@ -85,7 +85,7 @@ export default function ActivityPage() {
         }
       />
       <div
-        className="flex w-fit items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
+        className="console-tabs"
         role="tablist"
         aria-label="活动视图"
       >
@@ -94,7 +94,7 @@ export default function ActivityPage() {
           role="tab"
           aria-selected={tab === 'audit'}
           onClick={() => setTab('audit')}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${tab === 'audit' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-50'}`}
+          className="console-tab"
         >
           <Activity size={16} />
           持久审计
@@ -104,11 +104,11 @@ export default function ActivityPage() {
           role="tab"
           aria-selected={tab === 'live'}
           onClick={() => setTab('live')}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${tab === 'live' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-50'}`}
+          className="console-tab"
         >
           <Radio size={16} />
           实时事件
-          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">
+          <span className="rounded-none bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">
             {live.length}
           </span>
         </button>
@@ -129,7 +129,7 @@ export default function ActivityPage() {
                 });
                 setExpanded(null);
               }}
-              className="grid items-end gap-4 md:grid-cols-4"
+              className="grid items-end gap-3 md:grid-cols-4"
             >
               <Field label="变更类型">
                 <Select
@@ -180,7 +180,7 @@ export default function ActivityPage() {
           </Card>
           {query.error != null && <ErrorState error={query.error} onRetry={query.refresh} />}
           {query.snapshotExpired && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            <div className="rounded-none border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               当前审计快照已过期，请刷新后从第一页重新查询。
             </div>
           )}
@@ -287,8 +287,8 @@ export default function ActivityPage() {
               }
             />
             {selected && (
-              <div className="mt-5 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="mt-3 rounded-none border border-cyan-100 bg-cyan-50/40 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-800">
                     变更 #{selected.id} · {selected.action}
                   </h3>
@@ -349,7 +349,7 @@ export default function ActivityPage() {
           }
         >
           {connection.eventStatus !== 'live' && (
-            <p className="mb-4 text-sm text-slate-500">
+            <p className="mb-2 text-sm text-slate-500">
               事件流当前未实时接收。恢复连接后会使用已确认的事件水位重新订阅；需要重新同步时会刷新资源。
             </p>
           )}
@@ -358,11 +358,11 @@ export default function ActivityPage() {
               live.map((event, index) => (
                 <article
                   key={`${event.id ?? event.receivedAt}-${event.type}-${index}`}
-                  className="rounded-xl border border-slate-200 bg-white p-4"
+                  className="rounded-none border border-slate-200 bg-white p-3"
                 >
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="h-2 w-2 rounded-full bg-indigo-400" />
+                      <span className="h-2 w-2 rounded-none bg-[#16838d]" />
                       <h3 className="text-sm font-medium text-slate-800">{event.type}</h3>
                     </div>
                     <time className="text-xs text-slate-400">{dateTime(event.receivedAt)}</time>
