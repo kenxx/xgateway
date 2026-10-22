@@ -89,6 +89,7 @@ struct Entry {
     download: AtomicU64,
     attributed_counters: Arc<Counters>,
     named_counters: [Arc<Counters>; 2],
+    traffic_counters: Option<Arc<crate::traffic::ProxyCounters>>,
     lifecycle: Mutex<Lifecycle>,
     cancel: watch::Sender<bool>,
     closed: Notify,
@@ -109,6 +110,7 @@ struct Rows {
 }
 
 pub struct SessionRegistry {
+    pub traffic: crate::traffic::ProxyMeter,
     instance: String,
     next: AtomicU64,
     next_batch: AtomicU64,

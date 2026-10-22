@@ -4,7 +4,7 @@ import type { Page, Query } from '../api/types';
 import { useGateway } from './useGateway';
 import { invalidationRevision } from '../api/invalidations';
 import { refreshQueue } from './refreshQueue';
-import { pageValue } from '../api/contract';
+import { pageValue, trafficValue } from '../api/contract';
 
 interface QueryOptions {
   enabled?: boolean;
@@ -74,6 +74,7 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
       setError(null);
       try {
         const value = await client.get<T>(path, stableQuery, { signal: controller.signal });
+        if (path === '/traffic') trafficValue(value);
         if (!controller.signal.aborted) setData(value);
       } catch (failure) {
         if (!controller.signal.aborted && !aborted(failure)) setError(failure);

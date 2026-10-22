@@ -100,6 +100,7 @@ impl SessionHandle {
         self.record(length, false)
     }
     fn record(&self, length: usize, upload: bool) {
+        if let Some(counter) = &self.entry.traffic_counters { counter.record(length, upload); }
         self.entry.last_ms.fetch_max(now_ms(), Ordering::Relaxed);
         let counter = if upload {
             &self.entry.upload

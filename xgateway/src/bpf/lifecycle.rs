@@ -67,6 +67,7 @@ impl Bpf {
         }
         let mut result = Self {
             links: BTreeMap::new(),
+            egress_links: BTreeMap::new(),
             ebpf,
             cidr: BTreeMap::new(),
             group_ports: [0; MAX_GROUPS as usize],

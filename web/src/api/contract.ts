@@ -59,3 +59,10 @@ export function pageValue<T>(value: unknown, path: string): Page<T> {
   }, 200);
   return value as Page<T>;
 }
+
+export function trafficValue(value: unknown): void {
+  if (!conforms(value, schemas.Traffic)) throw new ApiError({
+    code: 'invalid_response',
+    message: 'API 返回的流量统计不符合契约，请确认 daemon 与管理面板版本。',
+  }, 200);
+}

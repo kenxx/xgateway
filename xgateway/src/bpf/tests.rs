@@ -383,7 +383,47 @@ fn bpf_kernel_verifier() {
     thread.join().unwrap();
     assert!(begin.elapsed() < Duration::from_secs(2));
     assert!(scan.scanned <= 50_000 && scan.items.len() <= 10_000);
+    verify_client_traffic(&mut recovered);
     verify_interface_recreation_requires_restart(&mut recovered);
+}
+
+fn verify_client_traffic(bpf: &mut Bpf) {
+    use xgateway_common::{CidrPrefix, ipv4_key};
+    bpf.set_config(Config { lan_addr: ipv4_key([10,88,0,1]), dns_port: 53,
+        fwmark: 1, default_target: DIRECT, generation: 1, ..Config::default() }).unwrap();
+    bpf.set_lan_prefixes(&[CidrPrefix { prefix_len:24,address:ipv4_key([10,88,0,0]) }]).unwrap();
+    for name in ["xgateway_ingress", "xgateway_egress"] {
+        let program: &mut SchedClassifier = bpf.ebpf.program_mut(name).unwrap().try_into().unwrap();
+        program.load().unwrap();
+    }
+    let fd = |name: &str| bpf.ebpf.program(name).unwrap().fd().unwrap().as_fd().as_raw_fd();
+    let mut packet = [0u8;54];
+    packet[6..12].copy_from_slice(&[2,0,0,0,0,2]);
+    packet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+    packet[14] = 0x45;
+    packet[16..18].copy_from_slice(&40u16.to_be_bytes());
+    packet[23] = 6;
+    packet[26..30].copy_from_slice(&[10,88,0,2]);
+    packet[30..34].copy_from_slice(&[198,51,100,2]);
+    packet[34..36].copy_from_slice(&51000u16.to_be_bytes());
+    packet[36..38].copy_from_slice(&443u16.to_be_bytes());
+    packet[46] = 0x50; packet[47] = 2;
+    assert_eq!(program_test_run(fd("xgateway_ingress"), &packet).unwrap(),u32::MAX);
+    let mut reply = packet;
+    reply[..6].copy_from_slice(&[2,0,0,0,0,2]);
+    reply[26..30].copy_from_slice(&[198,51,100,2]);
+    reply[30..34].copy_from_slice(&[10,88,0,2]);
+    reply[34..36].copy_from_slice(&443u16.to_be_bytes());
+    reply[36..38].copy_from_slice(&51000u16.to_be_bytes());
+    assert_eq!(program_test_run(fd("xgateway_egress"), &reply).unwrap(),u32::MAX);
+    packet[23] = 1;
+    program_test_run(fd("xgateway_ingress"), &packet).unwrap();
+    let sample = bpf.client_traffic().unwrap();
+    let (_,value) = sample.iter().find(|(key,_)|key.ip==ipv4_key([10,88,0,2])).unwrap();
+    assert_eq!((value.upload,value.download),(80,40),"IPv4 TCP/ICMP and return traffic are counted outside proxy I/O");
+    assert_eq!(value.mac,[2,0,0,0,0,2]);
+    assert_eq!(bpf.client_traffic_lost().unwrap(),(0,0));
+    bpf.set_lan_prefixes(&[]).unwrap();
 }
 
 fn verify_expiry_race_and_guard_fragments(bpf: &mut Bpf) {
@@ -788,6 +828,8 @@ fn bpf_object_schema() {
         ("FLOW_LOCK", 2, 4, 8, xgateway_common::FLOW_LOCK_BUCKETS, 0),
         ("STATS", 5, 8, 24, 8_192, 0),
         ("STATS_LOST", 6, 4, 24, 1, 0),
+        ("CLIENT_TRAFFIC", 5, 8, 32, xgateway_common::traffic::CLIENT_TRAFFIC_CAPACITY, 0),
+        ("CLIENT_TRAFFIC_LOST", 6, 4, 32, 1, 0),
         ("TCP_GUARD", 1, 16, 32, 65_536, 1),
         ("GUARD_META", 2, 4, 16, 1, 0),
         ("CONTROL", 2, 4, 80, 1, 0),
@@ -848,7 +890,9 @@ fn bpf_object_schema() {
             "map pinning {name}"
         );
     }
-    assert_eq!(object.programs.len(), 3);
+    assert_eq!(object.programs.len(), 4);
+    assert!(matches!(object.programs.get("xgateway_egress").expect("tc egress accounting program").section,
+        ProgramSection::SchedClassifier));
     let program = object
         .programs
         .get("xgateway_ingress")

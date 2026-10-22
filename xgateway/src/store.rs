@@ -110,6 +110,7 @@ impl Store {
                      updated_at INTEGER NOT NULL
                  );",
             )?;
+            crate::traffic::schema(&transaction)?;
             transaction.commit()?;
             Ok(connection)
         })

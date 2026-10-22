@@ -124,6 +124,17 @@ pub fn document() -> Value {
         schemas[name]["properties"]["meta"] = reference("Meta");
     }
     let mut paths = Map::new();
+    let mut traffic = read("Traffic", vec![
+        query("from", json!({"type":"integer","minimum":0}), false),
+        query("to", json!({"type":"integer","minimum":0}), false),
+        query("interval", json!({"type":"integer","enum":[60,300,900,3600,86400],"default":3600}), false),
+        query("top", json!({"type":"integer","minimum":1,"maximum":1000,"default":100}), false),
+        query("lan", string(), false), query("ip", ipv4(), false),
+        query("client_id", string(), false), query("node", string(), false),
+        query("user_id", string(), false),
+    ]);
+    traffic["description"] = json!("Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Unix-second from is rounded down to a minute; range <=31 days, <=1440 graph points. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts.");
+    add(&mut paths, "/traffic", "get", traffic);
     for (path, schema) in [
         ("/system", "System"),
         ("/system/health", "SystemHealth"),

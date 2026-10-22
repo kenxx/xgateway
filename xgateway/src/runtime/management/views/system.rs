@@ -179,7 +179,8 @@ impl GatewayApi {
             let attachment = metadata.interfaces.iter().find(|item| item.interface == lan.interface);
             json!({"lan_id":lan.name,"interface":lan.interface,"direction":"ingress","attach_type":"tcx",
                 "program":"xgateway_ingress","prog_id":metadata.programs.iter().find(|program|program.name=="xgateway_ingress").map(|program|program.id),
-                "link_id":attachment.and_then(|item| item.classifier_link_id),"attached":attachment.map(|item| item.classifier_attached)})
+                "link_id":attachment.and_then(|item| item.classifier_link_id),"attached":attachment.map(|item| item.classifier_attached),
+                "traffic_egress":{"attached":attachment.map(|item|item.traffic_egress_attached),"link_id":attachment.and_then(|item|item.traffic_egress_link_id)}})
         }).collect();
         observation.termination_enforcement = json!({"attached":metadata.protection_attached,"link_id":metadata.protection_link_id,"pin":metadata.protection_pin,
             "interfaces":metadata.interfaces.iter().map(|item| json!({"interface":item.interface,"attached":item.protection_attached,"link_id":item.protection_link_id,"pin":item.protection_pin,"persistent":item.protection_pin.is_some()})).collect::<Vec<_>>(),
@@ -191,7 +192,8 @@ impl GatewayApi {
             json!({"name":map.name,"id":map.id,"type":map.map_type,"key_size":map.key_size,"value_size":map.value_size,"max_entries":map.max_entries,
                 "pinned":map.pinned,"entries":if complete{entries}else{None},"captured_entries":entries,"counted_at":observed,"count_complete":complete,"count_source":if map.logical_entries.is_some(){"write_manifest"}else{"bounded_scan"}})
         }).collect();
-        if !metadata.classifier_attached || !metadata.protection_attached {
+        if !metadata.classifier_attached || !metadata.protection_attached
+            || metadata.interfaces.iter().any(|item|!item.traffic_egress_attached) {
             observation.in_sync = Some(false);
         }
         Ok(serde_json::to_value(observation)?)

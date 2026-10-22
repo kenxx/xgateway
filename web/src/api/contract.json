@@ -462,5 +462,334 @@
       "ttl_remaining_ms"
     ],
     "additionalProperties": true
+  },
+  "TrafficTotals": {
+    "type": "object",
+    "required": [
+      "upload_bytes",
+      "download_bytes",
+      "total_bytes",
+      "proxy_upload_bytes",
+      "proxy_download_bytes",
+      "proxy_total_bytes"
+    ],
+    "properties": {
+      "upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "total_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_total_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      }
+    },
+    "additionalProperties": false
+  },
+  "TrafficPoint": {
+    "type": "object",
+    "required": [
+      "upload_bytes",
+      "download_bytes",
+      "total_bytes",
+      "proxy_upload_bytes",
+      "proxy_download_bytes",
+      "proxy_total_bytes",
+      "at"
+    ],
+    "properties": {
+      "upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "total_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_total_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "at": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "TrafficClient": {
+    "type": "object",
+    "required": [
+      "client_id",
+      "lan_id",
+      "ip",
+      "mac",
+      "user_id",
+      "identity_kind",
+      "first_seen_at",
+      "last_seen_at",
+      "counters",
+      "lifetime"
+    ],
+    "properties": {
+      "client_id": {
+        "type": "string"
+      },
+      "lan_id": {
+        "type": "string"
+      },
+      "ip": {
+        "type": "string"
+      },
+      "mac": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "user_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "identity_kind": {
+        "type": "string",
+        "enum": [
+          "lan_ip"
+        ]
+      },
+      "first_seen_at": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "last_seen_at": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "counters": {
+        "$ref": "#/components/schemas/TrafficTotals"
+      },
+      "lifetime": {
+        "$ref": "#/components/schemas/TrafficTotals"
+      }
+    },
+    "additionalProperties": false
+  },
+  "TrafficNode": {
+    "type": "object",
+    "required": [
+      "name",
+      "counters",
+      "lifetime"
+    ],
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "counters": {
+        "$ref": "#/components/schemas/TrafficTotals"
+      },
+      "lifetime": {
+        "$ref": "#/components/schemas/TrafficTotals"
+      }
+    },
+    "additionalProperties": false
+  },
+  "TrafficStatus": {
+    "type": "object",
+    "required": [
+      "last_collected_at",
+      "stale",
+      "attachments_complete",
+      "complete",
+      "l3_unattributed_upload_bytes",
+      "l3_unattributed_download_bytes",
+      "proxy_unattributed_upload_bytes",
+      "proxy_unattributed_download_bytes"
+    ],
+    "properties": {
+      "last_collected_at": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "stale": {
+        "type": "boolean"
+      },
+      "attachments_complete": {
+        "type": "boolean"
+      },
+      "complete": {
+        "type": "boolean"
+      },
+      "l3_unattributed_upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "l3_unattributed_download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_unattributed_upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "proxy_unattributed_download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      }
+    },
+    "additionalProperties": false
+  },
+  "Traffic": {
+    "type": "object",
+    "required": [
+      "meta",
+      "from",
+      "to",
+      "interval_seconds",
+      "retention_days",
+      "sample_seconds",
+      "identity_kind",
+      "measures",
+      "status",
+      "totals",
+      "lifetime",
+      "series",
+      "clients",
+      "nodes",
+      "client_count",
+      "node_count",
+      "clients_truncated",
+      "nodes_truncated"
+    ],
+    "properties": {
+      "meta": {
+        "$ref": "#/components/schemas/Meta"
+      },
+      "from": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "to": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "interval_seconds": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "retention_days": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "sample_seconds": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "identity_kind": {
+        "type": "string",
+        "enum": [
+          "lan_ip"
+        ]
+      },
+      "measures": {
+        "type": "object",
+        "required": [
+          "total",
+          "proxy",
+          "node"
+        ],
+        "properties": {
+          "total": {
+            "type": "string",
+            "enum": [
+              "lan_ipv4_l3"
+            ]
+          },
+          "proxy": {
+            "type": "string",
+            "enum": [
+              "client_payload"
+            ]
+          },
+          "node": {
+            "type": "string",
+            "enum": [
+              "client_payload"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "status": {
+        "$ref": "#/components/schemas/TrafficStatus"
+      },
+      "totals": {
+        "$ref": "#/components/schemas/TrafficTotals"
+      },
+      "lifetime": {
+        "$ref": "#/components/schemas/TrafficTotals"
+      },
+      "series": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/TrafficPoint"
+        }
+      },
+      "clients": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/TrafficClient"
+        }
+      },
+      "nodes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/TrafficNode"
+        }
+      },
+      "client_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "node_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "clients_truncated": {
+        "type": "boolean"
+      },
+      "nodes_truncated": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false
   }
 }

@@ -13,6 +13,8 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
         "FLOW",
         "STATS",
         "STATS_LOST",
+        "CLIENT_TRAFFIC",
+        "CLIENT_TRAFFIC_LOST",
         "TCP_GUARD",
         "GUARD_META",
         "CONTROL",

@@ -15,6 +15,7 @@ impl MetricsSource for GatewayMetrics {
             let snapshot = self.selector.snapshot.load_full();
             let mut text = String::new();
             render_fd_resources(&mut text);
+            text.push_str(&self.store.traffic_metrics(chrono::Utc::now().timestamp()).await?);
             let (stats, flows, lost) = {
                 let maps = self.bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
                 (
