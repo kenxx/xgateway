@@ -6,9 +6,10 @@ import type { Traffic, TrafficPoint, System } from '../api/types';
 import { useQuery } from '../hooks/useQuery';
 
 const ranges = [
-  { label: '24 小时', days: 1, interval: 3600 },
-  { label: '7 天', days: 7, interval: 3600 },
-  { label: '30 天', days: 30, interval: 86400 },
+  { label: '1 小时', seconds: 3600, interval: 60 },
+  { label: '24 小时', seconds: 86400, interval: 3600 },
+  { label: '7 天', seconds: 7 * 86400, interval: 3600 },
+  { label: '30 天', seconds: 30 * 86400, interval: 86400 },
 ];
 const time = (at: number) => new Date(at * 1000).toLocaleString('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -65,7 +66,7 @@ function TrafficChart({ points, proxy }: { points: TrafficPoint[]; proxy: boolea
 }
 
 export default function TrafficPage() {
-  const [range, setRange] = useState(0);
+  const [range, setRange] = useState(1);
   const [lan, setLan] = useState('');
   const [ipDraft, setIpDraft] = useState('');
   const [ip, setIp] = useState('');
@@ -74,7 +75,7 @@ export default function TrafficPage() {
   const [end, setEnd] = useState(() => Math.floor(Date.now() / 1000) + 1);
   const selectedRange = ranges[range];
   const query = useMemo(() => ({
-    from: end - selectedRange.days * 86400, to: end, interval: selectedRange.interval,
+    from: end - selectedRange.seconds, to: end, interval: selectedRange.interval,
     top: 200, lan, ip, client_id: client, node,
   }), [end, selectedRange, lan, ip, client, node]);
   const data = useQuery<Traffic>('/traffic', query);
@@ -124,7 +125,7 @@ export default function TrafficPage() {
     {data.error != null && <ErrorState error={data.error} onRetry={data.refresh} />}
     {report ? <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
-        <span>{time(report.from)} — {time(report.to)} · 历史保留 {report.retention_days} 天 · 每 {report.sample_seconds} 秒持久化</span>
+        <span>{time(report.from)} — {time(report.to)} · 分钟明细 {report.minute_retention_hours} 小时 · 小时汇总 {report.retention_days} 天</span>
         <Badge tone={report.status.stale || !report.status.complete ? 'warning' : 'success'}>
           {report.status.stale ? '采集延迟 / 尚未采集' : report.status.complete ? '采集正常' : '存在未归属流量或采集点缺失'}
         </Badge>
@@ -140,7 +141,7 @@ export default function TrafficPage() {
         <p className="border-t border-[#e3e9ed] pt-2 text-[10px] text-slate-500">{hint}</p>
       </Card>)}</div>
       <div className="grid gap-3 xl:grid-cols-2">
-        <Card title="IPv4 总流量趋势" description={selectedRange.interval === 86400 ? '每天上下行用量，包含 IP 和传输层头部。' : '每小时上下行用量，包含 IP 和传输层头部。'}>
+        <Card title="IPv4 总流量趋势" description={(selectedRange.interval === 86400 ? '每天' : selectedRange.interval === 60 ? '每分钟' : '每小时') + '上下行用量，包含 IP 和传输层头部。'}>
           <TrafficChart points={report.series} proxy={false} />
         </Card>
         <Card title="代理有效载荷趋势" description="实际代理节点的业务字节，不含加密封装与重传。">

@@ -2,6 +2,9 @@ use super::*;
 use anyhow::{Context, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+// Bound cleanup work per sample, including upgrades from longer retention.
+const PRUNE_ROWS: i64 = 4096;
+
 pub(crate) fn schema(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS traffic_clients (
@@ -189,19 +192,22 @@ pub(super) fn record(connection: &mut Connection, batch: Batch) -> Result<()> {
         params![batch.at,batch.attachments_complete,
             (previous.0.parse::<u128>()?+u128::from(l3.0)).to_string(),(previous.1.parse::<u128>()?+u128::from(l3.1)).to_string(),
             (previous.2.parse::<u128>()?+u128::from(proxy.0)).to_string(),(previous.3.parse::<u128>()?+u128::from(proxy.1)).to_string()])?;
-    // Keep full minute buckets for 31 days, regardless of query traffic.
-    // Lifetime counters and client identities are intentionally independent.
+    // Keep minutes for 48 hours and hours for 31 days independently of queries.
+    // A backlog drains in bounded batches; lifetime counters are never pruned.
     tx.execute(
-        "DELETE FROM traffic_minutes WHERE minute < ?1",
-        [minute - RETENTION_SECONDS],
+        "DELETE FROM traffic_minutes WHERE rowid IN
+         (SELECT rowid FROM traffic_minutes WHERE minute < ?1 ORDER BY minute LIMIT ?2)",
+        [minute - MINUTE_RETENTION_SECONDS, PRUNE_ROWS],
     )?;
     tx.execute(
-        "DELETE FROM traffic_hours WHERE minute < ?1",
-        [minute - minute % 3600 - RETENTION_SECONDS],
+        "DELETE FROM traffic_hours WHERE rowid IN
+         (SELECT rowid FROM traffic_hours WHERE minute < ?1 ORDER BY minute LIMIT ?2)",
+        [minute - minute % 3600 - RETENTION_SECONDS, PRUNE_ROWS],
     )?;
     tx.execute(
-        "DELETE FROM traffic_checkpoints WHERE captured_at < ?1",
-        [batch.at - RETENTION_SECONDS],
+        "DELETE FROM traffic_checkpoints WHERE rowid IN
+         (SELECT rowid FROM traffic_checkpoints WHERE captured_at < ?1 ORDER BY captured_at LIMIT ?2)",
+        [batch.at - RETENTION_SECONDS, PRUNE_ROWS],
     )?;
     tx.commit()?;
     Ok(())

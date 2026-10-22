@@ -54,6 +54,22 @@ impl TrafficQuery {
                 "use interval 60/300/900/3600/86400, at most 1440 points and top 1..1000",
             ));
         }
+        let mut from = from - from % 60;
+        let mut to = to;
+        let minute_cutoff = (now - MINUTE_RETENTION_SECONDS).max(0) / 60 * 60;
+        if from < minute_cutoff {
+            if interval < 3600 {
+                return Err(ViewError::invalid(
+                    "minute history is retained for 48 hours; use interval 3600 or 86400 for older data",
+                ));
+            }
+            // Old partial hours no longer have minute detail. Include the whole
+            // boundary hour and return the effective bounds instead of losing bytes.
+            from -= from % 3600;
+            if to % 3600 != 0 && to - to % 3600 < minute_cutoff {
+                to = (to + 3599) / 3600 * 3600;
+            }
+        }
         if (to - (from - from % interval) + interval - 1) / interval > 1440 {
             return Err(ViewError::invalid(
                 "traffic history exceeds 1440 points; increase interval",
@@ -72,7 +88,7 @@ impl TrafficQuery {
             }
         }
         Ok(Self {
-            from: from - from % 60,
+            from,
             to,
             interval,
             top: top as usize,
@@ -164,13 +180,18 @@ fn aggregate(connection: &Connection, q: &TrafficQuery, history: bool) -> Result
                     ..Default::default()
                 }
             };
-            let metadata = json!({"client_id":id,"lan_id":row.get::<_,String>(1)?,"ip":row.get::<_,String>(2)?,
-                "mac":row.get::<_,Option<String>>(3)?,"user_id":if q.user.is_some() {q.user.clone()}else{row.get::<_,Option<String>>(4)?},
-                "identity_kind":"lan_ip","first_seen_at":row.get::<_,i64>(5)?,"last_seen_at":row.get::<_,i64>(6)?});
-            let client = output.clients.entry(id).or_insert_with(|| Client {
-                metadata,
-                ..Default::default()
-            });
+            let client = match output.clients.entry(id.clone()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let metadata = json!({"client_id":id,"lan_id":row.get::<_,String>(1)?,"ip":row.get::<_,String>(2)?,
+                        "mac":row.get::<_,Option<String>>(3)?,"user_id":if q.user.is_some() {q.user.clone()}else{row.get::<_,Option<String>>(4)?},
+                        "identity_kind":"lan_ip","first_seen_at":row.get::<_,i64>(5)?,"last_seen_at":row.get::<_,i64>(6)?});
+                    entry.insert(Client {
+                        metadata,
+                        ..Default::default()
+                    })
+                }
+            };
             if period {
                 client.period.add(counters);
                 output.period.add(counters);
@@ -266,6 +287,7 @@ pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Valu
     let status = health(&tx, chrono::Utc::now().timestamp())?;
     Ok(
         json!({"from":q.from,"to":q.to,"interval_seconds":q.interval,"retention_days":RETENTION_DAYS,
+        "minute_retention_hours":MINUTE_RETENTION_HOURS,
         "sample_seconds":SAMPLE_SECONDS,"identity_kind":"lan_ip",
         "measures":{"total":"lan_ipv4_l3","proxy":"client_payload","node":"client_payload"},
         "status":status,"totals":aggregated.period.json(),"lifetime":aggregated.lifetime.json(),"series":series,
@@ -396,6 +418,12 @@ pub(super) fn metrics(connection: &mut Connection, now: i64) -> Result<String> {
         "xgateway_traffic_retention_days",
         &[],
         RETENTION_DAYS,
+    );
+    sample(
+        &mut text,
+        "xgateway_traffic_minute_retention_hours",
+        &[],
+        MINUTE_RETENTION_HOURS,
     );
     Ok(text)
 }

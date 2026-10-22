@@ -7,7 +7,7 @@ const counters = () => ({ upload_bytes: '18446744073709551620', download_bytes: 
   total_bytes: '18446744073709551625', proxy_upload_bytes: '3', proxy_download_bytes: '2', proxy_total_bytes: '5' });
 const report = () => ({
   meta: { instance_id: 'inst', config_generation: 1, control_revision: '1', observed_at: '2026-10-22T00:00:00Z', updating: false },
-  from: 1, to: 3600, interval_seconds: 3600, retention_days: 31, sample_seconds: 5,
+  from: 1, to: 3600, interval_seconds: 3600, retention_days: 31, minute_retention_hours: 48, sample_seconds: 5,
   identity_kind: 'lan_ip', measures: { total: 'lan_ipv4_l3', proxy: 'client_payload', node: 'client_payload' },
   status: { last_collected_at: null, stale: true, attachments_complete: false, complete: false,
     l3_unattributed_upload_bytes: '0', l3_unattributed_download_bytes: '0', proxy_unattributed_upload_bytes: '0', proxy_unattributed_download_bytes: '0' },

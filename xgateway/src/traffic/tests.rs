@@ -134,6 +134,198 @@ async fn retention_prunes_history_but_keeps_cumulative_and_exact_decimal_values(
     assert!(metrics.contains("xgateway_client_l3_bytes_total{"));
     assert!(metrics.contains("18446744073709551620"));
     assert!(metrics.contains("xgateway_traffic_retention_days 31"));
+    assert!(metrics.contains("xgateway_traffic_minute_retention_hours 48"));
+}
+
+#[tokio::test]
+async fn expired_minutes_keep_hourly_history_and_expand_old_boundaries() {
+    let store = Store::open(":memory:").await.unwrap();
+    let old = NOW - 3 * 86400;
+    for (offset, upload) in [(60, 10), (3540, 20)] {
+        store
+            .record_traffic(batch(
+                "epoch",
+                old + offset,
+                vec![reading(
+                    &format!("old:{offset}"),
+                    "office",
+                    "10.0.0.2",
+                    None,
+                    upload,
+                    0,
+                )],
+            ))
+            .await
+            .unwrap();
+    }
+    store
+        .record_traffic(batch("epoch", NOW, vec![]))
+        .await
+        .unwrap();
+    let counts = store
+        .with_connection(|connection| {
+            Ok((
+                connection.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                connection.query_row("SELECT COUNT(*) FROM traffic_hours", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(counts, (0, 1));
+    let q = TrafficQuery::parse(
+        &BTreeMap::from([
+            ("from".into(), (old + 120).to_string()),
+            ("to".into(), (old + 600).to_string()),
+        ]),
+        NOW,
+    )
+    .unwrap();
+    let report = store.traffic(q).await.unwrap();
+    assert_eq!(report["from"], old);
+    assert_eq!(report["to"], old + 3600);
+    assert_eq!(report["totals"]["upload_bytes"], "30");
+    assert_eq!(report["lifetime"]["upload_bytes"], "30");
+    assert_eq!(report["minute_retention_hours"], 48);
+}
+
+#[test]
+fn old_ranges_require_hour_resolution_including_partial_retention_hour() {
+    let now = NOW + 1800;
+    let cutoff = now - MINUTE_RETENTION_SECONDS;
+    let mut parameters = BTreeMap::from([
+        ("from".into(), (cutoff - 3600).to_string()),
+        ("to".into(), (cutoff + 60).to_string()),
+        ("interval".into(), "300".into()),
+    ]);
+    assert!(TrafficQuery::parse(&parameters, now).is_err());
+    parameters.insert("interval".into(), "3600".into());
+    let q = TrafficQuery::parse(&parameters, now).unwrap();
+    assert_eq!(q.from, cutoff - 5400);
+    assert_eq!(q.to, cutoff + 1800);
+    parameters.insert("from".into(), cutoff.to_string());
+    parameters.insert("interval".into(), "60".into());
+    let q = TrafficQuery::parse(&parameters, now).unwrap();
+    assert_eq!((q.from, q.to), (cutoff, cutoff + 60));
+}
+
+#[tokio::test]
+async fn retention_cleanup_is_bounded_and_continues_next_sample() {
+    let store = Store::open(":memory:").await.unwrap();
+    store
+        .record_traffic(batch(
+            "epoch",
+            NOW - 10 * 86400,
+            vec![reading("old", "office", "10.0.0.2", None, 1, 2)],
+        ))
+        .await
+        .unwrap();
+    store
+        .with_connection(|connection| {
+            connection.execute(
+                "WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<4103)
+                 INSERT INTO traffic_minutes SELECT ?1-value*60,?2,'','','1','2' FROM n",
+                rusqlite::params![NOW - MINUTE_RETENTION_SECONDS, client_id("office", "10.0.0.2")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store
+        .record_traffic(batch("epoch", NOW, vec![]))
+        .await
+        .unwrap();
+    let count = store
+        .with_connection(|c| {
+            Ok(c.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 8);
+    store
+        .record_traffic(batch("epoch", NOW + 5, vec![]))
+        .await
+        .unwrap();
+    let count = store
+        .with_connection(|c| {
+            Ok(c.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn file_traffic_reader_is_read_only_and_does_not_hold_dhcp_or_sample_writer() {
+    use std::time::Duration;
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("gateway.db"))
+        .await
+        .unwrap();
+    let _control = crate::api::persistence::ControlStore::open(store.clone())
+        .await
+        .unwrap();
+    store
+        .with_traffic_reader(|connection| {
+            assert!(connection.execute("DELETE FROM traffic_minutes", []).is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let reader_store = store.clone();
+    let reader = tokio::spawn(async move {
+        reader_store
+            .with_traffic_reader(move |connection| {
+                let tx = connection.transaction()?;
+                let before = tx.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                    r.get::<_, i64>(0)
+                })?;
+                started_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5))?;
+                let after = tx.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                    r.get::<_, i64>(0)
+                })?;
+                Ok((before, after))
+            })
+            .await
+            .unwrap()
+    });
+    started_rx.await.unwrap();
+    let writes = tokio::time::timeout(Duration::from_secs(2), async {
+        store
+            .upsert_lease(&crate::store::Lease {
+                lan_id: "office".into(),
+                mac: "02:00:00:00:00:01".into(),
+                ip: "10.0.0.2".parse().unwrap(),
+                hostname: None,
+                expires_at: NOW + 3600,
+                updated_at: NOW,
+            })
+            .await?;
+        store
+            .record_traffic(batch(
+                "epoch",
+                NOW,
+                vec![reading("l3", "office", "10.0.0.2", None, 10, 20)],
+            ))
+            .await
+    })
+    .await;
+    let _ = release_tx.send(());
+    let counts = reader.await.unwrap();
+    writes.unwrap().unwrap();
+    assert_eq!(counts, (0, 0));
+    let report = store.traffic(query(NOW, NOW + 60)).await.unwrap();
+    assert_eq!(report["totals"]["total_bytes"], "30");
 }
 
 #[tokio::test]

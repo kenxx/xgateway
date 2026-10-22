@@ -147,7 +147,7 @@ pub fn document() -> Value {
         ],
     );
     traffic["description"] = json!(
-        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Unix-second from is rounded down to a minute; range <=31 days, <=1440 graph points. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts."
+        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained 48 hours, hours 31 days. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts."
     );
     add(&mut paths, "/traffic", "get", traffic);
     for (path, schema) in [

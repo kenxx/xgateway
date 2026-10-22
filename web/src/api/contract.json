@@ -675,6 +675,7 @@
       "to",
       "interval_seconds",
       "retention_days",
+      "minute_retention_hours",
       "sample_seconds",
       "identity_kind",
       "measures",
@@ -706,6 +707,10 @@
         "minimum": 0
       },
       "retention_days": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "minute_retention_hours": {
         "type": "integer",
         "minimum": 0
       },

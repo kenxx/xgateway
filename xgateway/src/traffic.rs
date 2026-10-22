@@ -20,6 +20,8 @@ use std::{
 pub const RETENTION_DAYS: i64 = 31;
 pub const SAMPLE_SECONDS: u64 = 5;
 pub const RETENTION_SECONDS: i64 = RETENTION_DAYS * 86_400;
+pub const MINUTE_RETENTION_HOURS: i64 = 48;
+pub const MINUTE_RETENTION_SECONDS: i64 = MINUTE_RETENTION_HOURS * 3600;
 const PROXY_KEY_LIMIT: usize = 16_384;
 
 #[derive(Clone, Debug)]
@@ -182,11 +184,11 @@ impl Store {
             .await
     }
     pub async fn traffic(&self, query: TrafficQuery) -> Result<Value> {
-        self.with_connection(move |connection| query::read(connection, &query))
+        self.with_traffic_reader(move |connection| query::read(connection, &query))
             .await
     }
     pub async fn traffic_metrics(&self, now: i64) -> Result<String> {
-        self.with_connection(move |connection| query::metrics(connection, now))
+        self.with_traffic_reader(move |connection| query::metrics(connection, now))
             .await
     }
 }

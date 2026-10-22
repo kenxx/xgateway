@@ -125,6 +125,7 @@ export type Traffic = {
   to: number;
   interval_seconds: number;
   retention_days: number;
+  minute_retention_hours: number;
   sample_seconds: number;
   identity_kind: "lan_ip";
   measures: {

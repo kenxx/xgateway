@@ -29,15 +29,18 @@ pub struct Lease {
     pub updated_at: i64,
 }
 
-/// Clones share one serialized connection. Each operation runs in `spawn_blocking`.
+/// Clones share a writer and a separate WAL reader for traffic reports.
+/// Each operation runs in `spawn_blocking`; in-memory fixtures share one connection.
 #[derive(Clone)]
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
+    traffic_reader: Arc<Mutex<Connection>>,
 }
 
 impl Store {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_owned();
+        let reader_path = path.clone();
         let connection = tokio::task::spawn_blocking(move || -> Result<Connection> {
             let mut connection = Connection::open(&path)
                 .with_context(|| format!("open SQLite store {}", path.display()))?;
@@ -116,8 +119,28 @@ impl Store {
         })
         .await
         .context("SQLite open task failed")??;
+        let connection = Arc::new(Mutex::new(connection));
+        let traffic_reader = if reader_path == Path::new(":memory:") {
+            connection.clone()
+        } else {
+            Arc::new(Mutex::new(
+                tokio::task::spawn_blocking(move || -> Result<Connection> {
+                    let reader = Connection::open_with_flags(
+                        &reader_path,
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    )?;
+                    reader.busy_timeout(std::time::Duration::from_secs(5))?;
+                    reader.pragma_update(None, "query_only", true)?;
+                    Ok(reader)
+                })
+                .await
+                .context("SQLite traffic reader open task failed")??,
+            ))
+        };
         Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
+            connection,
+            traffic_reader,
         })
     }
 
@@ -126,7 +149,22 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
-        let connection = self.connection.clone();
+        Self::on_connection(self.connection.clone(), action).await
+    }
+
+    pub(crate) async fn with_traffic_reader<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        Self::on_connection(self.traffic_reader.clone(), action).await
+    }
+
+    async fn on_connection<T, F>(connection: Arc<Mutex<Connection>>, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
         tokio::task::spawn_blocking(move || {
             let mut guard = connection
                 .lock()
