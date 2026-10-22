@@ -12,39 +12,62 @@ use std::path::PathBuf;
 use xgateway_common::{Stats, StatsKey};
 
 impl Bpf {
-    pub fn client_traffic(&self) -> Result<Vec<(xgateway_common::traffic::ClientTrafficKey, xgateway_common::traffic::ClientTraffic)>> {
+    pub fn client_traffic(
+        &self,
+    ) -> Result<
+        Vec<(
+            xgateway_common::traffic::ClientTrafficKey,
+            xgateway_common::traffic::ClientTraffic,
+        )>,
+    > {
         use xgateway_common::traffic::{ClientTraffic, ClientTrafficKey};
         let map = PerCpuHashMap::<_, ClientTrafficKey, ClientTraffic>::try_from(
-            self.ebpf.map("CLIENT_TRAFFIC").context("CLIENT_TRAFFIC missing")?)?;
-        map.iter().map(|entry| {
-            let (key, values) = entry?;
-            let mut total = ClientTraffic::default();
-            for value in values.iter() {
-                total.upload = total.upload.wrapping_add(value.upload);
-                total.download = total.download.wrapping_add(value.download);
-                if value.last_seen_ns > total.last_seen_ns {
-                    total.last_seen_ns = value.last_seen_ns; total.mac = value.mac;
+            self.ebpf
+                .map("CLIENT_TRAFFIC")
+                .context("CLIENT_TRAFFIC missing")?,
+        )?;
+        map.iter()
+            .map(|entry| {
+                let (key, values) = entry?;
+                let mut total = ClientTraffic::default();
+                for value in values.iter() {
+                    total.upload = total.upload.wrapping_add(value.upload);
+                    total.download = total.download.wrapping_add(value.download);
+                    if value.last_seen_ns > total.last_seen_ns {
+                        total.last_seen_ns = value.last_seen_ns;
+                        total.mac = value.mac;
+                    }
                 }
-            }
-            Ok((key, total))
-        }).collect()
+                Ok((key, total))
+            })
+            .collect()
     }
 
     pub fn client_traffic_lost(&self) -> Result<(u64, u64)> {
         use xgateway_common::traffic::ClientTraffic;
         let map = PerCpuArray::<_, ClientTraffic>::try_from(
-            self.ebpf.map("CLIENT_TRAFFIC_LOST").context("CLIENT_TRAFFIC_LOST missing")?)?;
+            self.ebpf
+                .map("CLIENT_TRAFFIC_LOST")
+                .context("CLIENT_TRAFFIC_LOST missing")?,
+        )?;
         let values = map.get(&0, 0)?;
-        Ok(values.iter().fold((0u64, 0u64), |total, value|
-            (total.0.wrapping_add(value.upload), total.1.wrapping_add(value.download))))
+        Ok(values.iter().fold((0u64, 0u64), |total, value| {
+            (
+                total.0.wrapping_add(value.upload),
+                total.1.wrapping_add(value.download),
+            )
+        }))
     }
 
     pub fn traffic_attachments_complete(&self) -> Result<bool> {
         for interface in &self.attached_interfaces {
-            let Some(link) = self.egress_links.get(interface) else { return Ok(false); };
+            let Some(link) = self.egress_links.get(interface) else {
+                return Ok(false);
+            };
             let info = link_info(link)?;
             if info.ifindex != interface_index(interface)?
-                || !super::query::egress_program_ids(interface)?.contains(&info.prog_id) {
+                || !super::query::egress_program_ids(interface)?.contains(&info.prog_id)
+            {
                 return Ok(false);
             }
         }
@@ -148,11 +171,18 @@ impl Bpf {
             .filter(|link| ifindex != 0 && link.ifindex == ifindex)
             .and_then(|link| attached.iter().position(|id| *id == link.prog_id));
         let pin = self.guard_pin_root.join(format!("guard-{interface}"));
-        let egress = self.egress_links.get(interface).map(link_info).transpose()?;
+        let egress = self
+            .egress_links
+            .get(interface)
+            .map(link_info)
+            .transpose()?;
         let egress_attached = if let Some(link) = &egress {
-            ifindex != 0 && link.ifindex == ifindex
+            ifindex != 0
+                && link.ifindex == ifindex
                 && super::query::egress_program_ids(interface)?.contains(&link.prog_id)
-        } else { false };
+        } else {
+            false
+        };
         Ok(BpfInterfaceMetadata {
             interface: interface.to_owned(),
             classifier_attached: classifier_position.is_some()

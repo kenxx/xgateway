@@ -744,7 +744,8 @@ fn count(flow: FlowEntry, bytes: u64, created: bool) {
 
 #[inline(always)]
 fn local_destination(ctx: &TcContext, key: FlowKey) -> bool {
-    let ifindex = unsafe { (*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>()).ingress_ifindex };
+    let ifindex =
+        unsafe { (*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>()).ingress_ifindex };
     local_destination_on(ctx, key, ifindex)
 }
 

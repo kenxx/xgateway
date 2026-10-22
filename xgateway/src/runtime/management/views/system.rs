@@ -192,8 +192,13 @@ impl GatewayApi {
             json!({"name":map.name,"id":map.id,"type":map.map_type,"key_size":map.key_size,"value_size":map.value_size,"max_entries":map.max_entries,
                 "pinned":map.pinned,"entries":if complete{entries}else{None},"captured_entries":entries,"counted_at":observed,"count_complete":complete,"count_source":if map.logical_entries.is_some(){"write_manifest"}else{"bounded_scan"}})
         }).collect();
-        if !metadata.classifier_attached || !metadata.protection_attached
-            || metadata.interfaces.iter().any(|item|!item.traffic_egress_attached) {
+        if !metadata.classifier_attached
+            || !metadata.protection_attached
+            || metadata
+                .interfaces
+                .iter()
+                .any(|item| !item.traffic_egress_attached)
+        {
             observation.in_sync = Some(false);
         }
         Ok(serde_json::to_value(observation)?)

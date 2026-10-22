@@ -76,10 +76,10 @@ mod snapshot;
 mod state_locator;
 #[path = "runtime/supervisor.rs"]
 mod supervisor;
-#[path = "runtime/validation.rs"]
-mod validation;
 #[path = "runtime/traffic.rs"]
 mod traffic;
+#[path = "runtime/validation.rs"]
+mod validation;
 
 pub use dataplane::monotonic_ns;
 pub use supervisor::run;

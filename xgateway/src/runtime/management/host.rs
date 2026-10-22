@@ -28,7 +28,12 @@ impl GatewayApi {
                     .interfaces
                     .iter()
                     .find(|item| item.interface == lan.interface)
-                    .map(|item| (item.classifier_attached && item.traffic_egress_attached, item.protection_attached))
+                    .map(|item| {
+                        (
+                            item.classifier_attached && item.traffic_egress_attached,
+                            item.protection_attached,
+                        )
+                    })
             });
             include_attachment_plan(&mut plan, &lan.interface, attachment);
         }

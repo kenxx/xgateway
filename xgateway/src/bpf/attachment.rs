@@ -79,16 +79,28 @@ impl Bpf {
         self.publish_interface_config(interface, ifindex)?;
         let egress_live = if let Some(link) = self.egress_links.get(interface) {
             let info = link_info(link)?;
-            info.ifindex == ifindex && super::query::egress_program_ids(interface)?.contains(&info.prog_id)
-        } else { false };
+            info.ifindex == ifindex
+                && super::query::egress_program_ids(interface)?.contains(&info.prog_id)
+        } else {
+            false
+        };
         if !egress_live {
             self.egress_links.remove(interface);
-            let program: &mut SchedClassifier = self.ebpf.program_mut("xgateway_egress")
-                .context("traffic egress program missing; rebuild the eBPF object")?.try_into()?;
-            if program.fd().is_err() { program.load().context("verify traffic egress program")?; }
-            let id = program.attach_with_options(interface, TcAttachType::Egress,
-                TcAttachOptions::TcxOrder(LinkOrder::first()))?;
-            self.egress_links.insert(interface.to_owned(), program.take_link(id)?);
+            let program: &mut SchedClassifier = self
+                .ebpf
+                .program_mut("xgateway_egress")
+                .context("traffic egress program missing; rebuild the eBPF object")?
+                .try_into()?;
+            if program.fd().is_err() {
+                program.load().context("verify traffic egress program")?;
+            }
+            let id = program.attach_with_options(
+                interface,
+                TcAttachType::Egress,
+                TcAttachOptions::TcxOrder(LinkOrder::first()),
+            )?;
+            self.egress_links
+                .insert(interface.to_owned(), program.take_link(id)?);
         }
         let pin = self.guard_pin_root.join(format!("guard-{interface}"));
         let pending = self
@@ -238,7 +250,9 @@ impl Bpf {
         }
         let observed = self.interface_metadata(interface)?;
         ensure!(
-            observed.classifier_attached && observed.protection_attached && observed.traffic_egress_attached,
+            observed.classifier_attached
+                && observed.protection_attached
+                && observed.traffic_egress_attached,
             "repaired TCX attachment could not be verified"
         );
         Ok(())

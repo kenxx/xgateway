@@ -4,11 +4,18 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-pub use query::TrafficQuery;
 use crate::store::Store;
 use anyhow::Result;
+pub use query::TrafficQuery;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, net::IpAddr, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
+use std::{
+    collections::BTreeMap,
+    net::IpAddr,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 pub const RETENTION_DAYS: i64 = 31;
 pub const SAMPLE_SECONDS: u64 = 5;
@@ -48,8 +55,10 @@ pub(super) struct Totals {
 }
 impl Totals {
     fn add(&mut self, value: Self) {
-        self.upload += value.upload; self.download += value.download;
-        self.proxy_upload += value.proxy_upload; self.proxy_download += value.proxy_download;
+        self.upload += value.upload;
+        self.download += value.download;
+        self.proxy_upload += value.proxy_upload;
+        self.proxy_download += value.proxy_download;
     }
     pub fn json(self) -> Value {
         json!({"upload_bytes":self.upload.to_string(),"download_bytes":self.download.to_string(),
@@ -64,7 +73,9 @@ impl Totals {
 pub fn client_id(lan: &str, ip: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    hash.update(lan.as_bytes()); hash.update([0]); hash.update(ip.as_bytes());
+    hash.update(lan.as_bytes());
+    hash.update([0]);
+    hash.update(ip.as_bytes());
     format!("cip_{:x}", hash.finalize())
 }
 
@@ -79,10 +90,16 @@ impl ProxyCounters {
         counter.fetch_add(bytes as u64, Ordering::Relaxed);
     }
     fn values(&self) -> (u64, u64) {
-        (self.upload.load(Ordering::Relaxed), self.download.load(Ordering::Relaxed))
+        (
+            self.upload.load(Ordering::Relaxed),
+            self.download.load(Ordering::Relaxed),
+        )
     }
 }
-struct ProxyCell { id: u64, counters: Arc<ProxyCounters> }
+struct ProxyCell {
+    id: u64,
+    counters: Arc<ProxyCounters>,
+}
 #[derive(Default)]
 pub struct ProxyMeter {
     cells: Mutex<BTreeMap<(IpAddr, String), ProxyCell>>,
@@ -90,24 +107,48 @@ pub struct ProxyMeter {
     overflow: Arc<ProxyCounters>,
 }
 pub struct ProxySample {
-    pub ip: IpAddr, pub node: String, pub source: String,
-    pub upload: u64, pub download: u64,
+    pub ip: IpAddr,
+    pub node: String,
+    pub source: String,
+    pub upload: u64,
+    pub download: u64,
 }
 impl ProxyMeter {
     pub fn counter(&self, ip: IpAddr, node: &str) -> Arc<ProxyCounters> {
         let mut cells = self.cells.lock().unwrap();
         let key = (ip, node.to_owned());
-        if let Some(cell) = cells.get(&key) { return cell.counters.clone(); }
-        if cells.len() >= PROXY_KEY_LIMIT { return self.overflow.clone(); }
+        if let Some(cell) = cells.get(&key) {
+            return cell.counters.clone();
+        }
+        if cells.len() >= PROXY_KEY_LIMIT {
+            return self.overflow.clone();
+        }
         let counters = Arc::new(ProxyCounters::default());
-        cells.insert(key, ProxyCell { id:self.next.fetch_add(1, Ordering::Relaxed), counters:counters.clone() });
+        cells.insert(
+            key,
+            ProxyCell {
+                id: self.next.fetch_add(1, Ordering::Relaxed),
+                counters: counters.clone(),
+            },
+        );
         counters
     }
     pub fn snapshot(&self) -> Vec<ProxySample> {
-        self.cells.lock().unwrap().iter().map(|((ip,node),cell)| {
-            let (upload,download) = cell.counters.values();
-            ProxySample { ip:*ip,node:node.clone(),source:format!("proxy:{}",cell.id),upload,download }
-        }).collect()
+        self.cells
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|((ip, node), cell)| {
+                let (upload, download) = cell.counters.values();
+                ProxySample {
+                    ip: *ip,
+                    node: node.clone(),
+                    source: format!("proxy:{}", cell.id),
+                    upload,
+                    download,
+                }
+            })
+            .collect()
     }
     /// Only retire unreferenced counters AFTER their snapshot was committed.
     /// A fresh incarnation gets a new source ID, so checkpoint reuse cannot
@@ -116,23 +157,32 @@ impl ProxyMeter {
         let mut cells = self.cells.lock().unwrap();
         for sample in captured {
             let key = (sample.ip, sample.node.clone());
-            if cells.get(&key).is_some_and(|cell|
-                format!("proxy:{}",cell.id)==sample.source && Arc::strong_count(&cell.counters)==1
-                && cell.counters.values()==(sample.upload,sample.download)) { cells.remove(&key); }
+            if cells.get(&key).is_some_and(|cell| {
+                format!("proxy:{}", cell.id) == sample.source
+                    && Arc::strong_count(&cell.counters) == 1
+                    && cell.counters.values() == (sample.upload, sample.download)
+            }) {
+                cells.remove(&key);
+            }
         }
     }
-    pub fn lost(&self) -> (u64,u64) { self.overflow.values() }
+    pub fn lost(&self) -> (u64, u64) {
+        self.overflow.values()
+    }
 }
 
 impl Store {
     pub async fn record_traffic(&self, batch: Batch) -> Result<()> {
-        self.with_connection(move |connection| persistence::record(connection, batch)).await
+        self.with_connection(move |connection| persistence::record(connection, batch))
+            .await
     }
     pub async fn traffic(&self, query: TrafficQuery) -> Result<Value> {
-        self.with_connection(move |connection| query::read(connection, &query)).await
+        self.with_connection(move |connection| query::read(connection, &query))
+            .await
     }
     pub async fn traffic_metrics(&self, now: i64) -> Result<String> {
-        self.with_connection(move |connection| query::metrics(connection, now)).await
+        self.with_connection(move |connection| query::metrics(connection, now))
+            .await
     }
 }
 

@@ -363,7 +363,10 @@ pub(super) async fn run_initialized(
             "gateway listeners ready; tc attached; management state published"
         );
         tasks.spawn(observe_runtime(api.clone(), shutdown_rx.clone()));
-        tasks.spawn(super::traffic::observe_traffic(api.clone(), shutdown_rx.clone()));
+        tasks.spawn(super::traffic::observe_traffic(
+            api.clone(),
+            shutdown_rx.clone(),
+        ));
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reload_actor: Option<String> = None;
@@ -499,7 +502,9 @@ pub(super) async fn run_initialized(
     stop_background(&mut health_task.task).await;
     if let Err(error) = super::traffic::collect_traffic(&api).await {
         tracing::error!(%error,"final traffic checkpoint failed");
-        if outcome.is_ok() { outcome = Err(error); }
+        if outcome.is_ok() {
+            outcome = Err(error);
+        }
     }
     if let Some(api) = &snapshot.config.api {
         let _ = tokio::fs::remove_file(&api.unix_socket).await;

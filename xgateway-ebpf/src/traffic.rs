@@ -1,6 +1,6 @@
 //! Count at the client boundary, including software flowtable forwarding.
 use super::*;
-use xgateway_common::traffic::{ClientTraffic, ClientTrafficKey, CLIENT_TRAFFIC_CAPACITY};
+use xgateway_common::traffic::{CLIENT_TRAFFIC_CAPACITY, ClientTraffic, ClientTrafficKey};
 
 #[map]
 static CLIENT_TRAFFIC: PerCpuHashMap<ClientTrafficKey, ClientTraffic> =
@@ -16,26 +16,64 @@ pub fn xgateway_egress(ctx: TcContext) -> i32 {
 
 #[inline(never)]
 pub(super) fn account(ctx: &TcContext, upload: bool) {
-    let Some(p) = xgateway_common::traffic::parse(&Reader(ctx), upload) else { return; };
+    let Some(p) = xgateway_common::traffic::parse(&Reader(ctx), upload) else {
+        return;
+    };
     let skb = unsafe { &*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>() };
-    let ifindex = if upload { skb.ingress_ifindex } else { skb.ifindex };
-    let Some(config) = (unsafe { CONFIG.get(&ifindex).or_else(|| CONFIG.get(&0)) }) else { return; };
-    let (client, remote) = if upload { (p.source, p.destination) } else { (p.destination, p.source) };
+    let ifindex = if upload {
+        skb.ingress_ifindex
+    } else {
+        skb.ifindex
+    };
+    let Some(config) = (unsafe { CONFIG.get(&ifindex).or_else(|| CONFIG.get(&0)) }) else {
+        return;
+    };
+    let (client, remote) = if upload {
+        (p.source, p.destination)
+    } else {
+        (p.destination, p.source)
+    };
     if LAN_PREFIXES.get(&Key::new(32, client)).is_none()
         || LAN_PREFIXES.get(&Key::new(32, remote)).is_some()
         || remote == config.lan_addr
-        || (matches!(p.protocol, 6 | 17) && if upload { p.destination_port == 53 } else { p.source_port == 53 })
-    { return; }
+        || (matches!(p.protocol, 6 | 17)
+            && if upload {
+                p.destination_port == 53
+            } else {
+                p.source_port == 53
+            })
+    {
+        return;
+    }
     // Local aliases (including a management address on WAN) are not Internet
     // traffic. Marked transparent packets still have a remote original target.
-    let key = FlowKey { saddr:p.source, daddr:p.destination, sport:p.source_port,
-        dport:p.destination_port, proto:p.protocol, _pad:[0;3] };
-    let client_to_remote = if upload { key } else {
-        FlowKey { saddr: key.daddr, daddr: key.saddr, sport: key.dport, dport: key.sport,
-            proto: key.proto, _pad: [0;3] }
+    let key = FlowKey {
+        saddr: p.source,
+        daddr: p.destination,
+        sport: p.source_port,
+        dport: p.destination_port,
+        proto: p.protocol,
+        _pad: [0; 3],
     };
-    if local_destination_on(ctx, client_to_remote, ifindex) { return; }
-    let key = ClientTrafficKey { ifindex, ip: client };
+    let client_to_remote = if upload {
+        key
+    } else {
+        FlowKey {
+            saddr: key.daddr,
+            daddr: key.saddr,
+            sport: key.dport,
+            dport: key.sport,
+            proto: key.proto,
+            _pad: [0; 3],
+        }
+    };
+    if local_destination_on(ctx, client_to_remote, ifindex) {
+        return;
+    }
+    let key = ClientTrafficKey {
+        ifindex,
+        ip: client,
+    };
     if CLIENT_TRAFFIC.get_ptr_mut(&key).is_none() {
         // Never replace a counter initialized concurrently on another CPU.
         let _ = CLIENT_TRAFFIC.insert(&key, &ClientTraffic::default(), 1);
@@ -47,8 +85,11 @@ pub(super) fn account(ctx: &TcContext, upload: bool) {
     };
     if let Some(counter) = counter {
         unsafe {
-            if upload { (*counter).upload = (*counter).upload.wrapping_add(bytes); }
-            else { (*counter).download = (*counter).download.wrapping_add(bytes); }
+            if upload {
+                (*counter).upload = (*counter).upload.wrapping_add(bytes);
+            } else {
+                (*counter).download = (*counter).download.wrapping_add(bytes);
+            }
             if known {
                 (*counter).mac = p.mac;
                 (*counter).last_seen_ns = bpf_ktime_get_ns();
