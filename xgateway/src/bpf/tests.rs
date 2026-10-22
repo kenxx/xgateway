@@ -445,16 +445,22 @@ fn verify_client_traffic(bpf: &mut Bpf) {
     packet[23] = 1;
     program_test_run(fd("xgateway_ingress"), &packet).unwrap();
     let sample = bpf.client_traffic().unwrap();
-    let (_, value) = sample
+    let values: Vec<_> = sample
         .iter()
-        .find(|(key, _)| key.ip == ipv4_key([10, 88, 0, 2]))
-        .unwrap();
+        .filter(|(key, _)| key.ip == ipv4_key([10, 88, 0, 2]))
+        .map(|(_, value)| value)
+        .collect();
+    // TEST_RUN can populate ingress_ifindex and ifindex differently; real
+    // interface attachment is exercised by the namespace packet tests.
     assert_eq!(
-        (value.upload, value.download),
+        (
+            values.iter().map(|value| value.upload).sum::<u64>(),
+            values.iter().map(|value| value.download).sum::<u64>()
+        ),
         (80, 40),
         "IPv4 TCP/ICMP and return traffic are counted outside proxy I/O"
     );
-    assert_eq!(value.mac, [2, 0, 0, 0, 0, 2]);
+    assert!(values.iter().all(|value| value.mac == [2, 0, 0, 0, 0, 2]));
     assert_eq!(bpf.client_traffic_lost().unwrap(), (0, 0));
     bpf.set_lan_prefixes(&[]).unwrap();
 }
