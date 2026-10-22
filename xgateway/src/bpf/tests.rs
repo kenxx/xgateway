@@ -462,7 +462,6 @@ fn verify_client_traffic(bpf: &mut Bpf) {
     );
     assert!(values.iter().all(|value| value.mac == [2, 0, 0, 0, 0, 2]));
     assert_eq!(bpf.client_traffic_lost().unwrap(), (0, 0));
-    bpf.set_lan_prefixes(&[]).unwrap();
 }
 
 fn verify_expiry_race_and_guard_fragments(bpf: &mut Bpf) {
