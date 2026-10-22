@@ -992,6 +992,10 @@ async fn run_gateway(directory: &Path) -> Result<()> {
     let mut bpf = Bpf::load(std::env::var("XGATEWAY_EBPF_OBJECT")?)?;
     bpf.set_config(config)?;
     bpf.set_group_port(0, 7890)?;
+    bpf.set_lan_prefixes(&[CidrPrefix {
+        prefix_len: 24,
+        address: ipv4_key([10, 88, 0, 0]),
+    }])?;
     bpf.set_local_tcp_endpoints(&[("192.168.50.5".parse()?, 9090)])?;
     bpf.attach("xg-lan")?;
     publish(&directory.join("gateway.ready"), "ready")?;
@@ -1109,6 +1113,32 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             ensure!(stats.iter().any(|(key,value)| key.generation == 1 && key.rule_id == 20 && key.target == 2 && value.packets > 0), "pinned old sessions retain original rule generation counters");
                             ensure!(stats.iter().any(|(key,value)| key.generation == 2 && key.rule_id == 21 && key.target == DIRECT && value.packets > 0), "newly indexed rules have independent generation counters");
                         }
+                        "traffic_flowtable_on" => {
+                            config.default_target=DIRECT;config.generation=101;config.default_rule_id=40;bpf.set_config(config)?;
+                            let mut nft=Command::new("nft").args(["-f","-"]).stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+                            nft.stdin.take().unwrap().write_all(br#"table inet xgateway {
+ flowtable ft { hook ingress priority 0; devices = { "xg-wan", "xg-lan" }; }
+ chain forward { type filter hook forward priority 0; policy accept; counter; ct state established,related flow add @ft; }
+ chain postrouting { type nat hook postrouting priority 100; oifname "xg-wan" masquerade; }
+}
+"#)?;
+                            let output=nft.wait_with_output()?;
+                            ensure!(output.status.success(),"traffic flowtable: {}",String::from_utf8_lossy(&output.stderr));
+                            let (upload,download)=client_wire_counters(&bpf)?;
+                            response=format!("OK {upload} {download}");
+                        }
+                        "traffic_flowtable_off" => {
+                            let output=Command::new("nft").args(["-j","list","table","inet","xgateway"]).output()?;
+                            ensure!(output.status.success(),"read flowtable counters");
+                            let json:serde_json::Value=serde_json::from_slice(&output.stdout)?;
+                            let packets=json["nftables"].as_array().context("flowtable rules")?.iter()
+                                .filter_map(|record|record.get("rule"))
+                                .flat_map(|rule|rule["expr"].as_array().into_iter().flatten())
+                                .filter_map(|expr|expr["counter"]["packets"].as_u64()).sum::<u64>();
+                            ensure!(Command::new("nft").args(["delete","table","inet","xgateway"]).status()?.success(),"remove traffic flowtable");
+                            let (upload,download)=client_wire_counters(&bpf)?;
+                            response=format!("OK {upload} {download} {packets}");
+                        }
                         "check_stats" => {
                             let mut nft=Command::new("nft").args(["-f","-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
                             nft.stdin.take().unwrap().write_all(br#"table inet xgateway {
@@ -1216,6 +1246,16 @@ fn inject_tuple_packet_from(source: [u8; 4], flags: u8, sport: u16) -> Result<()
     raw.send_to(&packet, &SockAddr::from(DEST.parse::<SocketAddr>()?))?;
     Ok(())
 }
+fn client_wire_counters(bpf: &Bpf) -> Result<(u64, u64)> {
+    Ok(bpf
+        .client_traffic()?
+        .into_iter()
+        .filter(|(key, _)| key.ip == ipv4_key([10, 88, 0, 2]))
+        .fold((0, 0), |(up, down), (_, value)| {
+            (up + value.upload, down + value.download)
+        }))
+}
+
 fn run_client(directory: &Path) -> Result<()> {
     let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
     socket.bind(&SockAddr::from("10.88.0.2:55000".parse::<SocketAddr>()?))?;
@@ -1388,6 +1428,34 @@ fn run_client(directory: &Path) -> Result<()> {
     thread::sleep(Duration::from_millis(150));
     control(directory, "check_l3_cached_stats")?;
     control(directory, "check_stats")?;
+    let before = control(directory, "traffic_flowtable_on")?
+        .split_whitespace()
+        .skip(1)
+        .map(str::parse::<u64>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut forwarded = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
+    forwarded.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let payload = b"count software flowtable traffic";
+    for _ in 0..64 {
+        tcp_exchange(&mut forwarded, payload, b"direct:")?;
+    }
+    let after = control(directory, "traffic_flowtable_off")?
+        .split_whitespace()
+        .skip(1)
+        .map(str::parse::<u64>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    ensure!(
+        after[0] - before[0] >= 64 * payload.len() as u64,
+        "LAN upload accounting covers accelerated forwarding"
+    );
+    ensure!(
+        after[1] - before[1] >= 64 * (payload.len() + 7) as u64,
+        "LAN download accounting covers accelerated forwarding"
+    );
+    ensure!(
+        after[2] > 0 && after[2] < 64,
+        "nft FORWARD sees only setup packets while TC accounts for every exchange"
+    );
     println!(
         "Real TCX packet path passed: GROUP TCP/UDP, original destinations, DNS TTL, live rule flip, DIRECT, LRU recovery, closed GROUP drop, REJECT, QUIC and DHCP broadcast"
     );

@@ -10477,8 +10477,6 @@
     },
     "/traffic": {
       "get": {
-        "x-required-role": "read",
-        "description": "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Time bounds are Unix seconds, from is rounded down to a minute; filters apply to captured user attribution. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive minute-history retention and daemon restarts.",
         "parameters": [
           {
             "name": "from",
@@ -10504,7 +10502,14 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "enum": [
+                60,
+                300,
+                900,
+                3600,
+                86400
+              ],
+              "default": 3600
             }
           },
           {
@@ -10513,7 +10518,9 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
             }
           },
           {
@@ -10529,7 +10536,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "ipv4"
             }
           },
           {
@@ -10559,66 +10567,140 @@
         ],
         "responses": {
           "200": {
-            "description": "Persistent traffic report",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Traffic"
                 }
               }
+            },
+            "description": "Captured read response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
-            "description": "Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Structured API error before operation acceptance"
           },
           "401": {
-            "description": "Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Structured API error before operation acceptance"
           },
           "403": {
-            "description": "Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Structured API error before operation acceptance"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Structured API error before operation acceptance"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Structured API error before operation acceptance"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Structured API error before operation acceptance"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Structured API error before operation acceptance"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Structured API error before operation acceptance"
           },
           "500": {
-            "description": "Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Structured API error before operation acceptance"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Structured API error before operation acceptance"
           },
           "503": {
-            "description": "Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Structured API error before operation acceptance"
           }
-        }
+        },
+        "x-required-role": "read",
+        "description": "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Unix-second from is rounded down to a minute; range <=31 days, <=1440 graph points. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts."
       }
     }
   },

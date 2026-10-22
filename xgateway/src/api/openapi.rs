@@ -774,7 +774,7 @@ mod tests {
         let document = document();
         assert_eq!(document["openapi"], "3.1.0");
         let paths = document["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 32);
+        assert_eq!(paths.len(), 33);
         assert_eq!(
             document["paths"]["/groups/{name}/selection"]["put"]["x-required-role"],
             "admin"
