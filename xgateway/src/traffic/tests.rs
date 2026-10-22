@@ -240,9 +240,11 @@ async fn retention_cleanup_is_bounded_and_continues_next_sample() {
         .unwrap();
     let count = store
         .with_connection(|c| {
-            Ok(c.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
-                r.get::<_, i64>(0)
-            })?)
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            )
         })
         .await
         .unwrap();
@@ -253,9 +255,11 @@ async fn retention_cleanup_is_bounded_and_continues_next_sample() {
         .unwrap();
     let count = store
         .with_connection(|c| {
-            Ok(c.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
-                r.get::<_, i64>(0)
-            })?)
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            )
         })
         .await
         .unwrap();
@@ -274,7 +278,11 @@ async fn file_traffic_reader_is_read_only_and_does_not_hold_dhcp_or_sample_write
         .unwrap();
     store
         .with_traffic_reader(|connection| {
-            assert!(connection.execute("DELETE FROM traffic_minutes", []).is_err());
+            assert!(
+                connection
+                    .execute("DELETE FROM traffic_minutes", [])
+                    .is_err()
+            );
             Ok(())
         })
         .await
