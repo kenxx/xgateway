@@ -1087,6 +1087,7 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             config.default_target = REJECT; config.generation += 1;
                             bpf.detach(); drop(bpf);
                             bpf = Bpf::load(std::env::var("XGATEWAY_EBPF_OBJECT")?)?;
+                            bpf.set_lan_prefixes(&[CidrPrefix{prefix_len:24,address:ipv4_key([10,88,0,0])}])?;
                             bpf.set_config(config)?; bpf.set_group_port(0,7890)?; bpf.set_local_tcp_endpoints(&[("192.168.50.5".parse()?,9090)])?; bpf.attach("xg-lan")?;
                         }
                         "check_new_cookie" => {
@@ -1446,16 +1447,17 @@ fn run_client(directory: &Path) -> Result<()> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     ensure!(
         after[0] - before[0] >= 64 * payload.len() as u64,
-        "LAN upload accounting covers accelerated forwarding"
+        "LAN upload accounting covers accelerated forwarding: before={before:?}, after={after:?}"
     );
     ensure!(
         after[1] - before[1] >= 64 * (payload.len() + 7) as u64,
-        "LAN download accounting covers accelerated forwarding"
+        "LAN download accounting covers accelerated forwarding: before={before:?}, after={after:?}"
     );
     ensure!(
         after[2] > 0 && after[2] < 64,
-        "nft FORWARD sees only setup packets while TC accounts for every exchange"
+        "nft FORWARD sees only setup packets while TC accounts for every exchange: {after:?}"
     );
+    println!("Flowtable accounting passed: before={before:?}, after={after:?}");
     println!(
         "Real TCX packet path passed: GROUP TCP/UDP, original destinations, DNS TTL, live rule flip, DIRECT, LRU recovery, closed GROUP drop, REJECT, QUIC and DHCP broadcast"
     );
