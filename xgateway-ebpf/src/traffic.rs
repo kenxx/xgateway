@@ -24,11 +24,7 @@ pub(super) fn account(ctx: &TcContext, upload: bool) {
     // lets LLVM select between context pointers, which TC's verifier rejects.
     let ingress_index = unsafe { core::ptr::read_volatile(&skb.ingress_ifindex) };
     let egress_index = unsafe { core::ptr::read_volatile(&skb.ifindex) };
-    let ifindex = if upload {
-        ingress_index
-    } else {
-        egress_index
-    };
+    let ifindex = if upload { ingress_index } else { egress_index };
     let Some(config) = (unsafe { CONFIG.get(&ifindex).or_else(|| CONFIG.get(&0)) }) else {
         return;
     };
