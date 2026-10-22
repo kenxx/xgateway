@@ -20,10 +20,14 @@ pub(super) fn account(ctx: &TcContext, upload: bool) {
         return;
     };
     let skb = unsafe { &*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>() };
+    // Keep both context accesses at fixed offsets. A conditional field load
+    // lets LLVM select between context pointers, which TC's verifier rejects.
+    let ingress_index = unsafe { core::ptr::read_volatile(&skb.ingress_ifindex) };
+    let egress_index = unsafe { core::ptr::read_volatile(&skb.ifindex) };
     let ifindex = if upload {
-        skb.ingress_ifindex
+        ingress_index
     } else {
-        skb.ifindex
+        egress_index
     };
     let Some(config) = (unsafe { CONFIG.get(&ifindex).or_else(|| CONFIG.get(&0)) }) else {
         return;
