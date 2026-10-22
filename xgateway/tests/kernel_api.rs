@@ -1603,6 +1603,7 @@ async fn kernel_api_helper() -> Result<()> {
         "/dns/upstreams",
         "/dhcp/leases",
         "/stats",
+        "/traffic",
         "/flows",
         "/rules",
         "/rule-providers",
@@ -1674,6 +1675,35 @@ async fn kernel_api_helper() -> Result<()> {
     drop(events);
     live_termination(&client, &directory, &changed_yaml).await?;
     builtin_group_packet_path(&client, &directory).await?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let traffic_before_restart = loop {
+        let traffic = get(&client, "/traffic").await?;
+        let upload: u128 = traffic["lifetime"]["upload_bytes"]
+            .as_str()
+            .context("traffic upload")?
+            .parse()?;
+        let download: u128 = traffic["lifetime"]["download_bytes"]
+            .as_str()
+            .context("traffic download")?
+            .parse()?;
+        if upload > 0 && download > 0 {
+            ensure!(traffic["retention_days"] == 31, "traffic retention");
+            ensure!(
+                traffic["clients"]
+                    .as_array()
+                    .context("traffic clients")?
+                    .iter()
+                    .any(|row| row["ip"] == "10.88.0.2"),
+                "client IP traffic attribution"
+            );
+            break upload + download;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "traffic collector must observe actual client I/O: {traffic}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     daemon.stop().await?;
     ensure!(!directory.join("api.sock").exists(), "UDS cleaned on stop");
     let mut daemon = Daemon::start(&directory)?;
@@ -1685,6 +1715,15 @@ async fn kernel_api_helper() -> Result<()> {
     ensure!(
         get(&client, "/stats").await?["counter_epoch"] != epoch,
         "restart creates counter epoch"
+    );
+    let traffic = get(&client, "/traffic").await?;
+    let persisted: u128 = traffic["lifetime"]["total_bytes"]
+        .as_str()
+        .context("persisted client traffic")?
+        .parse()?;
+    ensure!(
+        persisted >= traffic_before_restart,
+        "client lifetime survives actual daemon restart"
     );
     let group = get(&client, "/groups/pick").await?;
     ensure!(

@@ -3,7 +3,7 @@ use super::*;
 use crate::traffic::{Batch, Reading, SAMPLE_SECONDS};
 
 pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
-    let config = api.current().config.clone();
+    let config = api.selector.snapshot.load_full().config.clone();
     let interfaces = config
         .lans
         .iter()

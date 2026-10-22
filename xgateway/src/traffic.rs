@@ -76,7 +76,12 @@ pub fn client_id(lan: &str, ip: &str) -> String {
     hash.update(lan.as_bytes());
     hash.update([0]);
     hash.update(ip.as_bytes());
-    format!("cip_{:x}", hash.finalize())
+    let digest: String = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("cip_{digest}")
 }
 
 #[derive(Default)]
