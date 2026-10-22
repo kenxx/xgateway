@@ -33,7 +33,14 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
             xgateway_common::traffic::CLIENT_TRAFFIC_CAPACITY,
             0,
         ),
-        ("CLIENT_TRAFFIC_LOST", aya::maps::MapType::PerCpuArray, 4, 32, 1, 0),
+        (
+            "CLIENT_TRAFFIC_LOST",
+            aya::maps::MapType::PerCpuArray,
+            4,
+            32,
+            1,
+            0,
+        ),
         (
             "CONFIG",
             aya::maps::MapType::Hash,
