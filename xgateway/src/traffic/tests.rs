@@ -407,7 +407,10 @@ async fn node_filtered_clients_rank_by_period_proxy_bytes_before_truncation() {
     let report = store.traffic(q.clone()).await.unwrap();
     assert_eq!(report["clients"].as_array().unwrap().len(), 1);
     assert_eq!(report["clients"][0]["ip"], high);
-    assert_eq!(report["clients"][0]["counters"]["proxy_total_bytes"], "1002");
+    assert_eq!(
+        report["clients"][0]["counters"]["proxy_total_bytes"],
+        "1002"
+    );
     assert_eq!(report["totals"]["total_bytes"], "0");
     assert_eq!(report["totals"]["proxy_total_bytes"], "1003");
     assert_eq!(report["client_count"], 2);
