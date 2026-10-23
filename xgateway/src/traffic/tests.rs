@@ -373,6 +373,50 @@ async fn scopes_lans_nodes_and_future_users_without_rewriting_history() {
     );
 }
 
+#[tokio::test]
+async fn node_filtered_clients_rank_by_period_proxy_bytes_before_truncation() {
+    let store = Store::open(":memory:").await.unwrap();
+    let mut ips = ["10.0.0.2", "10.0.0.3"];
+    ips.sort_by_key(|ip| client_id("office", ip));
+    let [low, high] = ips;
+    store
+        .record_traffic(batch(
+            "epoch",
+            NOW - 60,
+            vec![reading("old", "office", low, Some("node-a"), 10_000, 0)],
+        ))
+        .await
+        .unwrap();
+    store
+        .record_traffic(batch(
+            "epoch",
+            NOW,
+            vec![
+                reading("low", "office", low, Some("node-a"), 1, 0),
+                reading("high", "office", high, Some("node-a"), 2, 1000),
+                reading("other-node", "office", low, Some("node-b"), 20_000, 0),
+                reading("low-l3", "office", low, None, 9999, 0),
+                reading("high-l3", "office", high, None, 10, 0),
+            ],
+        ))
+        .await
+        .unwrap();
+    let mut q = query(NOW, NOW + 60);
+    q.top = 1;
+    q.node = Some("node-a".into());
+    let report = store.traffic(q.clone()).await.unwrap();
+    assert_eq!(report["clients"].as_array().unwrap().len(), 1);
+    assert_eq!(report["clients"][0]["ip"], high);
+    assert_eq!(report["clients"][0]["counters"]["proxy_total_bytes"], "1002");
+    assert_eq!(report["totals"]["total_bytes"], "0");
+    assert_eq!(report["totals"]["proxy_total_bytes"], "1003");
+    assert_eq!(report["client_count"], 2);
+    assert_eq!(report["clients_truncated"], true);
+    q.node = None;
+    let unfiltered = store.traffic(q).await.unwrap();
+    assert_eq!(unfiltered["clients"][0]["ip"], low);
+}
+
 #[test]
 fn meter_retains_closed_sessions_until_ack_and_never_reuses_a_checkpoint() {
     let meter = ProxyMeter::default();

@@ -247,7 +247,12 @@ pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Valu
             let mut value = client.metadata;
             value["counters"] = client.period.json();
             value["lifetime"] = client.lifetime.json();
-            (client.period.upload + client.period.download, value)
+            let bytes = if q.node.is_some() {
+                client.period.proxy_upload + client.period.proxy_download
+            } else {
+                client.period.upload + client.period.download
+            };
+            (bytes, value)
         })
         .collect::<Vec<_>>();
     clients.sort_by(|a, b| {
