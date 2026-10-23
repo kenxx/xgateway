@@ -1,6 +1,7 @@
 /** API v1 wire types. Counters and revisions remain decimal strings. */
 import type { Meta, Decimal, RuleCounters } from './contractTypes';
 export type { Meta, Decimal, Snapshot, Page, RuleCounters, DnsCache } from './contractTypes';
+export type { Traffic, TrafficPoint, TrafficTotals, TrafficClient, TrafficNode, TrafficStatus } from './contractTypes';
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Query = Record<string, string | number | boolean | null | undefined>;
 export type Role = 'read' | 'admin';

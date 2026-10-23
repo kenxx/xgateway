@@ -1,0 +1,79 @@
+# 客户端和节点流量统计
+
+后台「流量统计」提供最近 1 小时的分钟趋势，以及 24 小时、7 天、30 天上下行趋势、客户端明细和节点排行。可按 LAN、IPv4、客户端 ID 和节点筛选，点击 IP 或节点名称查看对应趋势。范围汇总和永久累计均保留上下行。
+
+## 字节口径
+
+| 数据 | 含义 |
+| --- | --- |
+| 客户端总量 | LAN 网卡 TC ingress/egress 的 IPv4 L3 字节，包含 IP/传输层头部、ACK、重传，覆盖内核直连、软件 flowtable、mark/策略路由和透明代理 |
+| 客户端代理量 | 实际选择 SS 节点后传输的业务有效载荷，不含 SS 封装、TCP 头和重传 |
+| 节点代理量 | 上述有效载荷按实际节点名称累计；组中的 DIRECT/REJECT 成员不计入 |
+
+两种口径不能相减得到直连量，也不能相加得到总量。总量排除受管 LAN 之间、网关本地地址、DHCP 和 DNS/53 流量；统计通过 classifier 的上行及在 LAN 发出的下行，不保证远端成功接收。ICMP 和其他 IPv4 协议纳入总量；GRO/GSO 补计分段重复的头部。同 VLAN 内直接交换的流量不经过网关。当前不统计 IPv6，也无法覆盖绕过主机 TC 的硬件卸载。
+
+## 身份和未来用户
+
+第一版按稳定 LAN 名称 + IPv4 生成确定的 `cip_...` 客户端 ID。MAC 为最近观测的二层地址，不用于跨 IP 合并；经过下游路由器时可能是路由器 MAC。IP 被重新分配后历史仍属于同一地址身份；客户端 ID 不等于物理设备 ID。节点以名称作为持久身份，同名节点配置变更会继续累计。
+
+采样记录、永久累计、分钟/小时表均保存独立的 `user_id` 维度，API 可筛选。未来认证服务应在采样时绑定用户，历史按照当时身份归属，不根据当前租约或用户重新归属。当前未接入认证，正常采样的用户为 null。现有客户端 Prometheus 指标不依赖可变 MAC 或用户标签，未来可根据保存的用户维度单独扩展用户指标。
+
+## 持久化
+
+使用现有 `storage.path` SQLite 数据库，每 5 秒采样一次。检查点、分钟/小时历史、永久累计和完整性状态在同一事务里提交；失败保留内存计数重试，重复读取不重复累计。代理计数独立于会话列表保留期，关闭会话的最后字节提交成功后才可回收。
+
+分钟明细保留 **48 小时**，小时汇总保留 **31 天**，永久累计不随清理归零。小时汇总在每次采样时直接更新，不依赖尚未清理的分钟数据。长范围查询读取小时汇总，保留期内的边界小时读取原始分钟；超出分钟保留期的边界扩展到完整小时，API 返回实际起止时间，避免漏算。分钟、小时和检查点清理每张表每次最多删除 4096 行；升级后的过期积压会随采样逐批清理，避免一次大量删除长时间占用写连接。
+
+报表和 Prometheus 查询使用独立的只读连接，WAL 模式下不占用 DHCP、管理操作和采样共享的写连接；只读连接内部串行，内存数据库测试使用同一连接。历史查询仍消耗 CPU/磁盘，不能视为无限查询并发。写入是每 5 秒一个批量事务，不按包或连接新增流水。计数以十进制字符串存储/返回，累计用 u128，避免 SQLite 有符号整数和 JavaScript Number 精度损失。
+
+容量取决于活跃客户端、实际代理节点和用户维度，而非传输字节数。按 100 个客户端持续活跃、每人一个代理节点估算，分钟行每天约 28.8 万条；48 小时约 57.6 万条，31 天小时行约 14.9 万条。同表结构和索引的模拟数据约两三百 MiB，不包括 WAL、检查点及运行余量，也不等于真实设备负载压测。历史清理释放的页通常供后续写入复用，文件不会立即缩小；没有磁盘字节硬上限，长期身份/节点/用户增长和检查点仍需预留空间。
+
+正常停机等待代理关闭后提交最后采样；强杀、断电、长期数据库写入失败不能保证恢复尚未提交的内存增量。正常采样窗口约 5 秒，写入故障时可能更长。重启使用新采样 epoch，继续已有永久累计；启用前的流量无法补算。
+
+内核最多保存 16,384 个 LAN/IP 条目，代理最多保存 16,384 个同时保留的 IP/节点组合。达到容量时不淘汰已有计数，无法归属的新流量计入 overflow，并通过 API/metrics 报告不完整。持续采集失败时 `status.stale=true`。历史中未采集时段无法与零流量区分，图表零值不能证明链路可用。
+
+## API
+
+`GET /api/v1/traffic`，沿用管理 API 的 read/admin 认证。
+
+| 参数 | 含义 |
+| --- | --- |
+| `from`, `to` | Unix 秒，默认最近 24 小时；请求范围不超过 31 天。from 向下取整到分钟；若范围起点早于分钟保留期，则旧的边界小时扩展到整小时，返回实际 from/to |
+| `interval` | 60、300、900、3600、86400 秒，默认 3600，最多 1440 个图表点；早于最近 48 小时的数据必须使用 3600 或 86400，否则返回 400 |
+| `lan`, `ip`, `client_id` | 按 LAN、IPv4、稳定地址身份筛选 |
+| `node` | 只选该代理节点的有效载荷记录，该筛选下 L3 总量为零 |
+| `user_id` | 按采样时保存的用户归属筛选，预留未来认证 |
+| `top` | 客户端、节点排行各返回 1..1000 条，默认 100；不裁剪汇总 |
+
+响应包括所选时间 `totals`、永久 `lifetime`、显式零值时间桶、客户端/节点上下行，以及采集状态。`minute_retention_hours=48` 和 `retention_days=31` 分别标明分钟和小时保留策略。排行截断时 `clients_truncated` / `nodes_truncated` 为 true，可进一步筛选；不使用游标分页。
+
+## Prometheus / Grafana
+
+沿用独立 `/metrics` 监听和已有认证配置。新增持久 Counter：
+
+| 指标 | 标签 |
+| --- | --- |
+| `xgateway_client_l3_bytes_total` | lan_id、client_id、ip、direction |
+| `xgateway_client_proxy_payload_bytes_total` | 同上 |
+| `xgateway_node_proxy_payload_bytes_total` | node、direction |
+| `xgateway_traffic_unattributed_bytes_total` | measure=l3 或 proxy_payload、direction |
+
+`direction=upload|download` 均为客户端视角。客户端指标只导出最近 31 天有流量的地址，节点汇总保留全部历史节点，避免随客户端过期减少。
+
+健康 Gauge：`xgateway_traffic_collection_up`、`xgateway_traffic_attribution_complete`、`xgateway_traffic_last_success_timestamp_seconds`、`xgateway_traffic_retention_days`、`xgateway_traffic_minute_retention_hours`。建议每 15 秒抓取；永久累计跨 daemon 重启继续增长。
+
+客户端上传速率（bit/s）：
+
+```promql
+8 * rate(xgateway_client_l3_bytes_total{direction="upload"}[5m])
+```
+
+过去 24 小时每节点上下行用量：
+
+```promql
+sum by (node, direction) (increase(xgateway_node_proxy_payload_bytes_total[24h]))
+```
+
+Prometheus 从开始抓取时建立历史；此前的历史通过管理 API 查询。
+
+daemon 和同版本 eBPF 对象需一并升级，新版本需要 `xgateway_egress` 及客户端计数 map。启动与宿主修复会同时挂载/校验出向计量；统计不改变已有路由决策。

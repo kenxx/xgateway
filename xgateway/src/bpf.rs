@@ -31,6 +31,7 @@ pub use telemetry::{BpfHostMetadata, BpfInterfaceMetadata, BpfMapMetadata, BpfPr
 pub struct Bpf {
     // Rust drops fields in declaration order; remove the link before map fds.
     links: BTreeMap<String, SchedClassifierLink>,
+    egress_links: BTreeMap<String, SchedClassifierLink>,
     ebpf: Ebpf,
     cidr: BTreeMap<CidrPrefix, CidrEntry>,
     group_ports: [u16; MAX_GROUPS as usize],

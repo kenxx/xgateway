@@ -199,6 +199,11 @@ impl GatewayApi {
         statistics::populate_rules(&mut view, &observations);
         self.populate_flows(endpoint, query, &mut view, &observations)?;
         self.populate_statistics(endpoint, &mut view, &observations)?;
+        if endpoint == "/traffic" {
+            let query = crate::traffic::TrafficQuery::parse(query, chrono::Utc::now().timestamp())
+                .map_err(|error| ApiError::new(error.code, error.message, error.status))?;
+            view.traffic = self.store.traffic(query).await?;
+        }
         let metadata = &observations.metadata;
         let snapshot = &observations.snapshot;
         let after = self.control.metadata().await?;

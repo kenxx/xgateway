@@ -34,6 +34,10 @@ impl ReadView {
                 validate_query(query, &[])?;
                 self.stats.clone()
             }
+            "/traffic" => {
+                crate::traffic::TrafficQuery::parse(query, chrono::Utc::now().timestamp())?;
+                self.traffic.clone()
+            }
             "/config" => {
                 validate_query(query, &[])?;
                 let mut result = self.config_summary.clone();

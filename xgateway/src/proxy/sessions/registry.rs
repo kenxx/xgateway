@@ -32,6 +32,7 @@ impl SessionRegistry {
         let instance = instance_id.into();
         assert!(!instance.is_empty(), "instance ID must be nonempty");
         Arc::new(Self {
+            traffic: Default::default(),
             instance,
             next: AtomicU64::new(1),
             next_batch: AtomicU64::new(1),
@@ -335,6 +336,8 @@ impl SessionRegistry {
             counters.created.fetch_add(1, Ordering::Relaxed);
         }
         let now = now_ms();
+        let traffic_counters = matches!(member, ResolvedTarget::Proxy(_))
+            .then(|| self.traffic.counter(client.ip(), member.name()));
         let entry = Arc::new(Entry {
             id: id.clone(),
             tuple: tuple.clone(),
@@ -350,6 +353,7 @@ impl SessionRegistry {
             download: AtomicU64::new(0),
             attributed_counters,
             named_counters,
+            traffic_counters,
             lifecycle: Mutex::new(Lifecycle {
                 state: SessionState::Connecting,
                 closed: None,

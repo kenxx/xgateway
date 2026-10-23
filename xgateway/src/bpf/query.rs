@@ -84,6 +84,14 @@ const _: () = {
 /// FDs nor prevents later attachment changes. Concurrent growth between the
 /// count query and the ID query is retried a bounded number of times.
 pub(super) fn ingress_program_ids(interface: &str) -> Result<Vec<u32>> {
+    tcx_program_ids(interface, BPF_TCX_INGRESS)
+}
+
+pub(super) fn egress_program_ids(interface: &str) -> Result<Vec<u32>> {
+    tcx_program_ids(interface, 47)
+}
+
+fn tcx_program_ids(interface: &str, attach_type: u32) -> Result<Vec<u32>> {
     let name = CString::new(interface).context("interface name contains a NUL byte")?;
     // SAFETY: name is a live, NUL-terminated string for this call.
     let ifindex = unsafe { libc::if_nametoindex(name.as_ptr()) };
@@ -96,7 +104,7 @@ pub(super) fn ingress_program_ids(interface: &str) -> Result<Vec<u32>> {
     for _ in 0..MAX_QUERY_ATTEMPTS {
         let mut attr = QueryAttr {
             target_ifindex: ifindex,
-            attach_type: BPF_TCX_INGRESS,
+            attach_type,
             // TCX accepts no query flags; BPF_F_QUERY_EFFECTIVE is for cgroups.
             query_flags: 0,
             prog_ids: if ids.is_empty() {

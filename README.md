@@ -17,6 +17,8 @@
 - **持久控制与观测**：daemon 使用 SQLite WAL/FULL，保存租约、选择、operation、幂等、审计、outbox 和规则历史。规则统计按 generation 归属；列表冻结分页，SSE 按连续发布水位补发。
 - **Web 管理后台**：pnpm、Vite、TypeScript、React、Tailwind CSS，直接接入管理 API。支持概览、策略组切换、节点探测、代理会话终止、DNS、DHCP、规则预览、规则集更新、配置候选提交、宿主修复和操作审计；由服务器验证管理员/只读权限。
 
+- **流量统计**：按 LAN/IP 记录客户端双向 IPv4 总量，按实际代理节点记录有效载荷；SQLite 保留 48 小时分钟明细、31 天小时汇总及永久累计，后台提供趋势、排行与筛选，Prometheus 导出持久 Counter。预留客户端 ID 和未来用户归属。口径、API、恢复边界与 Grafana 查询见[流量统计说明](docs/traffic-accounting.md)。
+
 ## 环境
 
 - Debian 13 / Linux 6.12 或更新版本，IPv4、单个 VLAN。

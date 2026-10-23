@@ -76,6 +76,8 @@ mod snapshot;
 mod state_locator;
 #[path = "runtime/supervisor.rs"]
 mod supervisor;
+#[path = "runtime/traffic.rs"]
+mod traffic;
 #[path = "runtime/validation.rs"]
 mod validation;
 

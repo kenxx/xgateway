@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod packet;
+pub mod traffic;
 
 pub type Target = u16;
 pub const DIRECT: Target = 0;

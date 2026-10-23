@@ -19,6 +19,7 @@ use aya_ebpf::{
 };
 use core::{ffi::c_void, mem, sync::atomic::Ordering};
 use xgateway_common::LocalTcpKey;
+mod traffic;
 use xgateway_common::{
     Action, CONTROL_CANCEL, CONTROL_CLOSE, CONTROL_EVICT, CONTROL_EXPIRE, CONTROL_INVALIDATE,
     CONTROL_OWNER, CONTROL_RECLAIM, CONTROL_RECLAIM_SESSION, CONTROL_RECOVER, CONTROL_REGISTER,
@@ -461,6 +462,7 @@ pub fn xgateway_ingress(ctx: TcContext) -> i32 {
     match ingress(&ctx) {
         Ok(action) => {
             if action == TC_ACT_OK {
+                traffic::account(&ctx, true);
                 -1
             } else {
                 action
@@ -742,13 +744,19 @@ fn count(flow: FlowEntry, bytes: u64, created: bool) {
 
 #[inline(always)]
 fn local_destination(ctx: &TcContext, key: FlowKey) -> bool {
+    let ifindex =
+        unsafe { (*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>()).ingress_ifindex };
+    local_destination_on(ctx, key, ifindex)
+}
+
+#[inline(always)]
+fn local_destination_on(ctx: &TcContext, key: FlowKey, ifindex: u32) -> bool {
     let mut fib: FibLookup = unsafe { mem::zeroed() };
     fib.family = 2;
     fib.l4_protocol = packet::TCP;
     fib.sport = key.sport.to_be();
     fib.dport = key.dport.to_be();
-    fib.ifindex =
-        unsafe { (*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>()).ingress_ifindex };
+    fib.ifindex = ifindex;
     fib.__bindgen_anon_3.ipv4_src = key.saddr;
     fib.__bindgen_anon_4.ipv4_dst = key.daddr;
     // RTN_LOCAL returns NOT_FWDED. A stale alias in LOCAL_TCP whose route has

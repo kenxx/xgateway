@@ -124,6 +124,32 @@ pub fn document() -> Value {
         schemas[name]["properties"]["meta"] = reference("Meta");
     }
     let mut paths = Map::new();
+    let mut traffic = read(
+        "Traffic",
+        vec![
+            query("from", json!({"type":"integer","minimum":0}), false),
+            query("to", json!({"type":"integer","minimum":0}), false),
+            query(
+                "interval",
+                json!({"type":"integer","enum":[60,300,900,3600,86400],"default":3600}),
+                false,
+            ),
+            query(
+                "top",
+                json!({"type":"integer","minimum":1,"maximum":1000,"default":100}),
+                false,
+            ),
+            query("lan", string(), false),
+            query("ip", ipv4(), false),
+            query("client_id", string(), false),
+            query("node", string(), false),
+            query("user_id", string(), false),
+        ],
+    );
+    traffic["description"] = json!(
+        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained 48 hours, hours 31 days. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts."
+    );
+    add(&mut paths, "/traffic", "get", traffic);
     for (path, schema) in [
         ("/system", "System"),
         ("/system/health", "SystemHealth"),
@@ -748,7 +774,7 @@ mod tests {
         let document = document();
         assert_eq!(document["openapi"], "3.1.0");
         let paths = document["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 32);
+        assert_eq!(paths.len(), 33);
         assert_eq!(
             document["paths"]["/groups/{name}/selection"]["put"]["x-required-role"],
             "admin"

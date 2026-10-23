@@ -30,6 +30,7 @@ import ConnectPage from './pages/ConnectPage';
 import GroupsPage from './pages/GroupsPage';
 import NodesPage from './pages/NodesPage';
 import FlowsPage from './pages/FlowsPage';
+import TrafficPage from './pages/TrafficPage';
 import DnsPage from './pages/DnsPage';
 import DhcpPage from './pages/DhcpPage';
 import RulesPage from './pages/RulesPage';
@@ -50,6 +51,7 @@ const sections = [
       { path: '/groups', label: '策略组', icon: Layers3, page: GroupsPage },
       { path: '/nodes', label: '代理节点', icon: Server, page: NodesPage },
       { path: '/flows', label: '连接与会话', icon: Activity, page: FlowsPage },
+      { path: '/traffic', label: '流量统计', icon: ArrowUpRight, page: TrafficPage },
     ],
   },
   {

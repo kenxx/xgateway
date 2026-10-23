@@ -70,4 +70,79 @@ export type DnsCache = {
   ttl_remaining_ms: number | null;
 };
 
+export type TrafficTotals = {
+  upload_bytes: Decimal;
+  download_bytes: Decimal;
+  total_bytes: Decimal;
+  proxy_upload_bytes: Decimal;
+  proxy_download_bytes: Decimal;
+  proxy_total_bytes: Decimal;
+};
+
+export type TrafficPoint = {
+  upload_bytes: Decimal;
+  download_bytes: Decimal;
+  total_bytes: Decimal;
+  proxy_upload_bytes: Decimal;
+  proxy_download_bytes: Decimal;
+  proxy_total_bytes: Decimal;
+  at: number;
+};
+
+export type TrafficClient = {
+  client_id: string;
+  lan_id: string;
+  ip: string;
+  mac: string | null;
+  user_id: string | null;
+  identity_kind: "lan_ip";
+  first_seen_at: number;
+  last_seen_at: number;
+  counters: TrafficTotals;
+  lifetime: TrafficTotals;
+};
+
+export type TrafficNode = {
+  name: string;
+  counters: TrafficTotals;
+  lifetime: TrafficTotals;
+};
+
+export type TrafficStatus = {
+  last_collected_at: number | null;
+  stale: boolean;
+  attachments_complete: boolean;
+  complete: boolean;
+  l3_unattributed_upload_bytes: Decimal;
+  l3_unattributed_download_bytes: Decimal;
+  proxy_unattributed_upload_bytes: Decimal;
+  proxy_unattributed_download_bytes: Decimal;
+};
+
+export type Traffic = {
+  meta: Meta;
+  from: number;
+  to: number;
+  interval_seconds: number;
+  retention_days: number;
+  minute_retention_hours: number;
+  sample_seconds: number;
+  identity_kind: "lan_ip";
+  measures: {
+  total: "lan_ipv4_l3";
+  proxy: "client_payload";
+  node: "client_payload";
+};
+  status: TrafficStatus;
+  totals: TrafficTotals;
+  lifetime: TrafficTotals;
+  series: Array<TrafficPoint>;
+  clients: Array<TrafficClient>;
+  nodes: Array<TrafficNode>;
+  client_count: number;
+  node_count: number;
+  clients_truncated: boolean;
+  nodes_truncated: boolean;
+};
+
 export type Page<T> = Omit<PageEnvelope, 'items'> & { items: T[] };
