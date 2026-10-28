@@ -164,3 +164,87 @@ async fn exact_quota_boundary_trims_instead_of_permanently_blocking_admission() 
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn pinned_wal_pauses_new_history_but_allows_replays_completion_and_gateway_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("gateway.sqlite");
+    let store = ControlStore::open(Store::open(&path).await.unwrap())
+        .await
+        .unwrap();
+    let replayed = pending(&store, Some("replay"), 100).await;
+    store
+        .finish_operation(&replayed.id, Ok(json!({"done":true})), 101)
+        .await
+        .unwrap();
+    let running = pending(&store, Some("in-flight"), 100).await;
+    store.store().with_connection(|connection| {
+        connection.execute_batch("CREATE TABLE fixture_payload(data BLOB); PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint=0;")?;
+        Ok(())
+    }).await.unwrap();
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT COUNT(*) FROM control_operation;")
+        .unwrap();
+    store
+        .store()
+        .with_connection(|connection| {
+            for _ in 0..5 {
+                connection.execute("INSERT INTO fixture_payload VALUES(zeroblob(2097152))", [])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(store.store().storage_usage().await.unwrap().wal_bytes > 8 * 1024 * 1024);
+    let error = store
+        .accept_operation(operation(None, 102))
+        .await
+        .unwrap_err();
+    assert_eq!(code(error), "resource_limit");
+    let replay = store
+        .accept_operation(operation(Some("replay"), 102))
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.operation.id, replayed.id);
+    assert_eq!(
+        code(
+            store
+                .append_change(intent("host:optional", 102), "observed", None)
+                .await
+                .unwrap_err()
+        ),
+        "resource_limit"
+    );
+    store
+        .finish_operation(&running.id, Ok(json!({"done":true})), 103)
+        .await
+        .unwrap();
+    store
+        .store()
+        .set_selection("proxy", "node", 103)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .store()
+            .load_selections()
+            .await
+            .unwrap()
+            .get("proxy")
+            .map(String::as_str),
+        Some("node")
+    );
+    reader.execute_batch("ROLLBACK").unwrap();
+    drop(reader);
+    store.store().maintain_capacity(104).await.unwrap();
+    assert!(store.store().storage_usage().await.unwrap().wal_bytes <= 8 * 1024 * 1024);
+    assert!(
+        !store
+            .accept_operation(operation(None, 105))
+            .await
+            .unwrap()
+            .replayed
+    );
+}

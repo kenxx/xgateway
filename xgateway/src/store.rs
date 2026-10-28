@@ -14,6 +14,7 @@ use std::{
 };
 
 mod capacity;
+pub(crate) use capacity::ensure_optional_history_capacity;
 pub use capacity::{StorageMaintenance, StorageUsage};
 
 const SCHEMA_VERSION: i64 = 2;

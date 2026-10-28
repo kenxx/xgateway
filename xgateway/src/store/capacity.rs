@@ -118,6 +118,37 @@ pub(super) fn usage(
     })
 }
 
+/// Gate new management history, including writes inside an existing transaction.
+/// Accepted-operation completions and critical gateway state do not use this gate.
+pub(crate) fn ensure_optional_history_capacity(connection: &Connection) -> Result<()> {
+    ensure_optional_history_capacity_with_limits(connection, Limits::default())
+}
+
+fn ensure_optional_history_capacity_with_limits(
+    connection: &Connection,
+    limits: Limits,
+) -> Result<()> {
+    let path = connection
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(Path::new);
+    let current = usage(connection, path, limits)?;
+    // Leave transaction headroom. A pinned reader may prevent checkpointing even
+    // when logical history remains below its own quota; stop adding optional work.
+    let reserve = limits.target.min(MIB);
+    ensure!(
+        current.live_bytes.saturating_add(reserve) <= limits.target
+            && current.disk_bytes.saturating_add(reserve) <= limits.target
+            && current.wal_bytes <= limits.wal,
+        "storage_pressure: new optional history deferred (live={} disk={} wal={} target={}); accepted operations and gateway state remain available",
+        current.live_bytes,
+        current.disk_bytes,
+        current.wal_bytes,
+        limits.target
+    );
+    Ok(())
+}
+
 pub(super) fn maintain(
     connection: &mut Connection,
     path: Option<&Path>,
@@ -140,7 +171,8 @@ pub(super) fn maintain(
             }
         }
     }
-    if before.incremental_vacuum && before.reusable_bytes != 0 {
+    let reclaimable = usage(connection, path, limits)?;
+    if reclaimable.incremental_vacuum && reclaimable.reusable_bytes != 0 {
         // This PRAGMA yields a row per reclaimed page. execute_batch only
         // steps it once, which would silently reclaim just one page per pass.
         let mut statement =

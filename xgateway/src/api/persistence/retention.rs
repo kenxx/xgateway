@@ -256,6 +256,15 @@ pub(super) fn prune_with_limits(
 /// too much history. Already accepted operations and DHCP persistence retain
 /// their write access; the writer's capacity maintenance retries reclamation.
 pub(super) fn ensure_history_capacity(connection: &Connection) -> Result<()> {
+    crate::store::ensure_optional_history_capacity(connection).map_err(|error| {
+        super::ApiError::new(
+            "resource_limit",
+            "database storage capacity exhausted; retry after storage maintenance",
+            429,
+        )
+        .with_details(serde_json::json!({"resource":"database_storage",
+            "reason":error.to_string(),"retry_after_seconds":60}))
+    })?;
     let (rows, bytes): (i64, i64) = connection.query_row(
         "SELECT COALESCE(SUM(rows),0),COALESCE(SUM(bytes),0) FROM control_history_usage",
         [],

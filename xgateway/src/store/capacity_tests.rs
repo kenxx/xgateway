@@ -49,6 +49,12 @@ fn pinned_wal_reports_pressure_but_keeps_core_writes_available() {
     let result = maintain(&mut connection, Some(&path), limits, 100).unwrap();
     assert!(result.checkpoint_busy);
     assert!(result.after.pressure);
+    {
+        let tx = connection.transaction().unwrap();
+        let error = ensure_optional_history_capacity_with_limits(&tx, limits).unwrap_err();
+        assert!(error.to_string().contains("storage_pressure"));
+        tx.commit().unwrap();
+    }
     // There is deliberately no max_page_count restriction on the shared DB.
     connection
         .execute("INSERT INTO protected_state VALUES(2,'lease renewed')", [])
@@ -57,6 +63,7 @@ fn pinned_wal_reports_pressure_but_keeps_core_writes_available() {
     let result = maintain(&mut connection, Some(&path), limits, 101).unwrap();
     assert!(!result.checkpoint_busy);
     assert!(result.after.wal_bytes <= limits.wal);
+    ensure_optional_history_capacity_with_limits(&connection, limits).unwrap();
 }
 
 #[test]
