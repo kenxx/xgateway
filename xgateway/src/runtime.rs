@@ -46,6 +46,8 @@ use tokio::{
 mod automation;
 #[path = "runtime/bootstrap.rs"]
 mod bootstrap;
+#[path = "runtime/config_watch.rs"]
+mod config_watch;
 #[path = "runtime/dataplane.rs"]
 mod dataplane;
 #[path = "runtime/endpoints.rs"]
