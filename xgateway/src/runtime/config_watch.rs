@@ -1,0 +1,154 @@
+//! Configuration watches must not react to the daemon reading its own inputs.
+
+use notify::{
+    Event, EventKind,
+    event::{AccessKind, AccessMode},
+};
+
+pub(super) fn should_reload(event: &Event) -> bool {
+    // notify's Linux watcher reports OPEN even for read-only access. Validation
+    // and source inspection read these same files, so forwarding OPEN creates
+    // a self-sustaining validate/reload loop, even when the inputs are unchanged.
+    event.need_rescan()
+        || matches!(
+            event.kind,
+            EventKind::Any
+                | EventKind::Create(_)
+                | EventKind::Modify(_)
+                | EventKind::Remove(_)
+                | EventKind::Access(AccessKind::Close(AccessMode::Write))
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::{
+        CreateKind, DataChange, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode,
+    };
+
+    #[test]
+    fn read_access_is_not_a_configuration_change() {
+        for access in [
+            AccessKind::Any,
+            AccessKind::Read,
+            AccessKind::Open(AccessMode::Any),
+            AccessKind::Open(AccessMode::Read),
+            AccessKind::Open(AccessMode::Write),
+            AccessKind::Close(AccessMode::Read),
+        ] {
+            assert!(!should_reload(&Event::new(EventKind::Access(access))));
+        }
+    }
+
+    #[test]
+    fn changes_and_rescan_still_request_reload() {
+        for kind in [
+            EventKind::Any,
+            EventKind::Create(CreateKind::File),
+            EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+            EventKind::Remove(RemoveKind::File),
+            EventKind::Access(AccessKind::Close(AccessMode::Write)),
+        ] {
+            assert!(should_reload(&Event::new(kind)));
+        }
+        // Queue overflow has no changed path; the supervisor must still rescan.
+        let overflow = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(overflow.paths.is_empty());
+        assert!(should_reload(&overflow));
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use super::*;
+        use notify::{RecursiveMode, Watcher};
+        use std::{
+            path::Path,
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        fn watch(
+            directory: &Path,
+        ) -> (
+            notify::RecommendedWatcher,
+            mpsc::Receiver<notify::Result<Event>>,
+        ) {
+            let (sender, receiver) = mpsc::channel();
+            let mut watcher = notify::recommended_watcher(move |event| {
+                let _ = sender.send(event);
+            })
+            .unwrap();
+            watcher
+                .watch(directory, RecursiveMode::NonRecursive)
+                .unwrap();
+            (watcher, receiver)
+        }
+
+        fn receive_matching(
+            receiver: &mpsc::Receiver<notify::Result<Event>>,
+            predicate: impl Fn(&Event) -> bool,
+        ) -> Event {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let event = receiver
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("expected native filesystem event")
+                    .expect("native filesystem watcher failed");
+                if predicate(&event) {
+                    return event;
+                }
+            }
+        }
+
+        #[test]
+        fn native_config_reads_do_not_schedule_reload() {
+            let directory = tempfile::tempdir().unwrap();
+            let config = directory.path().join("config.yaml");
+            std::fs::write(&config, "rules: [MATCH,DIRECT]\n").unwrap();
+            let (_watcher, receiver) = watch(directory.path());
+
+            // Source inspection and candidate validation each read the config.
+            // A genuine OPEN notification must arrive, but none may request a
+            // reload. Before the fix, every iteration would enqueue another.
+            for _ in 0..3 {
+                std::fs::read(&config).unwrap();
+                let event = receive_matching(&receiver, |event| event.paths.contains(&config));
+                assert!(matches!(event.kind, EventKind::Access(AccessKind::Open(_))));
+                assert!(!should_reload(&event), "read triggered reload: {event:?}");
+            }
+            while let Ok(event) = receiver.recv_timeout(Duration::from_millis(100)) {
+                let event = event.unwrap();
+                if event.paths.contains(&config) {
+                    assert!(!should_reload(&event), "read triggered reload: {event:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn native_write_and_atomic_replace_still_schedule_reload() {
+            let directory = tempfile::tempdir().unwrap();
+            let config = directory.path().join("config.yaml");
+            let replacement = directory.path().join("config.tmp");
+            std::fs::write(&config, "before\n").unwrap();
+            std::fs::write(&replacement, "replacement\n").unwrap();
+            let (_watcher, receiver) = watch(directory.path());
+
+            std::fs::write(&config, "after\n").unwrap();
+            let written = receive_matching(&receiver, |event| {
+                event.paths.contains(&config)
+                    && matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)))
+            });
+            assert!(should_reload(&written));
+
+            std::fs::rename(&replacement, &config).unwrap();
+            let renamed = receive_matching(&receiver, |event| {
+                event.paths.contains(&config)
+                    && matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)))
+            });
+            assert!(should_reload(&renamed));
+        }
+    }
+}
