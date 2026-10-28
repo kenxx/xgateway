@@ -38,6 +38,7 @@ impl ControlStore {
                     return Ok(AcceptedOperation { operation, replayed: true });
                 }
             }
+            super::retention::ensure_history_capacity(&tx)?;
             let operation = Operation {
                 id: random_id("op"), operation_type: request.operation_type,
                 status: OperationStatus::Pending, phase: "queued".into(), actor: request.actor.clone(),

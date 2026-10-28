@@ -1,7 +1,7 @@
 //! Plaintext application traffic, excluding SS framing, DNS lookups used by
 //! the daemon, provider downloads and health probes. Hits count newly selected
 //! transparent TCP connections / UDP associations, including failed connects.
-use super::{counter_history::CounterHistory, sessions::SessionHandle};
+use super::{SelectedNode, counter_history::CounterHistory, sessions::SessionHandle};
 use std::{
     io,
     pin::Pin,
@@ -78,6 +78,7 @@ pub(super) struct CountingStream<S> {
     io: S,
     traffic: Arc<Traffic>,
     session: Option<SessionHandle>,
+    health: Option<SelectedNode>,
 }
 impl<S> CountingStream<S> {
     #[cfg(test)]
@@ -86,13 +87,20 @@ impl<S> CountingStream<S> {
             io,
             traffic,
             session: None,
+            health: None,
         }
     }
-    pub fn with_session(io: S, traffic: Arc<Traffic>, session: SessionHandle) -> Self {
+    pub fn with_session(
+        io: S,
+        traffic: Arc<Traffic>,
+        session: SessionHandle,
+        selected: SelectedNode,
+    ) -> Self {
         Self {
             io,
             traffic,
             session: Some(session),
+            health: Some(selected),
         }
     }
 }
@@ -106,6 +114,15 @@ impl<S: AsyncRead + Unpin> AsyncRead for CountingStream<S> {
         let result = Pin::new(&mut self.io).poll_read(cx, buffer);
         if let Poll::Ready(Ok(())) = result {
             let length = buffer.filled().len() - before;
+            // A connected TCP socket and a sent SS header do not prove that
+            // the peer accepted our key. Only authenticated upstream plaintext
+            // can clear a previous node failure. EOF and downstream errors
+            // cannot report success or penalize this shared node.
+            if length > 0
+                && let Some(selected) = self.health.take()
+            {
+                selected.passive_success();
+            }
             self.traffic.record_download(length);
             if let Some(session) = &self.session {
                 session.download(length);

@@ -170,10 +170,12 @@ export default function NodesPage() {
                   <div className="min-w-28">
                     <Badge
                       tone={
-                        node.health?.up == null ? 'neutral' : node.health.up ? 'success' : 'danger'
+                        node.health?.up == null ? 'neutral' : !node.health.up ? 'danger'
+                          : node.health.consecutive_failures > 0 ? 'warning' : 'success'
                       }
                     >
-                      {node.health?.up == null ? '尚未探测' : node.health.up ? '可用' : '不可达'}
+                      {node.health?.up == null ? '尚未探测' : !node.health.up ? '不可用'
+                        : node.health.consecutive_failures > 0 ? '探测失败 · 仍可选用' : '可用'}
                     </Badge>
                     <p className="mt-1.5 text-xs tabular-nums text-slate-500">
                       {node.health?.latency_ms == null

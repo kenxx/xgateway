@@ -1683,3 +1683,28 @@ fn local_resource_probe_failures_preserve_health_and_release_scheduling() {
     assert_eq!(after.last_checked_at, before.last_checked_at);
     assert_eq!(after.last_error, before.last_error);
 }
+
+#[test]
+fn active_and_passive_failures_keep_safe_causes_and_existing_threshold() {
+    let manager = GroupManager::new(&[fallback("fallback", &["a", "b"])], &nodes()).unwrap();
+    let refused = || {
+        anyhow::Error::new(std::io::Error::from_raw_os_error(libc::ECONNREFUSED))
+            .context("secret node key or URL")
+    };
+    manager.report_probe("a", Err(refused()));
+    let first = manager.health("a").unwrap();
+    assert!(first.available);
+    assert_eq!(first.consecutive_failures, 1);
+    assert_eq!(
+        first.last_error.as_deref(),
+        Some("node transport: connection refused")
+    );
+    manager.passive_failure_with_error("a", &refused());
+    manager.passive_failure_with_error("a", &refused());
+    let down = manager.health("a").unwrap();
+    assert!(!down.available);
+    assert_eq!(down.consecutive_failures, 3);
+    assert_eq!(down.last_error, first.last_error);
+    manager.passive_success("a");
+    assert!(manager.health("a").unwrap().last_error.is_none());
+}

@@ -79,10 +79,18 @@ impl GatewayApi {
                 .as_ref()
                 .ok()
                 .map(|metadata| metadata.protection_attached);
-            let nodes_down = health
-                .values()
-                .filter(|(state, _)| !state.available)
-                .count();
+            let nodes = target_health_summary(snapshot.config.nodes.iter().filter_map(|node| {
+                health
+                    .get(&node.name)
+                    .map(|(state, _)| (node.name.as_str(), state))
+            }));
+            let direct = health
+                .get("DIRECT")
+                .map(|(state, _)| target_health_summary(std::iter::once(("DIRECT", state))));
+            let nodes_down = nodes["unavailable_count"].as_u64().unwrap_or(0);
+            let direct_down = direct
+                .as_ref()
+                .is_some_and(|value| value["status"] == "degraded");
             let pending = self.control.pending_intents().await?;
             // A live host observation is bounded; failed commands remain unknown.
             let host = self
@@ -110,13 +118,40 @@ impl GatewayApi {
                 .map_or(0, |counts| counts.decision_overflow_total);
             let statistics_degraded =
                 !stats_loss.as_ref().is_ok_and(|stats| stats.packets == 0) || dns_overflow > 0;
+            let storage = match self.store.storage_usage().await {
+                Ok(usage) => {
+                    let degraded = usage.pressure || usage.target_exceeded;
+                    let mut value = serde_json::to_value(&usage)?;
+                    value["status"] = json!(if degraded { "degraded" } else { "ok" });
+                    value["checked_at"] = json!(view.meta.observed_at);
+                    value["message"] = if usage.maintenance_required {
+                        json!(
+                            "Database has reusable space; physical compaction requires maintenance"
+                        )
+                    } else if degraded {
+                        json!(
+                            "Database capacity pressure; history retention is shortened and optional writes may be deferred"
+                        )
+                    } else {
+                        Value::Null
+                    };
+                    value
+                }
+                Err(_) => {
+                    json!({"status":"degraded","message":"Database capacity inspection failed"})
+                }
+            };
+            let storage_degraded = storage["status"] != "ok";
 
-            view.health = json!({"status":if attached==Some(false) {"failed"}else if attached.is_none()||protection_attached!=Some(true)||nodes_down>0||host_bad||!pending.is_empty()||overdue||orphaned>0||statistics_degraded{"degraded"}else{"ok"},
+            view.health = json!({"status":if attached==Some(false) {"failed"}else if attached.is_none()||protection_attached!=Some(true)||nodes_down>0||direct_down||host_bad||!pending.is_empty()||overdue||orphaned>0||statistics_degraded||storage_degraded{"degraded"}else{"ok"},
             "components":{"ebpf":{"status":ebpf_status,"attached":attached,"checked_at":view.meta.observed_at,
                 "message":if actual.is_err(){json!("kernel attachment inspection failed")}else{Value::Null}},
-                "termination_enforcement":{"status":if protection_attached==Some(true){"ok"}else{"degraded"},"attached":protection_attached},"dns":{"status":"ok"},"dhcp":{"status":"ok"},"proxy":{"status":"ok"},"storage":{"status":"ok"},
+                "termination_enforcement":{"status":if protection_attached==Some(true){"ok"}else{"degraded"},"attached":protection_attached},"dns":{"status":"ok"},"dhcp":{"status":"ok"},"proxy":{"status":"ok"},"storage":storage,
                 "host_state":{"status":if host_bad{"degraded"}else{"ok"},"checked_at":host_state.checked_at},
-                "control":{"status":if pending.is_empty()&&!overdue&&orphaned==0{"ok"}else{"degraded"},"orphaned_reservations":orphaned,"safe_close_delayed":overdue},"statistics":{"status":if statistics_degraded{"degraded"}else{"ok"},"lost_packets_total":lost_packets,"dns_decision_overflow_total":dns_overflow.to_string()},"nodes":{"status":if nodes_down==0{"ok"}else{"degraded"}}}});
+                "control":{"status":if pending.is_empty()&&!overdue&&orphaned==0{"ok"}else{"degraded"},"orphaned_reservations":orphaned,"safe_close_delayed":overdue},"statistics":{"status":if statistics_degraded{"degraded"}else{"ok"},"lost_packets_total":lost_packets,"dns_decision_overflow_total":dns_overflow.to_string()},"nodes":nodes}});
+            if let Some(direct) = direct {
+                view.health["components"]["direct"] = direct;
+            }
         }
         if endpoint == "/system/host" {
             view.host = self.host_view(snapshot).await?;
@@ -198,6 +233,30 @@ impl GatewayApi {
     }
 }
 
+fn target_health_summary<'a>(
+    targets: impl Iterator<Item = (&'a str, &'a crate::group::NodeHealth)>,
+) -> Value {
+    let mut count = 0;
+    let mut unavailable_count = 0;
+    let mut warning_count = 0;
+    let mut affected = Vec::new();
+    for (name, state) in targets {
+        count += 1;
+        if !state.available {
+            unavailable_count += 1;
+        } else if state.consecutive_failures > 0 {
+            warning_count += 1;
+        }
+        if (!state.available || state.consecutive_failures > 0) && affected.len() < 16 {
+            affected.push(json!({"name":name,"up":state.available,
+                "consecutive_failures":state.consecutive_failures,"error":state.last_error}));
+        }
+    }
+    json!({"status":if unavailable_count > 0 {"degraded"} else {"ok"},
+        "target_count":count,"unavailable_count":unavailable_count,"warning_count":warning_count,
+        "affected_targets":affected,"affected_targets_truncated":unavailable_count + warning_count > affected.len()})
+}
+
 pub(super) fn attachment_health_status(attached: Option<bool>) -> &'static str {
     match attached {
         Some(true) => "ok",
@@ -230,4 +289,49 @@ pub(super) fn inspect_inputs(inputs: &Inputs) -> (Option<bool>, Option<bool>, Op
         }
     }
     (source, dependency, errors)
+}
+
+#[cfg(test)]
+mod health_summary_tests {
+    use super::*;
+
+    #[test]
+    fn node_summary_distinguishes_failed_probe_from_unavailable_and_direct() {
+        let good = crate::group::NodeHealth {
+            available: true,
+            latency: None,
+            consecutive_failures: 1,
+            last_checked_at: Some(SystemTime::now()),
+            last_error: Some("probe timed out".into()),
+        };
+        let down = crate::group::NodeHealth {
+            available: false,
+            consecutive_failures: 3,
+            ..good.clone()
+        };
+        let nodes = target_health_summary(std::iter::once(("proxy", &good)));
+        let direct = target_health_summary(std::iter::once(("DIRECT", &down)));
+        assert_eq!(nodes["status"], "ok");
+        assert_eq!(nodes["unavailable_count"], 0);
+        assert_eq!(nodes["warning_count"], 1);
+        assert_eq!(nodes["affected_targets"][0]["name"], "proxy");
+        assert_eq!(direct["status"], "degraded");
+        assert_eq!(direct["affected_targets"][0]["name"], "DIRECT");
+        assert_eq!(direct["affected_targets"][0]["error"], "probe timed out");
+    }
+
+    #[test]
+    fn health_summary_bounds_details_but_counts_all_failures() {
+        let state = crate::group::NodeHealth {
+            available: false,
+            latency: None,
+            consecutive_failures: 3,
+            last_checked_at: None,
+            last_error: None,
+        };
+        let summary = target_health_summary(std::iter::repeat_n(("node", &state), 30));
+        assert_eq!(summary["unavailable_count"], 30);
+        assert_eq!(summary["affected_targets"].as_array().unwrap().len(), 16);
+        assert_eq!(summary["affected_targets_truncated"], true);
+    }
 }

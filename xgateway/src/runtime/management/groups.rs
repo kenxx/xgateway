@@ -94,13 +94,9 @@ impl GatewayApi {
         let probe = SsHealthProbe::default();
         let mut results = Vec::new();
         for (target, url) in checks {
-            let result = tokio::time::timeout(
-                Duration::from_secs(10),
-                probe.probe_target(target.clone(), &url),
-            )
-            .await
-            .context("probe timeout")
-            .and_then(|v| v);
+            let result = probe
+                .probe_target_with_timeout(target.clone(), &url, Duration::from_secs(10))
+                .await;
             let _commit = self.commit_gate.lock().await;
             ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
             let latest = self.current();
@@ -147,13 +143,10 @@ fn healthcheck_value(
     } else {
         None
     };
-    let error = if local_resource {
-        Some("local socket resources exhausted; health unchanged")
-    } else if result.is_err() {
-        Some("probe failed")
-    } else {
-        None
-    };
+    let error = result
+        .as_ref()
+        .err()
+        .map(crate::proxy::health_error_message);
     json!({
         "node": target.node().map(|node| &node.name),
         "target": {
@@ -246,5 +239,15 @@ mod tests {
         assert_eq!(stale["up"], true);
         assert_eq!(stale["applied"], false);
         assert_eq!(stale["reason"], "stale_generation");
+    }
+
+    #[test]
+    fn manual_probe_returns_safe_specific_error() {
+        let result = Err(
+            anyhow::Error::new(std::io::Error::from_raw_os_error(libc::ECONNREFUSED))
+                .context("ss://secret@host/"),
+        );
+        let value = healthcheck_value(&ResolvedTarget::Direct, &result, true, None);
+        assert_eq!(value["error"], "node transport: connection refused");
     }
 }

@@ -142,7 +142,12 @@ pub(super) async fn observe_runtime(
         }
         if Instant::now() >= next_prune {
             next_prune = Instant::now() + Duration::from_secs(60);
-            api.control.prune(api::now()).await?;
+            if let Err(error) = api.control.prune(api::now()).await {
+                tracing::warn!(%error, "control history cleanup deferred; will retry");
+            }
+            if let Err(error) = api.store.maintain_capacity(api::now()).await {
+                tracing::warn!(%error, "database capacity maintenance deferred; will retry");
+            }
             if let Err(error) = collect_runtime_history(&api).await {
                 tracing::warn!(%error,"historical metadata cleanup deferred");
             }
@@ -229,7 +234,8 @@ pub(super) async fn append_observation(
     if api.selector.snapshot.load_full().generation != snapshot.generation {
         return Ok(());
     }
-    api.control
+    if let Err(error) = api
+        .control
         .append_change(
             NewIntent {
                 domain: format!("observation:{kind}"),
@@ -251,6 +257,9 @@ pub(super) async fn append_observation(
             "observed",
             None,
         )
-        .await?;
+        .await
+    {
+        tracing::warn!(%error, kind, action, "runtime observation could not be persisted; gateway remains active");
+    }
     Ok(())
 }

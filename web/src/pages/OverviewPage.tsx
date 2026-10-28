@@ -288,7 +288,9 @@ export default function OverviewPage() {
               {Object.entries(health.data.components).map(([name, component]) => (
                 <div key={name} className="border border-[#dce4e9] bg-[#fbfcfd] p-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-slate-700">{name}</span>
+                    <span className="text-xs font-medium text-slate-700">
+                      {name === 'nodes' ? 'SS 节点' : name === 'direct' ? 'DIRECT 直连' : name}
+                    </span>
                     <Badge
                       tone={
                         component.status === 'ok'
@@ -309,6 +311,27 @@ export default function OverviewPage() {
                     <p className="mt-1 break-words text-[10px] leading-4 text-slate-500">
                       {component.message}
                     </p>
+                  )}
+                  {component.target_count != null && (
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                      共 {component.target_count} 个出口，{component.unavailable_count ?? 0} 个不可用
+                      {!!component.warning_count && `，${component.warning_count} 个最近探测失败（仍可选用）`}
+                    </p>
+                  )}
+                  {component.disk_bytes != null && (
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                      数据库及日志 {formatBytes(component.disk_bytes)}
+                      {component.target_bytes != null && ` · 容量目标 ${formatBytes(component.target_bytes)}`}
+                    </p>
+                  )}
+                  {component.affected_targets?.map((target) => (
+                    <p key={target.name} className="mt-1 break-words text-[10px] leading-4 text-amber-700">
+                      {target.name} · 连续失败 {target.consecutive_failures} 次
+                      {target.error && ` · ${target.error}`}
+                    </p>
+                  ))}
+                  {component.affected_targets_truncated && (
+                    <Link to="/nodes" className="mt-1 text-[10px] text-[#126577]">查看其余节点 →</Link>
                   )}
                 </div>
               ))}

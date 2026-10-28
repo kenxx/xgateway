@@ -75,6 +75,118 @@ async fn managed_builtin_tcp(
 }
 
 #[tokio::test]
+async fn tcp_accept_and_unauthenticated_response_do_not_clear_node_failure() {
+    let mut node = ss_server("unverified-tcp", "2022-blake3-aes-128-gcm")
+        .await
+        .config
+        .clone();
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    node.address = peer.local_addr().unwrap().to_string();
+    let (header_sent, header_received) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let _peer = Tasks(vec![tokio::spawn(async move {
+        let (mut stream, _) = peer.accept().await.unwrap();
+        let mut header = [0; 1024];
+        assert!(stream.read(&mut header).await.unwrap() > 0);
+        header_sent.send(()).unwrap();
+        released.await.unwrap();
+        stream.write_all(&[0; 128]).await.unwrap();
+    })]);
+    let manager = selectable(std::slice::from_ref(&node), &node.name);
+    manager.passive_failure(&node.name);
+    let previous = manager.health(&node.name).unwrap();
+    let registry = SessionRegistry::new("unverifiedhealth");
+    let (client, id, task) = managed_builtin_tcp(
+        manager.clone(),
+        &registry,
+        FixtureFlowControl::new(),
+        "127.0.0.1:80".parse().unwrap(),
+    )
+    .await;
+    timeout(WAIT, header_received).await.unwrap().unwrap();
+    timeout(WAIT, async {
+        while registry.get(&id).unwrap().state != SessionState::Active {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        manager.health(&node.name).unwrap().consecutive_failures,
+        previous.consecutive_failures
+    );
+    assert_eq!(
+        manager.health(&node.name).unwrap().last_error,
+        previous.last_error
+    );
+    release.send(()).unwrap();
+    assert!(timeout(WAIT, task).await.unwrap().unwrap().is_err());
+    assert_eq!(
+        manager.health(&node.name).unwrap().consecutive_failures,
+        previous.consecutive_failures
+    );
+    drop(client);
+}
+
+#[tokio::test]
+async fn tcp_authenticated_reply_clears_health_but_local_close_does_not() {
+    let node = ss_server("verified-tcp", "2022-blake3-aes-128-gcm").await;
+    let (destination, _echo) = tcp_echo().await;
+    let manager = selectable(std::slice::from_ref(&node.config), &node.config.name);
+    manager.passive_failure(&node.config.name);
+    let registry = SessionRegistry::new("verifiedhealth");
+    let (mut client, id, task) = managed_builtin_tcp(
+        manager.clone(),
+        &registry,
+        FixtureFlowControl::new(),
+        destination,
+    )
+    .await;
+    timeout(WAIT, async {
+        while registry.get(&id).unwrap().state != SessionState::Active {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .consecutive_failures,
+        1
+    );
+    echo_tcp(&mut client, b"authenticated plaintext").await;
+    assert_eq!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .consecutive_failures,
+        0
+    );
+    assert!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .last_error
+            .is_none()
+    );
+    manager.passive_failure(&node.config.name);
+    socket2::SockRef::from(&client)
+        .set_linger(Some(Duration::ZERO))
+        .unwrap();
+    drop(client);
+    let _ = timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .consecutive_failures,
+        1
+    );
+}
+
+#[tokio::test]
 async fn group_direct_tcp_transfers_bytes_keeps_existing_choice_and_terminates() {
     let (destination, _echo) = tcp_echo().await;
     let manager = selectable(&[], "DIRECT");

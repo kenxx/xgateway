@@ -86,6 +86,21 @@ pub trait HealthProbe: Send + Sync {
             ResolvedTarget::Proxy(node) => self.probe(node, url),
         }
     }
+
+    /// Transports with multiple phases can override this to report which phase
+    /// exhausted the shared deadline. Other implementations remain bounded.
+    fn probe_target_with_timeout<'a>(
+        &'a self,
+        target: ResolvedTarget,
+        url: &'a str,
+        deadline: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
+        Box::pin(async move {
+            tokio::time::timeout(deadline, self.probe_target(target, url))
+                .await
+                .context(crate::proxy::TransportStage::Probe)?
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -687,6 +702,19 @@ impl GroupManager {
         self.failure_at(&mut inner, node, Instant::now());
     }
 
+    pub fn passive_failure_with_error(&self, node: &str, error: &anyhow::Error) {
+        if crate::resources::is_local_resource_error(error) {
+            return;
+        }
+        let mut inner = self.inner.lock().expect("group state mutex poisoned");
+        self.failure_with_reason_at(
+            &mut inner,
+            node,
+            Instant::now(),
+            crate::proxy::health_error_message(error),
+        );
+    }
+
     pub fn report_probe(&self, node: &str, result: Result<Duration>) {
         let mut inner = self.inner.lock().expect("group state mutex poisoned");
         self.probe_result_at(&mut inner, node, result, Instant::now());
@@ -715,8 +743,7 @@ impl GroupManager {
                         let probe = probe.clone();
                         let timeout = self.options.probe_timeout;
                         pending.push(async move {
-                            let result = tokio::time::timeout(timeout, probe.probe_target(target.clone(), &url))
-                                .await.context("target health probe timed out").and_then(|result| result);
+                            let result = probe.probe_target_with_timeout(target.clone(), &url, timeout).await;
                             (target, result)
                         });
                     }
@@ -781,6 +808,15 @@ impl GroupManager {
     }
 
     fn failure_at(&self, inner: &mut Inner, node: &str, now: Instant) {
+        self.failure_with_reason_at(
+            inner,
+            node,
+            now,
+            "node transport failed (no cause supplied)".into(),
+        );
+    }
+
+    fn failure_with_reason_at(&self, inner: &mut Inner, node: &str, now: Instant, reason: String) {
         let interval = inner
             .schedules
             .get(node)
@@ -788,7 +824,7 @@ impl GroupManager {
         if let Some(state) = inner.health.get_mut(node) {
             state.value.consecutive_failures = state.value.consecutive_failures.saturating_add(1);
             state.value.last_checked_at = Some(SystemTime::now());
-            state.value.last_error = Some("node transport or probe failed".into());
+            state.value.last_error = Some(reason);
             if state.value.consecutive_failures >= self.options.failure_threshold {
                 state.value.available = false;
                 let exponent = state
@@ -832,7 +868,12 @@ impl GroupManager {
             // Local admission/resource failure says nothing about the remote
             // target. Keep its previous health and retry on the normal schedule.
             Err(error) if crate::resources::is_local_resource_error(&error) => {}
-            Err(_) => self.failure_at(inner, node, now),
+            Err(error) => self.failure_with_reason_at(
+                inner,
+                node,
+                now,
+                crate::proxy::health_error_message(&error),
+            ),
         }
     }
 }
