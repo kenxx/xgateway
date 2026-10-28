@@ -61,7 +61,7 @@ fi
 cat > "$package/INSTALL.md" <<'EOF'
 # Installing the release
 
-These Linux GNU binaries are built on Ubuntu 24.04 and require glibc 2.39 or
+These hotfix Linux GNU binaries are built on Debian 13 and require glibc 2.41 or
 newer. Debian 13 is supported. xgateway also requires Linux 6.12 or newer and
 a mounted bpffs at /sys/fs/bpf. Choose the archive matching your CPU.
 
