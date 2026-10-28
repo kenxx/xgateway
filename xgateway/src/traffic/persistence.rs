@@ -5,6 +5,29 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 // Bound cleanup work per sample, including upgrades from longer retention.
 const PRUNE_ROWS: i64 = 4096;
 
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    pub minutes: i64,
+    pub hours: i64,
+    pub clients: i64,
+    pub totals: i64,
+    pub checkpoints: i64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            minutes: 120_000,
+            hours: 50_000,
+            clients: 16_384,
+            totals: 65_536,
+            // Complete source snapshots contain at most 16K L3 and 16K proxy
+            // sources. Leave room for fixture/legacy callers without a snapshot.
+            checkpoints: 65_538,
+        }
+    }
+}
+
 pub(crate) fn schema(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS traffic_clients (
@@ -36,7 +59,12 @@ pub(crate) fn schema(tx: &Transaction<'_>) -> Result<()> {
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), collected_at INTEGER NOT NULL,
         attachments_complete INTEGER NOT NULL,
         l3_lost_upload TEXT NOT NULL, l3_lost_download TEXT NOT NULL,
-        proxy_lost_upload TEXT NOT NULL, proxy_lost_download TEXT NOT NULL);",
+        proxy_lost_upload TEXT NOT NULL, proxy_lost_download TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS traffic_capacity (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        minute_pruned_through INTEGER NOT NULL, hour_pruned_through INTEGER NOT NULL,
+        attribution_limited INTEGER NOT NULL);
+      INSERT OR IGNORE INTO traffic_capacity VALUES(1,-1,-1,0);",
     )?;
     Ok(())
 }
@@ -116,54 +144,53 @@ fn add(
 }
 
 pub(super) fn record(connection: &mut Connection, batch: Batch) -> Result<()> {
+    record_with_limits(connection, batch, Limits::default())
+}
+
+pub(super) fn record_with_limits(
+    connection: &mut Connection,
+    batch: Batch,
+    limits: Limits,
+) -> Result<()> {
     ensure!(
         !batch.epoch.is_empty() && batch.at >= 0,
         "invalid traffic sample epoch/time"
     );
     let tx = connection.transaction()?;
-    let minute = batch.at - batch.at % 60;
-    for reading in batch.readings {
-        let ip = reading
-            .ip
-            .parse::<std::net::Ipv4Addr>()
-            .context("invalid traffic client address")?
-            .to_string();
-        crate::store::validate_lan_id(&reading.lan)?;
+    // A daemon epoch is never resumed after another daemon starts. Within the
+    // current epoch only a complete capture can prove a source has retired.
+    tx.execute(
+        "DELETE FROM traffic_checkpoints WHERE epoch!=?1",
+        [&batch.epoch],
+    )?;
+    if let Some(active) = &batch.active_sources {
         ensure!(
-            reading.node.as_ref().is_none_or(|n| !n.is_empty()),
-            "empty proxy node"
+            active.len() as i64 + 2 <= limits.checkpoints,
+            "traffic source snapshot exceeds checkpoint capacity"
         );
-        let id = client_id(&reading.lan, &ip);
-        let user = reading.user_id.as_deref().unwrap_or("");
-        let (up, down) = difference(
-            &tx,
-            &batch.epoch,
-            &reading.source,
-            reading.upload,
-            reading.download,
-            batch.at,
+        ensure!(
+            batch
+                .readings
+                .iter()
+                .all(|reading| active.contains(&reading.source)),
+            "traffic reading missing from complete source snapshot"
+        );
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS traffic_active_sources(source TEXT PRIMARY KEY);
+             DELETE FROM traffic_active_sources;",
         )?;
-        if up == 0 && down == 0 {
-            continue;
+        {
+            let mut insert = tx.prepare_cached("INSERT INTO traffic_active_sources VALUES(?1)")?;
+            for source in active {
+                insert.execute([source])?;
+            }
         }
         tx.execute(
-            "INSERT INTO traffic_clients VALUES (?1,?2,?3,?4,?5,?6,?6)
-            ON CONFLICT(client_id) DO UPDATE SET mac=COALESCE(excluded.mac,traffic_clients.mac),
-            user_id=excluded.user_id,last_seen=MAX(traffic_clients.last_seen,excluded.last_seen)",
-            params![id, reading.lan, ip, reading.mac, reading.user_id, batch.at],
+            "DELETE FROM traffic_checkpoints WHERE epoch=?1
+             AND source NOT IN ('overflow:l3','overflow:proxy')
+             AND source NOT IN (SELECT source FROM traffic_active_sources)",
+            [&batch.epoch],
         )?;
-        let node = reading.node.as_deref().unwrap_or("");
-        add(&tx, &id, node, user, Some((minute, false)), up, down)?;
-        add(
-            &tx,
-            &id,
-            node,
-            user,
-            Some((minute - minute % 3600, true)),
-            up,
-            down,
-        )?;
-        add(&tx, &id, node, user, None, up, down)?;
     }
     let l3 = difference(
         &tx,
@@ -181,6 +208,109 @@ pub(super) fn record(connection: &mut Connection, batch: Batch) -> Result<()> {
         batch.proxy_lost.1,
         batch.at,
     )?;
+    let mut clients = count(&tx, "traffic_clients")?;
+    let mut totals = count(&tx, "traffic_totals")?;
+    let mut checkpoint_count = count(&tx, "traffic_checkpoints")?;
+    let mut capacity_lost = Totals::default();
+    let history_prune_budget = PRUNE_ROWS.max(batch.readings.len() as i64);
+    let minute = batch.at - batch.at % 60;
+    for reading in batch.readings {
+        let ip = reading
+            .ip
+            .parse::<std::net::Ipv4Addr>()
+            .context("invalid traffic client address")?
+            .to_string();
+        crate::store::validate_lan_id(&reading.lan)?;
+        ensure!(
+            reading.lan.len() <= 256
+                && reading.source.len() <= 256
+                && reading
+                    .node
+                    .as_ref()
+                    .is_none_or(|n| !n.is_empty() && n.len() <= 256)
+                && reading
+                    .user_id
+                    .as_ref()
+                    .is_none_or(|user| user.len() <= 256),
+            "invalid or oversized traffic identity"
+        );
+        let id = client_id(&reading.lan, &ip);
+        let user = reading.user_id.as_deref().unwrap_or("");
+        let checkpoint_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM traffic_checkpoints WHERE epoch=?1 AND source=?2)",
+            params![batch.epoch, reading.source],
+            |row| row.get(0),
+        )?;
+        if !checkpoint_exists {
+            // Never evict a live cumulative checkpoint: doing so would count
+            // its lifetime bytes again. Optional collection fails explicitly
+            // instead, retaining counters for a later successful retry.
+            ensure!(
+                checkpoint_count < limits.checkpoints,
+                "traffic checkpoint capacity exhausted"
+            );
+            checkpoint_count += 1;
+        }
+        let (up, down) = difference(
+            &tx,
+            &batch.epoch,
+            &reading.source,
+            reading.upload,
+            reading.download,
+            batch.at,
+        )?;
+        if up == 0 && down == 0 {
+            continue;
+        }
+        let node = reading.node.as_deref().unwrap_or("");
+        let client_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM traffic_clients WHERE client_id=?1)",
+            [&id],
+            |row| row.get(0),
+        )?;
+        let total_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM traffic_totals WHERE client_id=?1 AND node=?2 AND user_id=?3)",
+            params![id, node, user], |row| row.get(0),
+        )?;
+        if (!client_exists && clients >= limits.clients)
+            || (!total_exists && totals >= limits.totals)
+        {
+            // Preserve admitted lifetime identities forever. New dimensions
+            // beyond the budget retain their bytes in explicit unattributed
+            // counters; their source checkpoint still makes retries idempotent.
+            if node.is_empty() {
+                capacity_lost.upload += u128::from(up);
+                capacity_lost.download += u128::from(down);
+            } else {
+                capacity_lost.proxy_upload += u128::from(up);
+                capacity_lost.proxy_download += u128::from(down);
+            }
+            tx.execute(
+                "UPDATE traffic_capacity SET attribution_limited=1 WHERE singleton=1",
+                [],
+            )?;
+            continue;
+        }
+        clients += i64::from(!client_exists);
+        totals += i64::from(!total_exists);
+        tx.execute(
+            "INSERT INTO traffic_clients VALUES (?1,?2,?3,?4,?5,?6,?6)
+            ON CONFLICT(client_id) DO UPDATE SET mac=COALESCE(excluded.mac,traffic_clients.mac),
+            user_id=excluded.user_id,last_seen=MAX(traffic_clients.last_seen,excluded.last_seen)",
+            params![id, reading.lan, ip, reading.mac, reading.user_id, batch.at],
+        )?;
+        add(&tx, &id, node, user, Some((minute, false)), up, down)?;
+        add(
+            &tx,
+            &id,
+            node,
+            user,
+            Some((minute - minute % 3600, true)),
+            up,
+            down,
+        )?;
+        add(&tx, &id, node, user, None, up, down)?;
+    }
     let previous:Option<(String,String,String,String)>=tx.query_row(
         "SELECT l3_lost_upload,l3_lost_download,proxy_lost_upload,proxy_lost_download FROM traffic_health WHERE singleton=1",[],
         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
@@ -190,8 +320,8 @@ pub(super) fn record(connection: &mut Connection, batch: Batch) -> Result<()> {
         l3_lost_upload=excluded.l3_lost_upload,l3_lost_download=excluded.l3_lost_download,
         proxy_lost_upload=excluded.proxy_lost_upload,proxy_lost_download=excluded.proxy_lost_download",
         params![batch.at,batch.attachments_complete,
-            (previous.0.parse::<u128>()?+u128::from(l3.0)).to_string(),(previous.1.parse::<u128>()?+u128::from(l3.1)).to_string(),
-            (previous.2.parse::<u128>()?+u128::from(proxy.0)).to_string(),(previous.3.parse::<u128>()?+u128::from(proxy.1)).to_string()])?;
+            (previous.0.parse::<u128>()?+u128::from(l3.0)+capacity_lost.upload).to_string(),(previous.1.parse::<u128>()?+u128::from(l3.1)+capacity_lost.download).to_string(),
+            (previous.2.parse::<u128>()?+u128::from(proxy.0)+capacity_lost.proxy_upload).to_string(),(previous.3.parse::<u128>()?+u128::from(proxy.1)+capacity_lost.proxy_download).to_string()])?;
     // Keep minutes for 48 hours and hours for 31 days independently of queries.
     // A backlog drains in bounded batches; lifetime counters are never pruned.
     tx.execute(
@@ -204,11 +334,72 @@ pub(super) fn record(connection: &mut Connection, batch: Batch) -> Result<()> {
          (SELECT rowid FROM traffic_hours WHERE minute < ?1 ORDER BY minute LIMIT ?2)",
         [minute - minute % 3600 - RETENTION_SECONDS, PRUNE_ROWS],
     )?;
-    tx.execute(
-        "DELETE FROM traffic_checkpoints WHERE rowid IN
-         (SELECT rowid FROM traffic_checkpoints WHERE captured_at < ?1 ORDER BY captured_at LIMIT ?2)",
-        [batch.at - RETENTION_SECONDS, PRUNE_ROWS],
-    )?;
+    enforce_history_limit(&tx, "traffic_minutes", limits.minutes, history_prune_budget)?;
+    enforce_history_limit(&tx, "traffic_hours", limits.hours, history_prune_budget)?;
     tx.commit()?;
     Ok(())
+}
+
+fn count(connection: &Connection, table: &str) -> Result<i64> {
+    Ok(
+        connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
+fn enforce_history_limit(
+    connection: &Connection,
+    table: &str,
+    limit: i64,
+    budget: i64,
+) -> Result<()> {
+    let excess = count(connection, table)?.saturating_sub(limit).max(0);
+    if excess > 0 {
+        prune_oldest(connection, table, excess.min(budget))?;
+    }
+    Ok(())
+}
+
+fn prune_oldest(connection: &Connection, table: &str, rows: i64) -> Result<usize> {
+    let cutoff: Option<i64> = connection.query_row(
+        &format!("SELECT MAX(minute) FROM (SELECT minute FROM {table} ORDER BY minute LIMIT ?1)"),
+        [rows],
+        |row| row.get(0),
+    )?;
+    let Some(cutoff) = cutoff else { return Ok(0) };
+    let removed = connection.execute(
+        &format!("DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} ORDER BY minute LIMIT ?1)"),
+        [rows],
+    )?;
+    let field = if table == "traffic_minutes" {
+        "minute_pruned_through"
+    } else {
+        "hour_pruned_through"
+    };
+    connection.execute(
+        &format!("UPDATE traffic_capacity SET {field}=MAX({field},?1) WHERE singleton=1"),
+        [cutoff],
+    )?;
+    Ok(removed)
+}
+
+/// Optional history is sacrificed before lifetime or essential gateway state.
+/// The caller bounds both the number of passes and each transaction's work.
+pub(crate) fn prune_for_capacity(connection: &mut Connection, max_rows: usize) -> Result<usize> {
+    if !connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='traffic_capacity')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(0);
+    }
+    let tx = connection.transaction()?;
+    let max_rows = i64::try_from(max_rows)?;
+    let mut removed = prune_oldest(&tx, "traffic_minutes", max_rows)?;
+    if (removed as i64) < max_rows {
+        removed += prune_oldest(&tx, "traffic_hours", max_rows - removed as i64)?;
+    }
+    tx.commit()?;
+    Ok(removed)
 }

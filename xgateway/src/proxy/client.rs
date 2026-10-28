@@ -15,6 +15,8 @@ use shadowsocks::{
 };
 use tokio::{io::AsyncWriteExt, time::timeout};
 
+use super::diagnostics::TransportStage;
+
 use crate::{
     config::NodeConfig,
     group::ResolvedTarget,
@@ -133,8 +135,8 @@ impl SsClient {
                     }
                 })
                 .await
-                .context("DIRECT TCP connection timed out")?
-                .context("connect DIRECT TCP destination")?;
+                .context(TransportStage::DirectConnect)?
+                .context(TransportStage::DirectConnect)?;
                 Ok(Box::new(Budgeted::new(stream, permit)))
             }
         }
@@ -180,7 +182,7 @@ impl SsClient {
         destination: Address,
         permit: FdPermit,
     ) -> Result<SsStream> {
-        let server = server(node)?;
+        let server = server(node).context(TransportStage::NodeConfiguration)?;
         // A domain node may race one IPv4 and one IPv6 socket. Keep its
         // additional ticket until the connect future has dropped the loser.
         let dialing = if matches!(
@@ -195,7 +197,7 @@ impl SsClient {
             let mut stream = Budgeted::new(
                 ProxyClientStream::connect(self.context.clone(), &server, destination)
                     .await
-                    .context("connect Shadowsocks TCP node")?,
+                    .context(TransportStage::NodeConnect)?,
                 permit,
             );
             drop(dialing);
@@ -205,12 +207,15 @@ impl SsClient {
             stream
                 .write(&[])
                 .await
-                .context("send Shadowsocks destination header")?;
-            stream.flush().await?;
+                .context(TransportStage::NodeHandshake)?;
+            stream
+                .flush()
+                .await
+                .context(TransportStage::NodeHandshake)?;
             Ok::<_, anyhow::Error>(stream)
         })
         .await
-        .context("Shadowsocks TCP connection timed out")?
+        .context(TransportStage::NodeConnect)?
     }
 
     pub async fn udp(&self, node: &NodeConfig, destination: Address) -> Result<SsUdpSession> {

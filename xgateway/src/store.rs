@@ -6,9 +6,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::HashMap,
     net::Ipv4Addr,
-    path::Path,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+mod capacity;
+pub(crate) use capacity::ensure_optional_history_capacity;
+pub use capacity::{StorageMaintenance, StorageUsage};
 
 const SCHEMA_VERSION: i64 = 2;
 pub const DEFAULT_LAN_ID: &str = "default";
@@ -35,16 +42,21 @@ pub struct Lease {
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
     traffic_reader: Arc<Mutex<Connection>>,
+    path: Arc<Option<PathBuf>>,
+    operations: Arc<AtomicU64>,
+    limits: capacity::Limits,
 }
 
 impl Store {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_owned();
         let reader_path = path.clone();
+        let database_path = (path != Path::new(":memory:")).then(|| path.clone());
         let connection = tokio::task::spawn_blocking(move || -> Result<Connection> {
             let mut connection = Connection::open(&path)
                 .with_context(|| format!("open SQLite store {}", path.display()))?;
             connection.busy_timeout(std::time::Duration::from_secs(5))?;
+            capacity::configure(&connection)?;
             connection.pragma_update(None, "journal_mode", "WAL")?;
             connection.pragma_update(None, "synchronous", "NORMAL")?;
             let transaction = connection.transaction()?;
@@ -141,6 +153,9 @@ impl Store {
         Ok(Self {
             connection,
             traffic_reader,
+            path: Arc::new(database_path),
+            operations: Arc::new(AtomicU64::new(0)),
+            limits: capacity::Limits::default(),
         })
     }
 
@@ -149,7 +164,63 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
-        Self::on_connection(self.connection.clone(), action).await
+        // In-memory fixtures use synthetic clocks and explicit maintenance.
+        let maintain =
+            self.path.is_some() && self.operations.fetch_add(1, Ordering::Relaxed) % 32 == 31;
+        let path = self.path.clone();
+        let limits = self.limits;
+        Self::on_connection(self.connection.clone(), move |connection| {
+            let result = action(connection);
+            if maintain && let Err(error) = capacity::maintain(connection, path.as_ref().as_deref(), limits, chrono::Utc::now().timestamp()) {
+                tracing::warn!(%error, "storage maintenance deferred; gateway state remains available");
+            }
+            result
+        }).await
+    }
+
+    /// Optional telemetry must leave room for DHCP and recovery transactions.
+    /// A rejected collection retains its cumulative counters for retry.
+    pub(crate) async fn with_traffic_writer<T, F>(
+        &self,
+        now: i64,
+        reserve_bytes: u64,
+        action: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        let path = self.path.clone();
+        let limits = self.limits;
+        Self::on_connection(self.connection.clone(), move |connection| {
+            capacity::admit_history(
+                connection,
+                path.as_ref().as_deref(),
+                limits,
+                now,
+                reserve_bytes,
+            )?;
+            action(connection)
+        })
+        .await
+    }
+
+    pub async fn storage_usage(&self) -> Result<StorageUsage> {
+        let path = self.path.clone();
+        let limits = self.limits;
+        Self::on_connection(self.connection.clone(), move |connection| {
+            capacity::usage(connection, path.as_ref().as_deref(), limits)
+        })
+        .await
+    }
+
+    pub async fn maintain_capacity(&self, now: i64) -> Result<StorageMaintenance> {
+        let path = self.path.clone();
+        let limits = self.limits;
+        Self::on_connection(self.connection.clone(), move |connection| {
+            capacity::maintain(connection, path.as_ref().as_deref(), limits, now)
+        })
+        .await
     }
 
     pub(crate) async fn with_traffic_reader<T, F>(&self, action: F) -> Result<T>

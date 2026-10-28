@@ -82,6 +82,7 @@ impl ControlStore {
             )?;
             tx.execute("INSERT OR IGNORE INTO control_generation_counter SELECT 1,MAX(config_generation,COALESCE((SELECT MAX(json_extract(document,'$.target_generation')) FROM control_intent),0)) FROM control_metadata WHERE singleton=1",[])?;
             tx.execute("UPDATE control_schema_version SET version=2 WHERE singleton=1",[])?;
+            super::retention::install_usage(&tx)?;
             crate::api::history::migrate_in_transaction(&tx)?;
             tx.commit()?;
             Ok(())

@@ -351,6 +351,10 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 
 返回 status=ok / degraded / failed，以及 ebpf、dns、dhcp、proxy、storage、host_state、nodes、control 等组件的 status、message、checked_at。核心数据面或持久化服务不可用为 failed，HTTP 503；节点部分失效、漂移或统计归属不足为 degraded，HTTP 200。该接口仍需要认证。
 
+`nodes` 仅统计配置中的 SS 节点；内置直连出口单列为 `direct`，避免 DIRECT 探测失败被误认为 SS 节点失败。两者提供 `target_count`、`unavailable_count`、`warning_count` 和最多 16 个 `affected_targets`（名称、可用性、连续失败数、安全错误摘要）。一次探测失败不等于立即不可用，仍遵循连续失败阈值。
+
+`storage` 提供 `database_bytes`、`wal_bytes`、`disk_bytes`、`live_bytes`、`reusable_bytes`、`target_bytes`、`pressure_bytes`、`trim_to_bytes`、`incremental_vacuum` 和 `maintenance_required`。默认容量目标为 200 MiB，160 MiB 开始压力清理、向 128 MiB 回收。这是历史数据容量策略，不能解释成共享数据库的绝对文件大小上限：待完成事务、恢复状态、DHCP 数据和暂时被读取占用的 WAL 受到保护；无法清理时限制新管理操作和可选流量采集，并显式报告压力。
+
 ~~~json
 {
   "status": "degraded",
@@ -1102,7 +1106,7 @@ counter_epoch 变化后累计数不可直接求差。cache_hit_ratio 如需展�
 
 before/after 只包含理解变更所需字段，不保存完整秘密配置。批量终止可记录聚合和固定 ID 列表，不把客户端 payload 存入数据库。MAC/IP/domain 等管理数据按 token 权限访问。
 
-日志、operation 终态、幂等索引和事件保留默认 90 天，以分批清理避免长事务；未解决的意图/outbox 不删除，分页与回放的短期 pin 可延迟其区间的清理。SQLite 故障时不执行依赖持久审计的管理写操作；已有数据面继续运行并报告 storage 降级。审计不是普通 debug 日志轮转文件。
+日志、operation 终态、幂等索引和事件最长保留 90 天，受审计容量配额约束，空间不足会提前裁剪已完成历史，以分批清理避免长事务；未解决的意图/outbox 不删除，分页与回放的短期 pin 可延迟其区间的清理。SQLite 故障时不执行依赖持久审计的管理写操作；已有数据面继续运行并报告 storage 降级。审计不是普通 debug 日志轮转文件。
 
 ## 16. SSE 与恢复
 

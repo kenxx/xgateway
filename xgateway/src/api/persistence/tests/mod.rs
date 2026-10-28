@@ -6,6 +6,7 @@ use crate::store::Store;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
+mod capacity;
 mod events;
 mod generations;
 mod intents;

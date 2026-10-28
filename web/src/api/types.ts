@@ -75,7 +75,20 @@ export interface Health {
   status: 'ok' | 'degraded' | 'failed';
   components: Record<
     string,
-    { status: 'ok' | 'degraded' | 'failed'; message?: string | null; checked_at?: string | null }
+    {
+      status: 'ok' | 'degraded' | 'failed';
+      message?: string | null;
+      checked_at?: string | null;
+      target_count?: number;
+      unavailable_count?: number;
+      warning_count?: number;
+      affected_targets?: Array<{ name: string; up: boolean; consecutive_failures: number; error: string | null }>;
+      affected_targets_truncated?: boolean;
+      disk_bytes?: number;
+      target_bytes?: number;
+      reusable_bytes?: number;
+      maintenance_required?: boolean;
+    }
   >;
   meta: Meta;
 }
