@@ -1,5 +1,16 @@
 # xgateway
 
+## 0.1.0
+
+### Minor Changes
+
+- 4fca76d: 新增按 LAN/IP 的双向 IPv4 总流量及按实际代理节点的有效载荷统计，提供 48 小时分钟明细、31 天小时汇总、持久累计、管理后台可视化和 Prometheus 指标，并预留未来用户归属。统计查询使用独立只读连接，避免占用 DHCP/管理写连接。daemon 和 eBPF 对象需一同升级。
+
+### Patch Changes
+
+- 551c881: 修复 Linux 配置监听将只读打开误判为配置变更的问题，避免查看系统状态或读取配置后反复校验、编译规则和写入暂存文件，导致 CPU、内存与磁盘负载升高。正常配置写入、原子替换和监听溢出后的重新检查仍会触发重载。
+- 509e59a: Bound audit and traffic history, reclaim reusable database space, and report database capacity pressure. Preserve the failing stage and safe cause of node health probes, distinguish DIRECT health from configured nodes, and show recent probe failures before the unavailable threshold is reached.
+
 ## 0.0.3
 
 ### Patch Changes
