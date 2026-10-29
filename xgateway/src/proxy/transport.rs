@@ -29,6 +29,7 @@ use tokio_rustls::{
     rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
 };
 
+use super::diagnostics::{ProbeResponseError, TransportStage};
 use super::{
     NodeSelector, RejectedTarget, SsClient, resolved_target_definition_id, transport_client,
 };
@@ -584,12 +585,7 @@ async fn download_http(
             let direct = ResolvedTarget::Direct;
             let target = selected.as_ref().map_or(&direct, |selected| &selected.node);
             let io = match http_stream(ss, target, &url).await {
-                Ok(io) => {
-                    if let Some(selected) = &selected {
-                        selected.passive_success();
-                    }
-                    io
-                }
+                Ok(io) => io,
                 Err(error) => {
                     if let Some(selected) = &selected {
                         selected.passive_failure(&error);
@@ -613,6 +609,11 @@ async fn download_http(
             }
             let request = request.body(Empty::<Bytes>::new())?;
             let mut response = sender.send_request(request).await?;
+            // HTTP response bytes have crossed the authenticated SS transport;
+            // merely opening the socket above could not establish node health.
+            if let Some(selected) = &selected {
+                selected.passive_success();
+            }
             if response.status().is_redirection() {
                 if redirects == 10 {
                     bail!("provider redirect limit exceeded")
@@ -685,13 +686,21 @@ impl HealthProbe for SsHealthProbe {
         node: Arc<NodeConfig>,
         url: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
-        self.probe_route(ResolvedTarget::Proxy(node), url)
+        self.probe_route(ResolvedTarget::Proxy(node), url, Duration::from_secs(10))
     }
     fn probe_direct<'a>(
         &'a self,
         url: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
-        self.probe_route(ResolvedTarget::Direct, url)
+        self.probe_route(ResolvedTarget::Direct, url, Duration::from_secs(10))
+    }
+    fn probe_target_with_timeout<'a>(
+        &'a self,
+        target: ResolvedTarget,
+        url: &'a str,
+        deadline: Duration,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
+        self.probe_route(target, url, deadline)
     }
 }
 impl SsHealthProbe {
@@ -699,49 +708,59 @@ impl SsHealthProbe {
         &'a self,
         target: ResolvedTarget,
         url: &'a str,
+        deadline: Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Duration>> + Send + 'a>> {
         Box::pin(async move {
-            let url = reqwest::Url::parse(url)?;
-            validate_http_url(&url)?;
-            timeout(Duration::from_secs(10), async {
+            let url = reqwest::Url::parse(url).context(TransportStage::ProbeUrl)?;
+            validate_http_url(&url).context(TransportStage::ProbeUrl)?;
+            let mut stage = TransportStage::ProbeUrl;
+            timeout(deadline, async {
                 let start = Instant::now();
-                let mut stream = http_stream(&self.ss, &target, &url).await?;
+                let mut stream =
+                    http_target_stream_with_roots(&self.ss, &target, &url, None, Some(&mut stage))
+                        .await?;
+                stage = TransportStage::ProbeRequest;
                 let request = format!(
                     "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
                     request_path(&url),
                     authority(&url)?
                 );
-                stream.write_all(request.as_bytes()).await?;
-                stream.flush().await?;
+                stream.write_all(request.as_bytes()).await.context(stage)?;
+                stream.flush().await.context(stage)?;
+                stage = TransportStage::ProbeResponse;
                 let mut first = [0];
-                stream
-                    .read_exact(&mut first)
-                    .await
-                    .context("health URL closed before first HTTP byte")?;
+                stream.read_exact(&mut first).await.context(stage)?;
                 let first_byte = start.elapsed();
                 // An arbitrary byte is insufficient to demonstrate an HTTP
                 // probe succeeded. Bound the status line while retaining the
                 // latency measured at the first byte, before headers or body.
                 let mut status = vec![first[0]];
+                stage = TransportStage::ProbeStatus;
                 while status.last() != Some(&b'\n') && status.len() < 4096 {
-                    status.push(stream.read_u8().await?)
+                    status.push(stream.read_u8().await.context(stage)?)
                 }
-                let line = std::str::from_utf8(&status).context("invalid HTTP status line")?;
+                let line =
+                    std::str::from_utf8(&status).context(ProbeResponseError::InvalidStatus)?;
                 let mut fields = line.split_whitespace();
-                if !fields
-                    .next()
-                    .is_some_and(|v| matches!(v, "HTTP/1.0" | "HTTP/1.1"))
+                if status.last() != Some(&b'\n')
                     || !fields
                         .next()
-                        .and_then(|v| v.parse::<u16>().ok())
-                        .is_some_and(|v| (200..400).contains(&v))
+                        .is_some_and(|v| matches!(v, "HTTP/1.0" | "HTTP/1.1"))
                 {
-                    bail!("health URL did not return a successful HTTP status")
+                    return Err(ProbeResponseError::InvalidStatus.into());
+                }
+                let code = fields
+                    .next()
+                    .filter(|v| v.len() == 3)
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .ok_or(ProbeResponseError::InvalidStatus)?;
+                if !(200..400).contains(&code) {
+                    return Err(ProbeResponseError::Status(code).into());
                 }
                 Ok(first_byte)
             })
             .await
-            .context("route health probe timed out")?
+            .map_err(|error| anyhow::Error::new(error).context(stage))?
         })
     }
 }
@@ -806,7 +825,7 @@ fn platform_http_tls() -> Result<Arc<ClientConfig>> {
 }
 
 async fn http_stream(ss: &SsClient, target: &ResolvedTarget, url: &reqwest::Url) -> Result<BoxIo> {
-    http_target_stream_with_roots(ss, target, url, None).await
+    http_target_stream_with_roots(ss, target, url, None, None).await
 }
 
 #[cfg(test)]
@@ -821,6 +840,7 @@ pub(super) async fn http_stream_with_roots(
         &ResolvedTarget::Proxy(Arc::new(node.clone())),
         url,
         roots,
+        None,
     )
     .await
 }
@@ -830,6 +850,7 @@ async fn http_target_stream_with_roots(
     target: &ResolvedTarget,
     url: &reqwest::Url,
     roots: Option<RootCertStore>,
+    mut stage: Option<&mut TransportStage>,
 ) -> Result<BoxIo> {
     validate_http_url(url)?;
     let host = http_host(url)?;
@@ -842,9 +863,12 @@ async fn http_target_stream_with_roots(
     };
     // Resolve TLS configuration before consuming an outbound socket. Normal
     // DIRECT requests reuse the verifier initialized before listener startup.
+    if let Some(stage) = stage.as_deref_mut() {
+        *stage = TransportStage::TlsConfiguration;
+    }
     let tls_config = if url.scheme() == "https" {
         if roots.is_none() && matches!(target, ResolvedTarget::Direct) {
-            Some(platform_http_tls()?)
+            Some(platform_http_tls().context(TransportStage::TlsConfiguration)?)
         } else {
             let provider = tokio_rustls::rustls::crypto::ring::default_provider();
             let builder = ClientConfig::builder_with_provider(Arc::new(provider))
@@ -861,15 +885,24 @@ async fn http_target_stream_with_roots(
     } else {
         None
     };
+    if let Some(stage) = stage.as_deref_mut() {
+        *stage = match target {
+            ResolvedTarget::Direct => TransportStage::DirectConnect,
+            _ => TransportStage::NodeConnect,
+        };
+    }
     let stream = ss.connect_target(target, destination).await?;
     if let Some(config) = tls_config {
+        if let Some(stage) = stage {
+            *stage = TransportStage::TlsHandshake;
+        }
         let connector = TlsConnector::from(config);
         let name = ServerName::try_from(host.to_owned()).context("invalid TLS server name")?;
         Ok(Box::new(
             connector
                 .connect(name, stream)
                 .await
-                .context("TLS to HTTP destination")?,
+                .context(TransportStage::TlsHandshake)?,
         ))
     } else {
         Ok(stream)

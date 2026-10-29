@@ -127,7 +127,7 @@ export default function TrafficPage() {
       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
         <span>{time(report.from)} — {time(report.to)} · 分钟明细 {report.minute_retention_hours} 小时 · 小时汇总 {report.retention_days} 天</span>
         <Badge tone={report.status.stale || !report.status.complete ? 'warning' : 'success'}>
-          {report.status.stale ? '采集延迟 / 尚未采集' : report.status.complete ? '采集正常' : '存在未归属流量或采集点缺失'}
+          {report.status.stale ? '采集延迟 / 尚未采集' : report.status.attribution_limited ? '身份容量已满，部分流量未归属' : report.status.history_complete === false ? '部分历史已按容量清理' : report.status.complete ? '采集正常' : '存在未归属流量或采集点缺失'}
         </Badge>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{[

@@ -22,11 +22,15 @@
 
 使用现有 `storage.path` SQLite 数据库，每 5 秒采样一次。检查点、分钟/小时历史、永久累计和完整性状态在同一事务里提交；失败保留内存计数重试，重复读取不重复累计。代理计数独立于会话列表保留期，关闭会话的最后字节提交成功后才可回收。
 
-分钟明细保留 **48 小时**，小时汇总保留 **31 天**，永久累计不随清理归零。小时汇总在每次采样时直接更新，不依赖尚未清理的分钟数据。长范围查询读取小时汇总，保留期内的边界小时读取原始分钟；超出分钟保留期的边界扩展到完整小时，API 返回实际起止时间，避免漏算。分钟、小时和检查点清理每张表每次最多删除 4096 行；升级后的过期积压会随采样逐批清理，避免一次大量删除长时间占用写连接。
+分钟明细最多保留 **48 小时 / 120,000 行**，小时汇总最多保留 **31 天 / 50,000 行**，永久累计不随清理归零。小时汇总在每次采样时直接更新，不依赖尚未清理的分钟数据。长范围查询读取小时汇总，保留期内的边界小时读取原始分钟；超出分钟保留期的边界扩展到完整小时，API 返回实际起止时间。容量清理优先删除最旧记录，查询涉及已清理的数据时 `status.history_complete=false`，避免把截断后的总量当成完整历史。过期历史每表每批最多清理 4096 行；行数配额清理预算为 4096 与本批采样条数中的较大值，升级积压逐批消化。
+
+检查点用于避免累计计数重复入账。新 daemon epoch 会清理旧 epoch 检查点；当前 epoch 仅在完整采样确认来源已经退出时清理，暂时无法归属的来源仍保留。检查点最多 65,538 条，达到容量时拒绝本次可选采集，保留累计计数等待重试，不淘汰仍存活来源。
 
 报表和 Prometheus 查询使用独立的只读连接，WAL 模式下不占用 DHCP、管理操作和采样共享的写连接；只读连接内部串行，内存数据库测试使用同一连接。历史查询仍消耗 CPU/磁盘，不能视为无限查询并发。写入是每 5 秒一个批量事务，不按包或连接新增流水。计数以十进制字符串存储/返回，累计用 u128，避免 SQLite 有符号整数和 JavaScript Number 精度损失。
 
-容量取决于活跃客户端、实际代理节点和用户维度，而非传输字节数。按 100 个客户端持续活跃、每人一个代理节点估算，分钟行每天约 28.8 万条；48 小时约 57.6 万条，31 天小时行约 14.9 万条。同表结构和索引的模拟数据约两三百 MiB，不包括 WAL、检查点及运行余量，也不等于真实设备负载压测。历史清理释放的页通常供后续写入复用，文件不会立即缩小；没有磁盘字节硬上限，长期身份/节点/用户增长和检查点仍需预留空间。
+容量取决于活跃客户端、实际代理节点和用户维度，而非传输字节数。数据库默认目标为 200 MiB，达到 160 MiB 开始清理可选历史，尽量降至 128 MiB；SQLite WAL 检查点和增量回收负责释放 WAL 与空闲页。已有数据库可能需要停机整理才能实际缩小，受保护的运行状态和长期读事务也可能使文件超过目标，因此这不是阻断 DHCP 写入的硬上限。采样写入前预留空间，不足时暂停可选采集并报告过期，累计计数留待重试。
+
+永久客户端身份最多接纳 16,384 个，客户端/节点/用户累计维度最多 65,536 个。已有累计不删除；配额耗尽后的新身份或新维度字节写入持久的 unattributed 计数，同时 `status.attribution_limited=true`、`status.complete=false`，不会悄悄丢弃或重置已有累计。对升级前已经超过配额的库，保留已有记录，停止接纳更多维度。
 
 正常停机等待代理关闭后提交最后采样；强杀、断电、长期数据库写入失败不能保证恢复尚未提交的内存增量。正常采样窗口约 5 秒，写入故障时可能更长。重启使用新采样 epoch，继续已有永久累计；启用前的流量无法补算。
 
@@ -45,7 +49,7 @@
 | `user_id` | 按采样时保存的用户归属筛选，预留未来认证 |
 | `top` | 客户端、节点排行各返回 1..1000 条，默认 100；不裁剪汇总 |
 
-响应包括所选时间 `totals`、永久 `lifetime`、显式零值时间桶、客户端/节点上下行，以及采集状态。`minute_retention_hours=48` 和 `retention_days=31` 分别标明分钟和小时保留策略。排行截断时 `clients_truncated` / `nodes_truncated` 为 true，可进一步筛选；不使用游标分页。
+响应包括所选时间 `totals`、永久 `lifetime`、显式零值时间桶、客户端/节点上下行，以及采集状态。`minute_retention_hours=48` 和 `retention_days=31` 分别标明分钟和小时保留时间上限，实际范围还受行数与数据库容量限制。`status.minute_pruned_through` / `status.hour_pruned_through` 标明容量清理涉及的最后时间桶；所选范围不完整时 `history_complete` 和 `complete` 均为 false。排行截断时 `clients_truncated` / `nodes_truncated` 为 true，可进一步筛选；不使用游标分页。
 
 ## Prometheus / Grafana
 
@@ -60,7 +64,7 @@
 
 `direction=upload|download` 均为客户端视角。客户端指标只导出最近 31 天有流量的地址，节点汇总保留全部历史节点，避免随客户端过期减少。
 
-健康 Gauge：`xgateway_traffic_collection_up`、`xgateway_traffic_attribution_complete`、`xgateway_traffic_last_success_timestamp_seconds`、`xgateway_traffic_retention_days`、`xgateway_traffic_minute_retention_hours`。建议每 15 秒抓取；永久累计跨 daemon 重启继续增长。
+健康 Gauge：`xgateway_traffic_collection_up`、`xgateway_traffic_attribution_complete`、`xgateway_traffic_last_success_timestamp_seconds`、`xgateway_traffic_retention_days`、`xgateway_traffic_minute_retention_hours`、`xgateway_traffic_attribution_capacity_limited`，以及带 `resolution=minute|hour` 标签的 `xgateway_traffic_capacity_pruned_through_timestamp_seconds`。建议每 15 秒抓取；永久累计跨 daemon 重启继续增长。
 
 客户端上传速率（bit/s）：
 

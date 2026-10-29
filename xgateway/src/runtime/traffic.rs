@@ -24,14 +24,17 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
         )
     };
     let mut readings = Vec::new();
+    let mut active_sources = BTreeSet::new();
     for (key, value) in clients {
+        let source = format!("l3:{}:{}", key.ifindex, key.ip);
+        active_sources.insert(source.clone());
         let Some(lan) = interfaces.get(&key.ifindex) else {
             l3_lost.0 = l3_lost.0.wrapping_add(value.upload);
             l3_lost.1 = l3_lost.1.wrapping_add(value.download);
             continue;
         };
         readings.push(Reading {
-            source: format!("l3:{}:{}", key.ifindex, key.ip),
+            source,
             lan: lan.clone(),
             ip: Ipv4Addr::from(key.ip.to_ne_bytes()).to_string(),
             mac: (value.mac != [0; 6]).then(|| {
@@ -52,6 +55,7 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
     let mut acknowledged = Vec::new();
     let mut proxy_lost = api.selector.sessions.traffic.lost();
     for sample in captured {
+        active_sources.insert(sample.source.clone());
         let Some(lan) = config.lans.iter().find(|lan| match sample.ip {
             std::net::IpAddr::V4(ip) => lan.address.contains(&ip),
             _ => false,
@@ -79,6 +83,7 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             epoch: api.selector.sessions.instance_id().into(),
             at: chrono::Utc::now().timestamp(),
             readings,
+            active_sources: Some(active_sources),
             l3_lost,
             proxy_lost,
             attachments_complete,

@@ -40,6 +40,7 @@ impl ControlStore {
             .with_connection(move |connection| {
                 let tx = connection
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                super::retention::ensure_history_capacity(&tx)?;
                 let metadata = read_metadata(&tx)?;
                 let change = insert_change(
                     &tx,

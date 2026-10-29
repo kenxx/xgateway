@@ -287,6 +287,165 @@ async fn health_measures_first_byte_before_delayed_status_headers() {
 }
 
 #[tokio::test]
+async fn health_reports_connection_http_and_timeout_stages_without_remote_payloads() {
+    let node = ss_server("node", "2022-blake3-aes-128-gcm").await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let _server = Tasks(vec![tokio::spawn(async move {
+        let mut children = JoinSet::new();
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            children.spawn(async move {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                if request.starts_with(b"GET /timeout ") {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                } else if request.starts_with(b"GET /bad ") {
+                    stream
+                        .write_all(b"arbitrary secret server response\r\n")
+                        .await
+                        .unwrap();
+                } else {
+                    stream
+                        .write_all(b"HTTP/1.1 503 secret server response\r\n\r\n")
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    })]);
+    let probe = SsHealthProbe::default();
+    for (path, expected) in [
+        ("/failed", "health URL returned HTTP 503; expected 200-399"),
+        ("/bad", "health URL returned an invalid HTTP status line"),
+    ] {
+        let error = probe
+            .probe(
+                Arc::new(node.config.clone()),
+                &format!("http://{address}{path}"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(health_error_message(&error), expected);
+    }
+    let error = probe
+        .probe_target_with_timeout(
+            ResolvedTarget::Proxy(Arc::new(node.config.clone())),
+            &format!("http://{address}/timeout"),
+            Duration::from_millis(200),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        health_error_message(&error),
+        "health HTTP response through selected route: timed out"
+    );
+
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut refused = node.config.clone();
+    refused.address = closed.local_addr().unwrap().to_string();
+    drop(closed);
+    let error = probe
+        .probe(Arc::new(refused), &format!("http://{address}/"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        health_error_message(&error),
+        "Shadowsocks node DNS/TCP connection: connection refused"
+    );
+}
+
+#[tokio::test]
+async fn health_reports_unauthenticated_ss_response() {
+    let mut node = ss_server("node", "2022-blake3-aes-128-gcm")
+        .await
+        .config
+        .clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    node.address = listener.local_addr().unwrap().to_string();
+    let _server = Tasks(vec![tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 1024];
+        assert!(stream.read(&mut request).await.unwrap() > 0);
+        stream.write_all(&[0; 128]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    })]);
+    let error = SsHealthProbe::default()
+        .probe(Arc::new(node), "http://127.0.0.1:80/")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        health_error_message(&error),
+        "health HTTP response through selected route: Shadowsocks response authentication failed; check cipher/key and server"
+    );
+}
+
+#[tokio::test]
+async fn provider_connection_does_not_clear_health_before_authenticated_response() {
+    let node = ss_server("provider-health", "2022-blake3-aes-128-gcm").await;
+    let manager = Arc::new(
+        GroupManager::new(
+            &groups(std::slice::from_ref(&node.config), LbStrategy::RoundRobin),
+            std::slice::from_ref(&node.config),
+        )
+        .unwrap(),
+    );
+    manager.passive_failure(&node.config.name);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (request_sent, request_received) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let _server = Tasks(vec![tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(stream.read_u8().await.unwrap());
+        }
+        request_sent.send(()).unwrap();
+        released.await.unwrap();
+        stream
+            .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+    })]);
+    let downloader = ProxyDownloader::new(Arc::new(StaticSelector(manager.clone())));
+    let task = tokio::spawn(async move {
+        downloader
+            .download(&format!("http://{address}/"), "proxy")
+            .await
+    });
+    timeout(Duration::from_secs(3), request_received)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .consecutive_failures,
+        1
+    );
+    release.send(()).unwrap();
+    assert!(
+        timeout(Duration::from_secs(3), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+    // An origin HTTP error still proves that SS authenticated and relayed data.
+    assert_eq!(
+        manager
+            .health(&node.config.name)
+            .unwrap()
+            .consecutive_failures,
+        0
+    );
+}
+
+#[tokio::test]
 async fn provider_rejects_bad_status_oversized_and_non_http_redirects() {
     let node = ss_server("node", "2022-blake3-aes-128-gcm").await;
     let manager = Arc::new(

@@ -521,3 +521,295 @@ fn validates_range_filters_and_graph_size() {
         assert!(TrafficQuery::parse(&parameters, NOW).is_err());
     }
 }
+
+async fn record_limited(store: &Store, batch: Batch, limits: persistence::Limits) {
+    store
+        .with_connection(move |connection| {
+            persistence::record_with_limits(connection, batch, limits)
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn capacity_cuts_history_without_resetting_lifetime_or_claiming_complete_history() {
+    let store = Store::open(":memory:").await.unwrap();
+    let limits = persistence::Limits {
+        minutes: 4,
+        hours: 3,
+        ..Default::default()
+    };
+    for hour in 0..10 {
+        record_limited(
+            &store,
+            batch(
+                "epoch",
+                NOW + hour * 3600,
+                vec![reading(
+                    "l3",
+                    "office",
+                    "10.0.0.2",
+                    None,
+                    (hour as u64 + 1) * 10,
+                    0,
+                )],
+            ),
+            limits,
+        )
+        .await;
+    }
+    let counts = store
+        .with_connection(|connection| {
+            Ok((
+                connection.query_row("SELECT COUNT(*) FROM traffic_minutes", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+                connection.query_row("SELECT COUNT(*) FROM traffic_hours", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(counts, (4, 3));
+    let report = store.traffic(query(NOW, NOW + 10 * 3600)).await.unwrap();
+    assert_eq!(report["lifetime"]["upload_bytes"], "100");
+    assert_eq!(report["totals"]["upload_bytes"], "30");
+    assert_eq!(report["status"]["history_complete"], false);
+    assert_eq!(report["status"]["complete"], false);
+    assert_eq!(report["status"]["hour_pruned_through"], NOW + 6 * 3600);
+    let latest = store
+        .traffic(query(NOW + 9 * 3600, NOW + 10 * 3600))
+        .await
+        .unwrap();
+    assert_eq!(latest["status"]["history_complete"], true);
+    assert_eq!(latest["totals"]["upload_bytes"], "10");
+}
+
+#[tokio::test]
+async fn lifetime_admission_overflow_is_explicit_durable_and_retry_safe() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("traffic.db");
+    let store = Store::open(&path).await.unwrap();
+    let limits = persistence::Limits {
+        clients: 1,
+        totals: 1,
+        ..Default::default()
+    };
+    record_limited(
+        &store,
+        batch(
+            "epoch",
+            NOW,
+            vec![reading("l3:a", "office", "10.0.0.2", None, 10, 0)],
+        ),
+        limits,
+    )
+    .await;
+    let overflow = || {
+        batch(
+            "epoch",
+            NOW + 60,
+            vec![
+                reading("l3:b", "office", "10.0.0.3", None, 20, 2),
+                reading("proxy:a", "office", "10.0.0.2", Some("node-a"), 30, 3),
+            ],
+        )
+    };
+    record_limited(&store, overflow(), limits).await;
+    record_limited(&store, overflow(), limits).await;
+    drop(store);
+    let store = Store::open(&path).await.unwrap();
+    record_limited(&store, overflow(), limits).await;
+    record_limited(
+        &store,
+        batch(
+            "epoch",
+            NOW + 120,
+            vec![
+                reading("l3:a", "office", "10.0.0.2", None, 15, 0),
+                reading("l3:b", "office", "10.0.0.3", None, 25, 4),
+                reading("proxy:a", "office", "10.0.0.2", Some("node-a"), 40, 6),
+            ],
+        ),
+        limits,
+    )
+    .await;
+    let report = store.traffic(query(NOW, NOW + 180)).await.unwrap();
+    assert_eq!(report["client_count"], 1);
+    assert_eq!(report["lifetime"]["upload_bytes"], "15");
+    assert_eq!(report["status"]["attribution_limited"], true);
+    assert_eq!(report["status"]["l3_unattributed_upload_bytes"], "25");
+    assert_eq!(report["status"]["l3_unattributed_download_bytes"], "4");
+    assert_eq!(report["status"]["proxy_unattributed_upload_bytes"], "40");
+    assert_eq!(report["status"]["proxy_unattributed_download_bytes"], "6");
+    assert_eq!(report["status"]["complete"], false);
+    let count = store
+        .with_connection(|connection| {
+            Ok(
+                connection.query_row("SELECT COUNT(*) FROM traffic_totals", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn complete_source_snapshots_bound_checkpoint_churn_and_keep_unbound_sources() {
+    let store = Store::open(":memory:").await.unwrap();
+    let limits = persistence::Limits {
+        checkpoints: 4,
+        ..Default::default()
+    };
+    for incarnation in 0..40 {
+        let source = format!("proxy:{incarnation}");
+        let mut sample = batch(
+            "epoch",
+            NOW + incarnation * 60,
+            vec![
+                reading(&source, "office", "10.0.0.2", Some("node"), 10, 0),
+                reading("l3", "office", "10.0.0.2", None, 10, 0),
+            ],
+        );
+        sample.active_sources = Some(BTreeSet::from([source, "l3".into()]));
+        record_limited(&store, sample, limits).await;
+    }
+    let mut unbound = batch("epoch", NOW + 40 * 60, vec![]);
+    unbound.active_sources = Some(BTreeSet::from(["proxy:39".into(), "l3".into()]));
+    record_limited(&store, unbound, limits).await;
+    let mut rebound = batch(
+        "epoch",
+        NOW + 41 * 60,
+        vec![reading(
+            "proxy:39",
+            "office",
+            "10.0.0.2",
+            Some("node"),
+            15,
+            0,
+        )],
+    );
+    rebound.active_sources = Some(BTreeSet::from(["proxy:39".into(), "l3".into()]));
+    record_limited(&store, rebound, limits).await;
+    let count = store
+        .with_connection(|connection| {
+            Ok(
+                connection.query_row("SELECT COUNT(*) FROM traffic_checkpoints", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 4);
+    let report = store.traffic(query(NOW, NOW + 42 * 60)).await.unwrap();
+    assert_eq!(report["lifetime"]["proxy_upload_bytes"], "405");
+    assert_eq!(report["lifetime"]["upload_bytes"], "10");
+    let mut restart = batch("next-epoch", NOW + 43 * 60, vec![]);
+    restart.active_sources = Some(BTreeSet::new());
+    record_limited(&store, restart, limits).await;
+    let count = store
+        .with_connection(|connection| {
+            Ok(
+                connection.query_row("SELECT COUNT(*) FROM traffic_checkpoints", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn checkpoint_pressure_never_evicts_live_counters_or_partially_commits() {
+    let store = Store::open(":memory:").await.unwrap();
+    let limits = persistence::Limits {
+        checkpoints: 3,
+        ..Default::default()
+    };
+    record_limited(
+        &store,
+        batch(
+            "epoch",
+            NOW,
+            vec![reading("a", "office", "10.0.0.2", None, 10, 0)],
+        ),
+        limits,
+    )
+    .await;
+    let rejected = batch(
+        "epoch",
+        NOW + 60,
+        vec![
+            reading("a", "office", "10.0.0.2", None, 20, 0),
+            reading("b", "office", "10.0.0.3", None, 30, 0),
+        ],
+    );
+    let result = store
+        .with_connection(move |connection| {
+            persistence::record_with_limits(connection, rejected, limits)
+        })
+        .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("checkpoint capacity")
+    );
+    record_limited(
+        &store,
+        batch(
+            "epoch",
+            NOW + 120,
+            vec![reading("a", "office", "10.0.0.2", None, 25, 0)],
+        ),
+        limits,
+    )
+    .await;
+    let report = store.traffic(query(NOW, NOW + 180)).await.unwrap();
+    assert_eq!(report["client_count"], 1);
+    assert_eq!(report["lifetime"]["upload_bytes"], "25");
+}
+
+#[tokio::test]
+async fn capacity_maintenance_deletes_only_bounded_history_and_records_boundaries() {
+    let store = Store::open(":memory:").await.unwrap();
+    for minute in 0..8 {
+        store
+            .record_traffic(batch(
+                "epoch",
+                NOW + minute * 60,
+                vec![reading(
+                    "l3",
+                    "office",
+                    "10.0.0.2",
+                    None,
+                    minute as u64 + 1,
+                    0,
+                )],
+            ))
+            .await
+            .unwrap();
+    }
+    let removed = store
+        .with_connection(|connection| persistence::prune_for_capacity(connection, 3))
+        .await
+        .unwrap();
+    assert_eq!(removed, 3);
+    let mut q = query(NOW, NOW + 8 * 60);
+    q.interval = 60;
+    let report = store.traffic(q).await.unwrap();
+    assert_eq!(report["lifetime"]["upload_bytes"], "8");
+    assert_eq!(report["totals"]["upload_bytes"], "5");
+    assert_eq!(report["status"]["minute_pruned_through"], NOW + 120);
+    assert_eq!(report["status"]["history_complete"], false);
+    // Complete hours still use the unmodified rollup, even when minute detail
+    // was removed. Do not advertise all old hourly reports as incomplete.
+    let report = store.traffic(query(NOW, NOW + 3600)).await.unwrap();
+    assert_eq!(report["totals"]["upload_bytes"], "8");
+    assert_eq!(report["status"]["history_complete"], true);
+}

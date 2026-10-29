@@ -663,6 +663,36 @@
       },
       "proxy_unattributed_download_bytes": {
         "$ref": "#/components/schemas/Decimal"
+      },
+      "history_complete": {
+        "type": "boolean",
+        "description": "False when capacity pruning removed history used by this query."
+      },
+      "minute_pruned_through": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "hour_pruned_through": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "attribution_limited": {
+        "type": "boolean",
+        "description": "New lifetime identities exceeded capacity; their bytes are in unattributed counters."
       }
     },
     "additionalProperties": false

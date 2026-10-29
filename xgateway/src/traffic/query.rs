@@ -224,7 +224,7 @@ fn health(connection: &Connection, now: i64) -> Result<Value> {
     let row=connection.query_row("SELECT collected_at,attachments_complete,l3_lost_upload,l3_lost_download,proxy_lost_upload,proxy_lost_download
         FROM traffic_health WHERE singleton=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?,
         r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).optional()?;
-    Ok(if let Some((at, attached, lu, ld, pu, pd)) = row {
+    let mut status = if let Some((at, attached, lu, ld, pu, pd)) = row {
         json!({"last_collected_at":at,
         "stale":now-at>15,"attachments_complete":attached,
         "complete":attached && [lu.as_str(),ld.as_str(),pu.as_str(),pd.as_str()].iter().all(|v|*v=="0"),
@@ -234,7 +234,28 @@ fn health(connection: &Connection, now: i64) -> Result<Value> {
         json!({"last_collected_at":null,"stale":true,"attachments_complete":false,"complete":false,
         "l3_unattributed_upload_bytes":"0","l3_unattributed_download_bytes":"0",
         "proxy_unattributed_upload_bytes":"0","proxy_unattributed_download_bytes":"0"})
-    })
+    };
+    let (minute, hour, limited): (i64, i64, bool) = connection.query_row(
+        "SELECT minute_pruned_through,hour_pruned_through,attribution_limited FROM traffic_capacity WHERE singleton=1",
+        [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    status["minute_pruned_through"] = json!((minute >= 0).then_some(minute));
+    status["hour_pruned_through"] = json!((hour >= 0).then_some(hour));
+    status["attribution_limited"] = json!(limited);
+    Ok(status)
+}
+
+fn history_complete(status: &Value, q: &TrafficQuery) -> bool {
+    let minute = status["minute_pruned_through"].as_i64().unwrap_or(-1);
+    let hour = status["hour_pruned_through"].as_i64().unwrap_or(-1);
+    if q.interval < 3600 {
+        return q.from > minute;
+    }
+    let first_hour = (q.from + 3599) / 3600 * 3600;
+    let last_hour = q.to / 3600 * 3600;
+    (first_hour >= last_hour || first_hour > hour)
+        && (q.from >= first_hour || q.from > minute)
+        && (last_hour >= q.to || q.from.max(last_hour) > minute)
 }
 
 pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Value> {
@@ -289,7 +310,10 @@ pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Valu
         series.push(value);
         bucket += q.interval;
     }
-    let status = health(&tx, chrono::Utc::now().timestamp())?;
+    let mut status = health(&tx, chrono::Utc::now().timestamp())?;
+    let history_complete = history_complete(&status, q);
+    status["history_complete"] = json!(history_complete);
+    status["complete"] = json!(status["complete"] == true && history_complete);
     Ok(
         json!({"from":q.from,"to":q.to,"interval_seconds":q.interval,"retention_days":RETENTION_DAYS,
         "minute_retention_hours":MINUTE_RETENTION_HOURS,
@@ -430,5 +454,22 @@ pub(super) fn metrics(connection: &mut Connection, now: i64) -> Result<String> {
         &[],
         MINUTE_RETENTION_HOURS,
     );
+    sample(
+        &mut text,
+        "xgateway_traffic_attribution_capacity_limited",
+        &[],
+        u8::from(status["attribution_limited"] == true),
+    );
+    for (resolution, field) in [
+        ("minute", "minute_pruned_through"),
+        ("hour", "hour_pruned_through"),
+    ] {
+        sample(
+            &mut text,
+            "xgateway_traffic_capacity_pruned_through_timestamp_seconds",
+            &[("resolution", resolution.into())],
+            status[field].as_i64().unwrap_or(0),
+        );
+    }
     Ok(text)
 }

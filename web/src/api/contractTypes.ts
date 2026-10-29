@@ -117,6 +117,10 @@ export type TrafficStatus = {
   l3_unattributed_download_bytes: Decimal;
   proxy_unattributed_upload_bytes: Decimal;
   proxy_unattributed_download_bytes: Decimal;
+  history_complete?: boolean;
+  minute_pruned_through?: number | null;
+  hour_pruned_through?: number | null;
+  attribution_limited?: boolean;
 };
 
 export type Traffic = {

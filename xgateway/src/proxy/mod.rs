@@ -2,12 +2,14 @@
 //! creating a flow; each task retains its selected node and group generation.
 mod client;
 mod counter_history;
+mod diagnostics;
 mod sessions;
 mod traffic;
 mod transparent;
 mod transport;
 
 pub use client::{RejectedTarget, SsClient, SsStream, SsUdpSession, is_rejected_target};
+pub(crate) use diagnostics::{TransportStage, health_error_message};
 pub use sessions::{
     AttributedSessionCountersSnapshot, BatchReservation, FlowControl, FlowIdentity,
     NamedSessionCountersSnapshot, SessionAttribution, SessionCountersSnapshot, SessionLookupError,
@@ -63,7 +65,7 @@ impl SelectedNode {
             return;
         }
         if let Some(node) = self.node.node() {
-            self.groups.passive_failure(&node.name);
+            self.groups.passive_failure_with_error(&node.name, error);
         }
     }
 }
@@ -349,10 +351,7 @@ where
         None => ss.connect_target(&selected.node, destination.into()).await,
     };
     let upstream = match upstream_result {
-        Ok(upstream) => {
-            selected.passive_success();
-            upstream
-        }
+        Ok(upstream) => upstream,
         Err(error) => {
             selected.passive_failure(&error);
             handle.begin_closing();
@@ -361,7 +360,7 @@ where
     };
     handle.active();
     let closing = handle.clone();
-    let mut upstream = CountingStream::with_session(upstream, traffic, handle);
+    let mut upstream = CountingStream::with_session(upstream, traffic, handle, selected);
     // Downstream application failures do not make a shared node unhealthy.
     let result = copy_bidirectional(&mut stream, &mut upstream).await;
     closing.begin_closing();

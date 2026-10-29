@@ -23,6 +23,7 @@ pub use models::{
     SelectionState,
 };
 pub use operations::canonical_request_signature;
+pub(crate) use retention::prune_for_capacity;
 
 use crate::store::Store;
 

@@ -9,7 +9,7 @@ use anyhow::Result;
 pub use query::TrafficQuery;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     sync::{
         Arc, Mutex,
@@ -43,6 +43,9 @@ pub struct Batch {
     pub epoch: String,
     pub at: i64,
     pub readings: Vec<Reading>,
+    /// Complete live source identities, including presently unattributed ones.
+    /// None preserves checkpoints for callers that cannot prove retirement.
+    pub active_sources: Option<BTreeSet<String>>,
     pub l3_lost: (u64, u64),
     pub proxy_lost: (u64, u64),
     pub attachments_complete: bool,
@@ -180,8 +183,27 @@ impl ProxyMeter {
 
 impl Store {
     pub async fn record_traffic(&self, batch: Batch) -> Result<()> {
-        self.with_connection(move |connection| persistence::record(connection, batch))
-            .await
+        anyhow::ensure!(
+            batch.readings.len() <= 65_536,
+            "traffic sample exceeds reading capacity"
+        );
+        let identity_bytes = batch.readings.iter().fold(0u64, |total, reading| {
+            total.saturating_add(
+                (reading.source.len()
+                    + reading.lan.len()
+                    + reading.ip.len()
+                    + reading.mac.as_ref().map_or(0, String::len)
+                    + reading.node.as_ref().map_or(0, String::len)
+                    + reading.user_id.as_ref().map_or(0, String::len)) as u64,
+            )
+        });
+        let reserve_bytes = (1024 * 1024u64)
+            .saturating_add((batch.readings.len() as u64).saturating_mul(2048))
+            .saturating_add(identity_bytes.saturating_mul(12));
+        self.with_traffic_writer(batch.at, reserve_bytes, move |connection| {
+            persistence::record(connection, batch)
+        })
+        .await
     }
     pub async fn traffic(&self, query: TrafficQuery) -> Result<Value> {
         self.with_traffic_reader(move |connection| query::read(connection, &query))
@@ -193,4 +215,5 @@ impl Store {
     }
 }
 
+pub(crate) use persistence::prune_for_capacity;
 pub(crate) use persistence::schema;
