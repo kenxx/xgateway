@@ -87,9 +87,28 @@ pub(crate) fn health_error_message(error: &anyhow::Error) -> String {
             reason = Some("Shadowsocks response timestamp is outside the allowed clock window");
             break;
         }
+        if text == "received TCP response header with unmatched salt" {
+            reason = Some("Shadowsocks response does not match the request salt");
+            break;
+        }
+        if text.starts_with("invalid stream type,") {
+            reason = Some("Shadowsocks response has an invalid stream type");
+            break;
+        }
+        if text.starts_with("header too short,") {
+            reason = Some("Shadowsocks response header is incomplete");
+            break;
+        }
         if let Some(error) = cause.downcast_ref::<io::Error>() {
             let io_reason = match error.kind() {
                 io::ErrorKind::ConnectionRefused => Some("connection refused"),
+                io::ErrorKind::ConnectionReset
+                    if matches!(stage, Some(TransportStage::ProbeResponse)) =>
+                {
+                    Some(
+                        "connection reset before a response; the cause is unknown, check the SS server logs",
+                    )
+                }
                 io::ErrorKind::ConnectionReset => Some("connection reset by peer"),
                 io::ErrorKind::ConnectionAborted => Some("connection aborted"),
                 io::ErrorKind::TimedOut => Some("timed out"),
@@ -144,5 +163,33 @@ mod tests {
             health_error_message(&error),
             "health destination TLS handshake failed"
         );
+    }
+
+    #[test]
+    fn ss_protocol_failures_and_reset_are_classified_without_exposing_details() {
+        for (message, expected) in [
+            (
+                "received TCP response header with unmatched salt",
+                "Shadowsocks response does not match the request salt",
+            ),
+            (
+                "invalid stream type, expecting 0x1, but found 0x0",
+                "Shadowsocks response has an invalid stream type",
+            ),
+            (
+                "header too short, expecting 42 bytes, but found 1 bytes",
+                "Shadowsocks response header is incomplete",
+            ),
+        ] {
+            let error = anyhow::Error::new(io::Error::other(message))
+                .context(TransportStage::ProbeResponse);
+            assert!(health_error_message(&error).ends_with(expected));
+        }
+        let error = anyhow::Error::new(io::Error::from_raw_os_error(libc::ECONNRESET))
+            .context("secret key or private URL")
+            .context(TransportStage::ProbeResponse);
+        let message = health_error_message(&error);
+        assert!(message.contains("cause is unknown"));
+        assert!(!message.contains("secret"));
     }
 }
