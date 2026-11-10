@@ -38,6 +38,8 @@ struct Observations {
     attributed: Vec<AttributedSessionCountersSnapshot>,
     flow_sample: Option<FlowSample>,
     stats_sample: Option<StatsSample>,
+    flows_counted_at: String,
+    stats_counted_at: String,
     stats_lost: Stats,
     dns_business: Option<crate::dns::DnsBusinessCounts>,
     needs_proxy: bool,
@@ -151,28 +153,29 @@ impl GatewayApi {
         } else {
             None
         };
-        let (flow_sample, stats_sample, stats_lost) = if need_flow_map || need_stats {
-            let bpf = self.bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
-            (
-                if need_flow_map {
-                    Some(bpf.bounded_flows(10_000)?)
-                } else {
-                    None
-                },
-                if need_stats {
-                    Some(bpf.bounded_stats(10_000)?)
-                } else {
-                    None
-                },
-                if need_stats {
-                    bpf.stats_lost()?
-                } else {
-                    Stats::default()
-                },
-            )
+        let flows = if need_flow_map {
+            Some(self.telemetry.flows(&self.bpf, snapshot.generation)?)
         } else {
-            (None, None, Stats::default())
+            None
         };
+        let stats = if need_stats {
+            Some(self.telemetry.stats(&self.bpf, snapshot.generation)?)
+        } else {
+            None
+        };
+        let flow_sample = flows.as_ref().map(|sample| sample.value.clone());
+        let stats_sample = stats.as_ref().map(|sample| sample.value.0.clone());
+        let stats_lost = stats
+            .as_ref()
+            .map_or(Stats::default(), |sample| sample.value.1);
+        let flows_counted_at = flows.as_ref().map_or_else(
+            || view.meta.observed_at.clone(),
+            |sample| sample.observed_at.clone(),
+        );
+        let stats_counted_at = stats.as_ref().map_or_else(
+            || view.meta.observed_at.clone(),
+            |sample| sample.observed_at.clone(),
+        );
         let observations = Observations {
             snapshot,
             metadata,
@@ -183,6 +186,8 @@ impl GatewayApi {
             attributed,
             flow_sample,
             stats_sample,
+            flows_counted_at,
+            stats_counted_at,
             stats_lost,
             dns_business,
             needs_proxy,

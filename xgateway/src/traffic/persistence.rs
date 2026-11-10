@@ -157,6 +157,47 @@ pub(super) fn record_with_limits(
         "invalid traffic sample epoch/time"
     );
     let tx = connection.transaction()?;
+    let at = batch.at;
+    let budget = PRUNE_ROWS.max(batch.readings.len() as i64);
+    record_sample(&tx, batch, limits)?;
+    prune_expired(&tx, at)?;
+    enforce_limits(&tx, limits, budget)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Replay samples in their original time buckets with a single durable commit.
+pub(super) fn record_many(
+    connection: &mut Connection,
+    batches: &[Batch],
+    maintain: bool,
+) -> Result<()> {
+    let tx = connection.transaction()?;
+    let limits = Limits::default();
+    for batch in batches {
+        record_sample(&tx, batch.clone(), limits)?;
+    }
+    if maintain && let Some(last) = batches.last() {
+        prune_expired(&tx, last.at)?;
+    }
+    let budget = PRUNE_ROWS.max(
+        batches
+            .iter()
+            .map(|batch| batch.readings.len() as i64)
+            .sum(),
+    );
+    enforce_limits(&tx, limits, budget)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn enforce_limits(tx: &Transaction<'_>, limits: Limits, budget: i64) -> Result<()> {
+    enforce_history_limit(tx, "traffic_minutes", limits.minutes, budget)?;
+    enforce_history_limit(tx, "traffic_hours", limits.hours, budget)?;
+    Ok(())
+}
+
+fn record_sample(tx: &Transaction<'_>, batch: Batch, limits: Limits) -> Result<()> {
     // A daemon epoch is never resumed after another daemon starts. Within the
     // current epoch only a complete capture can prove a source has retired.
     tx.execute(
@@ -193,7 +234,7 @@ pub(super) fn record_with_limits(
         )?;
     }
     let l3 = difference(
-        &tx,
+        tx,
         &batch.epoch,
         "overflow:l3",
         batch.l3_lost.0,
@@ -201,18 +242,17 @@ pub(super) fn record_with_limits(
         batch.at,
     )?;
     let proxy = difference(
-        &tx,
+        tx,
         &batch.epoch,
         "overflow:proxy",
         batch.proxy_lost.0,
         batch.proxy_lost.1,
         batch.at,
     )?;
-    let mut clients = count(&tx, "traffic_clients")?;
-    let mut totals = count(&tx, "traffic_totals")?;
-    let mut checkpoint_count = count(&tx, "traffic_checkpoints")?;
+    let mut clients = count(tx, "traffic_clients")?;
+    let mut totals = count(tx, "traffic_totals")?;
+    let mut checkpoint_count = count(tx, "traffic_checkpoints")?;
     let mut capacity_lost = Totals::default();
-    let history_prune_budget = PRUNE_ROWS.max(batch.readings.len() as i64);
     let minute = batch.at - batch.at % 60;
     for reading in batch.readings {
         let ip = reading
@@ -252,7 +292,7 @@ pub(super) fn record_with_limits(
             checkpoint_count += 1;
         }
         let (up, down) = difference(
-            &tx,
+            tx,
             &batch.epoch,
             &reading.source,
             reading.upload,
@@ -299,9 +339,9 @@ pub(super) fn record_with_limits(
             user_id=excluded.user_id,last_seen=MAX(traffic_clients.last_seen,excluded.last_seen)",
             params![id, reading.lan, ip, reading.mac, reading.user_id, batch.at],
         )?;
-        add(&tx, &id, node, user, Some((minute, false)), up, down)?;
+        add(tx, &id, node, user, Some((minute, false)), up, down)?;
         add(
-            &tx,
+            tx,
             &id,
             node,
             user,
@@ -309,7 +349,7 @@ pub(super) fn record_with_limits(
             up,
             down,
         )?;
-        add(&tx, &id, node, user, None, up, down)?;
+        add(tx, &id, node, user, None, up, down)?;
     }
     let previous:Option<(String,String,String,String)>=tx.query_row(
         "SELECT l3_lost_upload,l3_lost_download,proxy_lost_upload,proxy_lost_download FROM traffic_health WHERE singleton=1",[],
@@ -322,6 +362,11 @@ pub(super) fn record_with_limits(
         params![batch.at,batch.attachments_complete,
             (previous.0.parse::<u128>()?+u128::from(l3.0)+capacity_lost.upload).to_string(),(previous.1.parse::<u128>()?+u128::from(l3.1)+capacity_lost.download).to_string(),
             (previous.2.parse::<u128>()?+u128::from(proxy.0)+capacity_lost.proxy_upload).to_string(),(previous.3.parse::<u128>()?+u128::from(proxy.1)+capacity_lost.proxy_download).to_string()])?;
+    Ok(())
+}
+
+pub(super) fn prune_expired(tx: &Transaction<'_>, at: i64) -> Result<()> {
+    let minute = at - at % 60;
     // Keep minutes for 48 hours and hours for 31 days independently of queries.
     // A backlog drains in bounded batches; lifetime counters are never pruned.
     tx.execute(
@@ -334,9 +379,6 @@ pub(super) fn record_with_limits(
          (SELECT rowid FROM traffic_hours WHERE minute < ?1 ORDER BY minute LIMIT ?2)",
         [minute - minute % 3600 - RETENTION_SECONDS, PRUNE_ROWS],
     )?;
-    enforce_history_limit(&tx, "traffic_minutes", limits.minutes, history_prune_budget)?;
-    enforce_history_limit(&tx, "traffic_hours", limits.hours, history_prune_budget)?;
-    tx.commit()?;
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 //! Durable client and node traffic. L3 and proxy payload are separate measures.
+pub(crate) mod buffer;
 mod persistence;
 mod query;
 #[cfg(test)]
@@ -19,6 +20,8 @@ use std::{
 
 pub const RETENTION_DAYS: i64 = 31;
 pub const SAMPLE_SECONDS: u64 = 5;
+pub const FLUSH_SECONDS: u64 = 30;
+pub const MAINTENANCE_SECONDS: i64 = 300;
 pub const RETENTION_SECONDS: i64 = RETENTION_DAYS * 86_400;
 pub const MINUTE_RETENTION_HOURS: i64 = 48;
 pub const MINUTE_RETENTION_SECONDS: i64 = MINUTE_RETENTION_HOURS * 3600;
@@ -38,7 +41,7 @@ pub struct Reading {
     pub download: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Batch {
     pub epoch: String,
     pub at: i64,
@@ -183,35 +186,55 @@ impl ProxyMeter {
 
 impl Store {
     pub async fn record_traffic(&self, batch: Batch) -> Result<()> {
-        anyhow::ensure!(
-            batch.readings.len() <= 65_536,
-            "traffic sample exceeds reading capacity"
-        );
-        let identity_bytes = batch.readings.iter().fold(0u64, |total, reading| {
-            total.saturating_add(
-                (reading.source.len()
-                    + reading.lan.len()
-                    + reading.ip.len()
-                    + reading.mac.as_ref().map_or(0, String::len)
-                    + reading.node.as_ref().map_or(0, String::len)
-                    + reading.user_id.as_ref().map_or(0, String::len)) as u64,
-            )
-        });
-        let reserve_bytes = (1024 * 1024u64)
-            .saturating_add((batch.readings.len() as u64).saturating_mul(2048))
-            .saturating_add(identity_bytes.saturating_mul(12));
-        self.with_traffic_writer(batch.at, reserve_bytes, move |connection| {
+        buffer::validate(&batch)?;
+        let guard = self.traffic_buffer.clone().lock_owned().await;
+        let guard = self.flush_traffic_locked(guard).await?;
+        let reserve = buffer::reserve(std::slice::from_ref(&batch));
+        self.with_traffic_writer(batch.at, reserve, move |connection| {
+            let _guard = guard;
             persistence::record(connection, batch)
         })
         .await
     }
     pub async fn traffic(&self, query: TrafficQuery) -> Result<Value> {
-        self.with_traffic_reader(move |connection| query::read(connection, &query))
-            .await
+        self.with_traffic_snapshot(move |connection, pending| {
+            query::read(connection, &query, pending)
+        })
+        .await
     }
     pub async fn traffic_metrics(&self, now: i64) -> Result<String> {
-        self.with_traffic_reader(move |connection| query::metrics(connection, now))
-            .await
+        self.with_traffic_snapshot(move |connection, pending| {
+            query::metrics(connection, now, pending)
+        })
+        .await
+    }
+    async fn with_traffic_snapshot<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Connection, &[Batch]) -> Result<T> + Send + 'static,
+    {
+        // File-backed reads wait for the reader connection BEFORE acquiring the
+        // buffer gate. Queued reports must not block sampling or WAL commits.
+        // In-memory fixtures share the writer, so retain the writer lock order.
+        let prelocked = if self.traffic_reader_is_shared() {
+            Some(self.traffic_buffer.clone().lock_owned().await)
+        } else {
+            None
+        };
+        let buffer = self.traffic_buffer.clone();
+        self.with_traffic_reader(move |connection| {
+            let guard = prelocked.unwrap_or_else(|| buffer.blocking_lock_owned());
+            let tx = connection.transaction()?;
+            // Pin the WAL snapshot before releasing the buffer gate. A later
+            // flush can then proceed without being counted twice in this read.
+            tx.query_row("SELECT COUNT(*) FROM traffic_health", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
+            let pending = guard.pending.clone();
+            drop(guard);
+            action(&tx, &pending)
+        })
+        .await
     }
 }
 

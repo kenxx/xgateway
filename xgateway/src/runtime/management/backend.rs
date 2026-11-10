@@ -109,6 +109,7 @@ impl Backend for GatewayApi {
             GatewayMetrics {
                 selector: self.selector.clone(),
                 bpf: self.bpf.clone(),
+                telemetry: self.telemetry.clone(),
                 dns: self.dns.clone(),
                 store: self.store.clone(),
             }

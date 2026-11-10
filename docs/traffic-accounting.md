@@ -20,21 +20,21 @@
 
 ## 持久化
 
-使用现有 `storage.path` SQLite 数据库，每 5 秒采样一次。检查点、分钟/小时历史、永久累计和完整性状态在同一事务里提交；失败保留内存计数重试，重复读取不重复累计。代理计数独立于会话列表保留期，关闭会话的最后字节提交成功后才可回收。
+使用现有 `storage.path` SQLite 数据库，每 5 秒采样一次，在内存中暂存原始时间和累计读数，每 30 秒用一个事务批量提交。每个样本仍按自己的采样时间更新分钟/小时桶，不把整批流量归入提交时刻。检查点、分钟/小时历史、永久累计和完整性状态一起提交；失败保留整批样本和内存计数重试，重复读取不重复累计。代理计数独立于会话列表保留期，关闭会话的最后字节提交成功后才可回收。
 
-分钟明细最多保留 **48 小时 / 120,000 行**，小时汇总最多保留 **31 天 / 50,000 行**，永久累计不随清理归零。小时汇总在每次采样时直接更新，不依赖尚未清理的分钟数据。长范围查询读取小时汇总，保留期内的边界小时读取原始分钟；超出分钟保留期的边界扩展到完整小时，API 返回实际起止时间。容量清理优先删除最旧记录，查询涉及已清理的数据时 `status.history_complete=false`，避免把截断后的总量当成完整历史。过期历史每表每批最多清理 4096 行；行数配额清理预算为 4096 与本批采样条数中的较大值，升级积压逐批消化。
+分钟明细最多保留 **48 小时 / 120,000 行**，小时汇总最多保留 **31 天 / 50,000 行**，永久累计不随清理归零。小时汇总在每次采样时直接更新，不依赖尚未清理的分钟数据。长范围查询读取小时汇总，保留期内的边界小时读取原始分钟；超出分钟保留期的边界扩展到完整小时，API 返回实际起止时间。容量清理优先删除最旧记录，查询涉及已清理的数据时 `status.history_complete=false`，避免把截断后的总量当成完整历史。过期历史清理每 5 分钟执行，每表每次最多清理 4096 行；行数配额仍在每次批量提交时强制检查，清理预算为 4096 与整批采样条数总和中的较大值，升级积压逐批消化。数据库容量压力仍可提前触发清理。
 
 检查点用于避免累计计数重复入账。新 daemon epoch 会清理旧 epoch 检查点；当前 epoch 仅在完整采样确认来源已经退出时清理，暂时无法归属的来源仍保留。检查点最多 65,538 条，达到容量时拒绝本次可选采集，保留累计计数等待重试，不淘汰仍存活来源。
 
-报表和 Prometheus 查询使用独立的只读连接，WAL 模式下不占用 DHCP、管理操作和采样共享的写连接；只读连接内部串行，内存数据库测试使用同一连接。历史查询仍消耗 CPU/磁盘，不能视为无限查询并发。写入是每 5 秒一个批量事务，不按包或连接新增流水。计数以十进制字符串存储/返回，累计用 u128，避免 SQLite 有符号整数和 JavaScript Number 精度损失。
+报表和 Prometheus 查询使用独立的只读连接，将已提交数据库快照与未提交样本的增量合并，保留约 5 秒的数据新鲜度，不为查询强制落盘。查询先固定 WAL 快照并复制有界缓冲区，再释放提交协调锁，避免与后台提交重复计数，也避免长报表占用 DHCP 或采样写连接；只读连接内部串行，内存数据库测试使用同一连接。历史查询仍消耗 CPU/磁盘，不能视为无限查询并发。写入通常是每 30 秒一个批量事务，不按包或连接新增流水。内存缓冲预算为 16 MiB、最多 64 份样本，并限制整批数据库写入预留；接近上限时提前提交，提交失败不继续无限缓存。计数以十进制字符串存储/返回，累计用 u128，避免 SQLite 有符号整数和 JavaScript Number 精度损失。
 
 容量取决于活跃客户端、实际代理节点和用户维度，而非传输字节数。数据库默认目标为 200 MiB，达到 160 MiB 开始清理可选历史，尽量降至 128 MiB；SQLite WAL 检查点和增量回收负责释放 WAL 与空闲页。已有数据库可能需要停机整理才能实际缩小，受保护的运行状态和长期读事务也可能使文件超过目标，因此这不是阻断 DHCP 写入的硬上限。采样写入前预留空间，不足时暂停可选采集并报告过期，累计计数留待重试。
 
 永久客户端身份最多接纳 16,384 个，客户端/节点/用户累计维度最多 65,536 个。已有累计不删除；配额耗尽后的新身份或新维度字节写入持久的 unattributed 计数，同时 `status.attribution_limited=true`、`status.complete=false`，不会悄悄丢弃或重置已有累计。对升级前已经超过配额的库，保留已有记录，停止接纳更多维度。
 
-正常停机等待代理关闭后提交最后采样；强杀、断电、长期数据库写入失败不能保证恢复尚未提交的内存增量。正常采样窗口约 5 秒，写入故障时可能更长。重启使用新采样 epoch，继续已有永久累计；启用前的流量无法补算。
+正常停机等待代理关闭后提交最后采样；强杀、断电、长期数据库写入失败不能保证恢复尚未提交的内存增量。正常未落盘窗口约 30 秒，另有最多一个采样周期的未采集流量；强杀或断电时这些尾部统计可能丢失，写入故障时可能更长。重启使用新采样 epoch，继续已有永久累计；启用前的流量无法补算。
 
-内核最多保存 16,384 个 LAN/IP 条目，代理最多保存 16,384 个同时保留的 IP/节点组合。达到容量时不淘汰已有计数，无法归属的新流量计入 overflow，并通过 API/metrics 报告不完整。持续采集失败时 `status.stale=true`。历史中未采集时段无法与零流量区分，图表零值不能证明链路可用。
+内核最多保存 16,384 个 LAN/IP 条目，代理最多保存 16,384 个同时保留的 IP/节点组合。达到容量时不淘汰已有计数，无法归属的新流量计入 overflow，并通过 API/metrics 报告不完整。最新采样超过 15 秒，或最早未提交样本等待超过 45 秒时，`status.stale=true`，避免持续写入失败被新采样掩盖。历史中未采集时段无法与零流量区分，图表零值不能证明链路可用。
 
 ## API
 
@@ -64,7 +64,9 @@
 
 `direction=upload|download` 均为客户端视角。客户端指标只导出最近 31 天有流量的地址，节点汇总保留全部历史节点，避免随客户端过期减少。
 
-健康 Gauge：`xgateway_traffic_collection_up`、`xgateway_traffic_attribution_complete`、`xgateway_traffic_last_success_timestamp_seconds`、`xgateway_traffic_retention_days`、`xgateway_traffic_minute_retention_hours`、`xgateway_traffic_attribution_capacity_limited`，以及带 `resolution=minute|hour` 标签的 `xgateway_traffic_capacity_pruned_through_timestamp_seconds`。建议每 15 秒抓取；永久累计跨 daemon 重启继续增长。
+API `/stats`、`/groups`、`/flows`、`/rules` 和 Prometheus 共享最长 5 秒的内核流表/规则计数扫描缓存，配置 generation 改变后重新采集；会话控制命令仍直接检查当前状态。`flow_observations.counted_at` 返回真实缓存采样时间。缓存按需更新，不为没有读者的接口持续扫描。
+
+健康 Gauge：`xgateway_traffic_collection_up`、`xgateway_traffic_attribution_complete`、`xgateway_traffic_last_success_timestamp_seconds`、`xgateway_traffic_retention_days`、`xgateway_traffic_minute_retention_hours`、`xgateway_traffic_attribution_capacity_limited`，以及带 `resolution=minute|hour` 标签的 `xgateway_traffic_capacity_pruned_through_timestamp_seconds`。另有 `xgateway_traffic_last_persisted_timestamp_seconds` 和 `xgateway_traffic_pending_samples` 分别标明最近提交的采样时间与待提交样本数量。`last_success` 表示最新采样时间，可能包含尚未落盘的数据。建议每 15 秒抓取；永久累计跨 daemon 重启继续增长，但异常退出可能丢失未提交尾部。
 
 客户端上传速率（bit/s）：
 

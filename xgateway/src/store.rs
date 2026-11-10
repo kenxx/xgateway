@@ -45,6 +45,7 @@ pub struct Store {
     path: Arc<Option<PathBuf>>,
     operations: Arc<AtomicU64>,
     limits: capacity::Limits,
+    pub(crate) traffic_buffer: Arc<tokio::sync::Mutex<crate::traffic::buffer::Buffer>>,
 }
 
 impl Store {
@@ -156,6 +157,7 @@ impl Store {
             path: Arc::new(database_path),
             operations: Arc::new(AtomicU64::new(0)),
             limits: capacity::Limits::default(),
+            traffic_buffer: Default::default(),
         })
     }
 
@@ -229,6 +231,10 @@ impl Store {
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
         Self::on_connection(self.traffic_reader.clone(), action).await
+    }
+
+    pub(crate) fn traffic_reader_is_shared(&self) -> bool {
+        Arc::ptr_eq(&self.connection, &self.traffic_reader)
     }
 
     async fn on_connection<T, F>(connection: Arc<Mutex<Connection>>, action: F) -> Result<T>
