@@ -4,6 +4,7 @@
 No live network setup, privileged BPF attachment, or changes to either revision.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,8 @@ def main():
     parser.add_argument("--workloads", nargs="+", choices=["write", "mixed", "query"],
                         default=["write", "mixed", "query"])
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--reuse-builds", type=Path,
+                        help="reuse matching binaries from a run on the same host/toolchain; trials are always rerun")
     args = parser.parse_args()
     if args.repeats < 1 or any(clients < 1 or clients > 1000 for clients in args.clients):
         parser.error("repeats must be positive and clients must be between 1 and 1000")
@@ -43,6 +46,22 @@ def main():
     data = destination / "data"
     data.mkdir()
     template = (root / "scripts/benchmarks/statistics.rs.in").read_text()
+    harness_digest = hashlib.sha256(template.encode()).hexdigest()
+    reused = {}
+    reuse_metadata = None
+    if args.reuse_builds:
+        args.reuse_builds = args.reuse_builds.resolve()
+        reuse_metadata = json.loads((args.reuse_builds / "metadata.json").read_text())
+        old_digest = reuse_metadata.get("harness_sha256")
+        if old_digest is None:
+            # Early runs predated the digest field. Their candidate commit
+            # contains the exact harness used by this runner.
+            old_template = run(["git", "show", reuse_metadata["revisions"]["candidate"]
+                                + ":scripts/benchmarks/statistics.rs.in"], cwd=root, capture=True).stdout
+            old_digest = hashlib.sha256(old_template.encode()).hexdigest()
+        if (old_digest != harness_digest or reuse_metadata["platform"] != platform.platform()
+                or not reuse_metadata["optimized"] or reuse_metadata["lto"]):
+            raise SystemExit("saved binaries use a different harness, platform or optimization profile")
     env = os.environ.copy()
     # Keep dependency artifacts identical between revisions. LTO is disabled
     # explicitly for both to keep the reusable optimized build practical.
@@ -62,6 +81,15 @@ def main():
         for label, reference in references:
             sha = run(["git", "rev-parse", reference], cwd=root, capture=True).stdout.strip()
             revisions[label] = sha
+            if reuse_metadata and reuse_metadata["revisions"].get(label) == sha:
+                old_binary = args.reuse_builds / f"bench-{label}"
+                binary = destination / f"bench-{label}"
+                shutil.copy2(old_binary, binary)
+                binaries[label] = binary
+                reused[label] = {"source": str(old_binary),
+                                 "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+                print(f"Reusing {label} binary at {sha[:7]}", flush=True)
+                continue
             tree = destination / f"worktree-{label}"
             run(["git", "worktree", "add", "--detach", str(tree), sha], cwd=root)
             worktrees.append(tree)
@@ -92,6 +120,7 @@ def main():
                     "affinity": sorted(os.sched_getaffinity(0)),
                     "pinned_cpu": min(os.sched_getaffinity(0)) if shutil.which("taskset") else None,
                     "optimized": True, "lto": False,
+                    "harness_sha256": harness_digest, "reused_binaries": reused,
                     "data_directory": str(data), "timing": "one logical hour compressed with Tokio paused time"}
         (destination / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         results = []

@@ -177,11 +177,14 @@ impl Store {
         let limits = self.limits;
         let revision = self.traffic_revision.clone();
         Self::on_connection(self.connection.clone(), move |connection| {
+            let changes = connection.total_changes();
             let result = action(connection);
             if maintain && let Err(error) = capacity::maintain(connection, path.as_ref().as_deref(), limits, chrono::Utc::now().timestamp()) {
                 tracing::warn!(%error, "storage maintenance deferred; gateway state remains available");
             }
-            revision.fetch_add(1, Ordering::Release);
+            if connection.total_changes() != changes {
+                revision.fetch_add(1, Ordering::Release);
+            }
             result
         }).await
     }

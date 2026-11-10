@@ -449,6 +449,16 @@ async fn reports_and_metrics_share_a_prepared_overlay_until_the_next_sample() {
         .unwrap()
         .value
         .clone();
+    // Control metadata reads use the same Store helper as actual writes.
+    store
+        .with_connection(|connection| {
+            connection.query_row("SELECT COUNT(*) FROM traffic_clients", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     store.traffic_metrics(AT).await.unwrap();
     let again = snapshot
         .cached
