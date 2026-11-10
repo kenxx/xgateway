@@ -14,6 +14,63 @@ pub(crate) struct Buffer {
     reserve: u64,
     deadline: Option<Instant>,
     maintenance_at: Option<i64>,
+    snapshot: Option<Arc<Snapshot>>,
+}
+
+type Overlay = super::query::pending::Overlay;
+type DatabaseVersion = (i64, u64);
+
+struct CachedOverlay {
+    version: DatabaseVersion,
+    value: Arc<Overlay>,
+}
+
+pub(super) struct Snapshot {
+    batches: Vec<Batch>,
+    cached: Mutex<Option<CachedOverlay>>,
+}
+
+impl Snapshot {
+    pub fn overlay(
+        &self,
+        connection: &rusqlite::Connection,
+        version: Option<DatabaseVersion>,
+    ) -> Result<Arc<Overlay>> {
+        let Some(version) = version else {
+            return Ok(Arc::new(super::query::pending::prepare(
+                connection,
+                &self.batches,
+            )?));
+        };
+        let mut cached = self
+            .cached
+            .lock()
+            .map_err(|_| anyhow::anyhow!("traffic overlay cache poisoned"))?;
+        if let Some(cached) = cached.as_ref()
+            && cached.version == version
+        {
+            return Ok(cached.value.clone());
+        }
+        let value = Arc::new(super::query::pending::prepare(connection, &self.batches)?);
+        *cached = Some(CachedOverlay {
+            version,
+            value: value.clone(),
+        });
+        Ok(value)
+    }
+}
+
+impl Buffer {
+    pub(super) fn snapshot(&mut self) -> Arc<Snapshot> {
+        self.snapshot
+            .get_or_insert_with(|| {
+                Arc::new(Snapshot {
+                    batches: self.pending.clone(),
+                    cached: Mutex::new(None),
+                })
+            })
+            .clone()
+    }
 }
 
 pub(super) fn validate(batch: &Batch) -> Result<usize> {
@@ -110,6 +167,7 @@ impl Store {
             .deadline
             .get_or_insert_with(|| Instant::now() + std::time::Duration::from_secs(FLUSH_SECONDS));
         guard.pending.push(batch);
+        guard.snapshot = None;
         guard.bytes += bytes;
         guard.reserve = guard
             .reserve
@@ -148,6 +206,7 @@ impl Store {
             // Keep ownership through commit and clearing, even if the caller
             // cancels while spawn_blocking is completing the transaction.
             guard.pending.clear();
+            guard.snapshot = None;
             guard.bytes = 0;
             guard.reserve = 0;
             guard.deadline = Some(Instant::now() + std::time::Duration::from_secs(FLUSH_SECONDS));

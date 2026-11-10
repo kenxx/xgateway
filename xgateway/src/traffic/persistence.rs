@@ -78,19 +78,20 @@ fn difference(
     at: i64,
 ) -> Result<(u64, u64)> {
     let previous = tx
-        .query_row(
+        .prepare_cached(
             "SELECT upload,download FROM traffic_checkpoints WHERE epoch=?1 AND source=?2",
-            params![epoch, source],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
+        )?
+        .query_row(params![epoch, source], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .optional()?
         .map(|(u, d)| Ok::<_, anyhow::Error>((u.parse::<u64>()?, d.parse::<u64>()?)))
         .transpose()?;
     let delta = previous.map_or((upload, download), |(u, d)| {
         (upload.wrapping_sub(u), download.wrapping_sub(d))
     });
-    tx.execute("INSERT INTO traffic_checkpoints VALUES (?1,?2,?3,?4,?5)
-        ON CONFLICT(epoch,source) DO UPDATE SET upload=excluded.upload,download=excluded.download,captured_at=excluded.captured_at",
+    tx.prepare_cached("INSERT INTO traffic_checkpoints VALUES (?1,?2,?3,?4,?5)
+        ON CONFLICT(epoch,source) DO UPDATE SET upload=excluded.upload,download=excluded.download,captured_at=excluded.captured_at")?.execute(
         params![epoch,source,upload.to_string(),download.to_string(),at])?;
     Ok(delta)
 }
@@ -105,22 +106,23 @@ fn add(
     down: u64,
 ) -> Result<()> {
     let minute = bucket.map(|(at, _)| at);
-    let (read, write) = if let Some((_, hourly)) = bucket {
-        let table = if hourly {
-            "traffic_hours"
-        } else {
-            "traffic_minutes"
-        };
-        (format!("SELECT upload,download FROM {table} WHERE client_id=?1 AND node=?2 AND user_id=?3 AND minute=?4"),
-         format!("INSERT INTO {table}(client_id,node,user_id,minute,upload,download) VALUES (?1,?2,?3,?4,?5,?6)
-          ON CONFLICT(minute,client_id,node,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download"))
-    } else {
-        ("SELECT upload,download FROM traffic_totals WHERE client_id=?1 AND node=?2 AND user_id=?3 AND ?4 IS NULL".to_owned(),
-         "INSERT INTO traffic_totals(client_id,node,user_id,upload,download) SELECT ?1,?2,?3,?5,?6 WHERE ?4 IS NULL
-          ON CONFLICT(client_id,node,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download".to_owned())
+    let (read, write) = match bucket {
+        Some((_, false)) => (
+            "SELECT upload,download FROM traffic_minutes WHERE client_id=?1 AND node=?2 AND user_id=?3 AND minute=?4",
+            "INSERT INTO traffic_minutes(client_id,node,user_id,minute,upload,download) VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(minute,client_id,node,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download"),
+        Some((_, true)) => (
+            "SELECT upload,download FROM traffic_hours WHERE client_id=?1 AND node=?2 AND user_id=?3 AND minute=?4",
+            "INSERT INTO traffic_hours(client_id,node,user_id,minute,upload,download) VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(minute,client_id,node,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download"),
+        None => (
+            "SELECT upload,download FROM traffic_totals WHERE client_id=?1 AND node=?2 AND user_id=?3 AND ?4 IS NULL",
+            "INSERT INTO traffic_totals(client_id,node,user_id,upload,download) SELECT ?1,?2,?3,?5,?6 WHERE ?4 IS NULL
+             ON CONFLICT(client_id,node,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download"),
     };
     let previous = tx
-        .query_row(&read, params![client, node, user, minute], |r| {
+        .prepare_cached(read)?
+        .query_row(params![client, node, user, minute], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .optional()?;
@@ -129,17 +131,14 @@ fn add(
     } else {
         (0, 0)
     };
-    tx.execute(
-        &write,
-        params![
-            client,
-            node,
-            user,
-            minute,
-            (old_up + u128::from(up)).to_string(),
-            (old_down + u128::from(down)).to_string()
-        ],
-    )?;
+    tx.prepare_cached(write)?.execute(params![
+        client,
+        node,
+        user,
+        minute,
+        (old_up + u128::from(up)).to_string(),
+        (old_down + u128::from(down)).to_string()
+    ])?;
     Ok(())
 }
 
@@ -159,7 +158,7 @@ pub(super) fn record_with_limits(
     let tx = connection.transaction()?;
     let at = batch.at;
     let budget = PRUNE_ROWS.max(batch.readings.len() as i64);
-    record_sample(&tx, batch, limits)?;
+    record_sample(&tx, &batch, limits)?;
     prune_expired(&tx, at)?;
     enforce_limits(&tx, limits, budget)?;
     tx.commit()?;
@@ -175,7 +174,7 @@ pub(super) fn record_many(
     let tx = connection.transaction()?;
     let limits = Limits::default();
     for batch in batches {
-        record_sample(&tx, batch.clone(), limits)?;
+        record_sample(&tx, batch, limits)?;
     }
     if maintain && let Some(last) = batches.last() {
         prune_expired(&tx, last.at)?;
@@ -197,7 +196,7 @@ fn enforce_limits(tx: &Transaction<'_>, limits: Limits, budget: i64) -> Result<(
     Ok(())
 }
 
-fn record_sample(tx: &Transaction<'_>, batch: Batch, limits: Limits) -> Result<()> {
+fn record_sample(tx: &Transaction<'_>, batch: &Batch, limits: Limits) -> Result<()> {
     // A daemon epoch is never resumed after another daemon starts. Within the
     // current epoch only a complete capture can prove a source has retired.
     tx.execute(
@@ -254,7 +253,7 @@ fn record_sample(tx: &Transaction<'_>, batch: Batch, limits: Limits) -> Result<(
     let mut checkpoint_count = count(tx, "traffic_checkpoints")?;
     let mut capacity_lost = Totals::default();
     let minute = batch.at - batch.at % 60;
-    for reading in batch.readings {
+    for reading in &batch.readings {
         let ip = reading
             .ip
             .parse::<std::net::Ipv4Addr>()
@@ -276,11 +275,11 @@ fn record_sample(tx: &Transaction<'_>, batch: Batch, limits: Limits) -> Result<(
         );
         let id = client_id(&reading.lan, &ip);
         let user = reading.user_id.as_deref().unwrap_or("");
-        let checkpoint_exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM traffic_checkpoints WHERE epoch=?1 AND source=?2)",
-            params![batch.epoch, reading.source],
-            |row| row.get(0),
-        )?;
+        let checkpoint_exists: bool = tx
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM traffic_checkpoints WHERE epoch=?1 AND source=?2)",
+            )?
+            .query_row(params![batch.epoch, reading.source], |row| row.get(0))?;
         if !checkpoint_exists {
             // Never evict a live cumulative checkpoint: doing so would count
             // its lifetime bytes again. Optional collection fails explicitly
@@ -303,13 +302,11 @@ fn record_sample(tx: &Transaction<'_>, batch: Batch, limits: Limits) -> Result<(
             continue;
         }
         let node = reading.node.as_deref().unwrap_or("");
-        let client_exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM traffic_clients WHERE client_id=?1)",
-            [&id],
-            |row| row.get(0),
-        )?;
-        let total_exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM traffic_totals WHERE client_id=?1 AND node=?2 AND user_id=?3)",
+        let client_exists: bool = tx
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM traffic_clients WHERE client_id=?1)")?
+            .query_row([&id], |row| row.get(0))?;
+        let total_exists: bool = tx.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM traffic_totals WHERE client_id=?1 AND node=?2 AND user_id=?3)")?.query_row(
             params![id, node, user], |row| row.get(0),
         )?;
         if (!client_exists && clients >= limits.clients)
@@ -333,12 +330,19 @@ fn record_sample(tx: &Transaction<'_>, batch: Batch, limits: Limits) -> Result<(
         }
         clients += i64::from(!client_exists);
         totals += i64::from(!total_exists);
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO traffic_clients VALUES (?1,?2,?3,?4,?5,?6,?6)
             ON CONFLICT(client_id) DO UPDATE SET mac=COALESCE(excluded.mac,traffic_clients.mac),
             user_id=excluded.user_id,last_seen=MAX(traffic_clients.last_seen,excluded.last_seen)",
-            params![id, reading.lan, ip, reading.mac, reading.user_id, batch.at],
-        )?;
+        )?
+        .execute(params![
+            id,
+            reading.lan,
+            ip,
+            reading.mac,
+            reading.user_id,
+            batch.at
+        ])?;
         add(tx, &id, node, user, Some((minute, false)), up, down)?;
         add(
             tx,

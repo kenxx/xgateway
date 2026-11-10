@@ -84,12 +84,14 @@ pub fn client_id(lan: &str, ip: &str) -> String {
     hash.update(lan.as_bytes());
     hash.update([0]);
     hash.update(ip.as_bytes());
-    let digest: String = hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("cip_{digest}")
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut id = String::with_capacity(68);
+    id.push_str("cip_");
+    for byte in hash.finalize() {
+        id.push(HEX[(byte >> 4) as usize] as char);
+        id.push(HEX[(byte & 15) as usize] as char);
+    }
+    id
 }
 
 #[derive(Default)]
@@ -211,7 +213,7 @@ impl Store {
     async fn with_traffic_snapshot<T, F>(&self, action: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&rusqlite::Connection, &[Batch]) -> Result<T> + Send + 'static,
+        F: FnOnce(&rusqlite::Connection, &query::pending::Overlay) -> Result<T> + Send + 'static,
     {
         // File-backed reads wait for the reader connection BEFORE acquiring the
         // buffer gate. Queued reports must not block sampling or WAL commits.
@@ -222,17 +224,29 @@ impl Store {
             None
         };
         let buffer = self.traffic_buffer.clone();
+        let store = self.clone();
         self.with_traffic_reader(move |connection| {
-            let guard = prelocked.unwrap_or_else(|| buffer.blocking_lock_owned());
+            let mut guard = prelocked.unwrap_or_else(|| buffer.blocking_lock_owned());
+            // Read versions BEFORE pinning a WAL snapshot. A concurrent commit
+            // may force a cache miss, but can never label an old plan as new.
+            let database_version: i64 =
+                connection.pragma_query_value(None, "data_version", |row| row.get(0))?;
+            let version = (database_version, store.traffic_write_revision());
             let tx = connection.transaction()?;
             // Pin the WAL snapshot before releasing the buffer gate. A later
             // flush can then proceed without being counted twice in this read.
             tx.query_row("SELECT COUNT(*) FROM traffic_health", [], |row| {
                 row.get::<_, i64>(0)
             })?;
-            let pending = guard.pending.clone();
+            let pinned_version: i64 =
+                tx.pragma_query_value(None, "data_version", |row| row.get(0))?;
+            let pinned_version = (pinned_version, store.traffic_write_revision());
+            // A writer racing snapshot acquisition makes this plan one-shot.
+            let version = (version == pinned_version).then_some(version);
+            let snapshot = guard.snapshot();
             drop(guard);
-            action(&tx, &pending)
+            let overlay = snapshot.overlay(&tx, version)?;
+            action(&tx, &overlay)
         })
         .await
     }

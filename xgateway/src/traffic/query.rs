@@ -1,4 +1,4 @@
-mod pending;
+pub(super) mod pending;
 use super::*;
 use crate::api::views::ViewError;
 use anyhow::Result;
@@ -259,16 +259,18 @@ fn history_complete(status: &Value, q: &TrafficQuery) -> bool {
         && (last_hour >= q.to || q.from.max(last_hour) > minute)
 }
 
-pub(super) fn read(connection: &Connection, q: &TrafficQuery, batches: &[Batch]) -> Result<Value> {
+pub(super) fn read(
+    connection: &Connection,
+    q: &TrafficQuery,
+    overlay: &pending::Overlay,
+) -> Result<Value> {
     let tx = connection;
     let mut aggregated = aggregate(tx, q, true)?;
     let mut status = health(tx, chrono::Utc::now().timestamp())?;
-    pending::apply(
-        tx,
+    overlay.apply(
         q,
         &mut aggregated,
         &mut status,
-        batches,
         true,
         chrono::Utc::now().timestamp(),
     )?;
@@ -336,14 +338,18 @@ pub(super) fn read(connection: &Connection, q: &TrafficQuery, batches: &[Batch])
     )
 }
 
-pub(super) fn metrics(connection: &Connection, now: i64, batches: &[Batch]) -> Result<String> {
+pub(super) fn metrics(
+    connection: &Connection,
+    now: i64,
+    overlay: &pending::Overlay,
+) -> Result<String> {
     use crate::metrics::sample;
     let tx = connection;
     let q = TrafficQuery::parse(&BTreeMap::new(), now).map_err(|e| anyhow::anyhow!(e.message))?;
     let mut aggregated = aggregate(tx, &q, false)?;
     let mut status = health(tx, now)?;
     let persisted_at = status["last_collected_at"].as_i64().unwrap_or(0);
-    pending::apply(tx, &q, &mut aggregated, &mut status, batches, false, now)?;
+    overlay.apply(&q, &mut aggregated, &mut status, false, now)?;
     let mut text = String::new();
     for (name, help) in [
         (
@@ -428,7 +434,7 @@ pub(super) fn metrics(connection: &Connection, now: i64, batches: &[Batch]) -> R
         &mut text,
         "xgateway_traffic_pending_samples",
         &[],
-        batches.len(),
+        overlay.samples,
     );
     text.push_str("# TYPE xgateway_traffic_unattributed_bytes_total counter\n");
     for (measure, direction, field) in [

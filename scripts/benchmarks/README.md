@@ -8,6 +8,10 @@ python3 scripts/benchmark-statistics.py --baseline origin/main --candidate HEAD 
 ```
 
 The candidate must include `Store::sample_traffic` and `Store::flush_traffic`.
+Pass `--previous <commit>` to include an earlier buffered implementation in
+the same trial matrix. Three-way runs rotate the order so each version runs
+first once per three repetitions. The previous revision must also expose the
+two buffered methods. Raw results record all three exact commit IDs.
 The baseline uses `Store::record_traffic`. The harness changes no production
 files in the current checkout: it instruments disposable, detached worktrees,
 copies their optimized test binaries, and removes those worktrees afterward.

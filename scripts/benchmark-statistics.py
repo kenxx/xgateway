@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", default="origin/main")
     parser.add_argument("--candidate", default="HEAD")
+    parser.add_argument("--previous", help="optional earlier buffered implementation for a three-way comparison")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--clients", type=int, nargs="+", default=[1, 32, 256])
     parser.add_argument("--workloads", nargs="+", choices=["write", "mixed", "query"],
@@ -54,14 +55,18 @@ def main():
     binaries = {}
     worktrees = []
     try:
-        for label, reference in [("main", args.baseline), ("candidate", args.candidate)]:
+        references = [("main", args.baseline)]
+        if args.previous:
+            references.append(("previous", args.previous))
+        references.append(("candidate", args.candidate))
+        for label, reference in references:
             sha = run(["git", "rev-parse", reference], cwd=root, capture=True).stdout.strip()
             revisions[label] = sha
             tree = destination / f"worktree-{label}"
             run(["git", "worktree", "add", "--detach", str(tree), sha], cwd=root)
             worktrees.append(tree)
-            collect = "store.sample_traffic(sample).await.unwrap();" if label == "candidate" else "store.record_traffic(sample).await.unwrap();"
-            flush = "store.flush_traffic().await.unwrap();" if label == "candidate" else "let _ = store;"
+            collect = "store.record_traffic(sample).await.unwrap();" if label == "main" else "store.sample_traffic(sample).await.unwrap();"
+            flush = "let _ = store;" if label == "main" else "store.flush_traffic().await.unwrap();"
             harness = tree / "xgateway/src/traffic/statistics_benchmark.rs"
             harness.write_text(template.replace("@COLLECT@", collect).replace("@FLUSH@", flush))
             with (tree / "xgateway/src/traffic.rs").open("a") as source:
@@ -92,7 +97,12 @@ def main():
         results = []
         for repeat in range(args.repeats):
             # Alternate order to reduce systematic warm-cache/order bias.
-            order = ["main", "candidate"] if repeat % 2 == 0 else ["candidate", "main"]
+            labels = list(binaries)
+            if len(labels) == 2:
+                order = labels if repeat % 2 == 0 else list(reversed(labels))
+            else:
+                offset = repeat % len(labels)
+                order = labels[offset:] + labels[:offset]
             for clients in args.clients:
                 for workload in args.workloads:
                     for label in order:

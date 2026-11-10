@@ -431,3 +431,166 @@ async fn queued_reports_do_not_block_sampling_or_commits() {
         "150"
     );
 }
+
+#[tokio::test]
+async fn reports_and_metrics_share_a_prepared_overlay_until_the_next_sample() {
+    let store = Store::open(":memory:").await.unwrap();
+    store
+        .sample_traffic(batch(AT, vec![reading("l3", None, 10, 20)]))
+        .await
+        .unwrap();
+    store.traffic(query(&[])).await.unwrap();
+    let snapshot = store.traffic_buffer.lock().await.snapshot();
+    let first = snapshot
+        .cached
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .value
+        .clone();
+    store.traffic_metrics(AT).await.unwrap();
+    let again = snapshot
+        .cached
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .value
+        .clone();
+    assert!(Arc::ptr_eq(&first, &again));
+    store
+        .sample_traffic(batch(AT + 5, vec![reading("l3", None, 30, 50)]))
+        .await
+        .unwrap();
+    let next = store.traffic_buffer.lock().await.snapshot();
+    assert!(!Arc::ptr_eq(&snapshot, &next));
+    let before = store.traffic(query(&[])).await.unwrap();
+    assert_eq!(before["lifetime"]["upload_bytes"], "30");
+    store.flush_traffic().await.unwrap();
+    assert_eq!(before, store.traffic(query(&[])).await.unwrap());
+}
+
+#[tokio::test]
+async fn prepared_overlay_observes_database_changes_with_no_new_sample() {
+    let directory = tempfile::tempdir().unwrap();
+    for path in [
+        std::path::PathBuf::from(":memory:"),
+        directory.path().join("traffic.db"),
+    ] {
+        let store = Store::open(&path).await.unwrap();
+        let mut initial = reading("l3", None, 10, 0);
+        initial.mac = Some("initial".into());
+        store
+            .record_traffic(batch(AT, vec![initial]))
+            .await
+            .unwrap();
+        store
+            .sample_traffic(batch(AT + 5, vec![reading("l3", None, 30, 0)]))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.traffic(query(&[])).await.unwrap()["clients"][0]["mac"],
+            "initial"
+        );
+        if path == std::path::Path::new(":memory:") {
+            store
+                .with_connection(|connection| {
+                    connection.execute("UPDATE traffic_clients SET mac='changed'", [])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        } else {
+            // An external SQLite connection does not bump Store's revision.
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute("UPDATE traffic_clients SET mac='changed'", [])
+                .unwrap();
+        }
+        let before = store.traffic(query(&[])).await.unwrap();
+        assert_eq!(before["clients"][0]["mac"], "changed");
+        assert_eq!(before["lifetime"]["upload_bytes"], "30");
+        store.flush_traffic().await.unwrap();
+        assert_eq!(before, store.traffic(query(&[])).await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn coalesced_overlay_preserves_minute_user_attribution_and_multiple_wraps() {
+    let store = Store::open(":memory:").await.unwrap();
+    for (at, user, upload) in [
+        (AT + 55, "alice", u64::MAX),
+        (AT + 65, "bob", 0),
+        (AT + 75, "alice", u64::MAX),
+    ] {
+        let mut value = reading("proxy", Some("node-a"), upload, 0);
+        value.user_id = Some(user.into());
+        store.sample_traffic(batch(at, vec![value])).await.unwrap();
+    }
+    let mut reports = Vec::new();
+    for filter in [&[][..], &[("user_id", "alice")], &[("user_id", "bob")]] {
+        let q = query(filter);
+        reports.push((q.clone(), store.traffic(q).await.unwrap()));
+    }
+    assert_eq!(
+        reports[0].1["lifetime"]["proxy_upload_bytes"],
+        (u128::from(u64::MAX) * 2 + 1).to_string()
+    );
+    assert_eq!(reports[2].1["lifetime"]["proxy_upload_bytes"], "1");
+    store.flush_traffic().await.unwrap();
+    for (q, before) in reports {
+        assert_eq!(before, store.traffic(q).await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn cached_overlay_and_database_snapshot_remain_consistent_during_external_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("traffic.db");
+    let store = Store::open(&path).await.unwrap();
+    store
+        .record_traffic(batch(AT, vec![reading("l3", None, 1, 0)]))
+        .await
+        .unwrap();
+    store
+        .sample_traffic(batch(AT + 5, vec![reading("l3", None, 10_000, 0)]))
+        .await
+        .unwrap();
+    store.traffic(query(&[])).await.unwrap();
+    let writer = tokio::task::spawn_blocking(move || {
+        let mut connection = rusqlite::Connection::open(path).unwrap();
+        connection.busy_timeout(Duration::from_secs(5)).unwrap();
+        for upload in 2..=200 {
+            let tx = connection.transaction().unwrap();
+            tx.execute(
+                "UPDATE traffic_checkpoints SET upload=?1 WHERE source='l3'",
+                [upload.to_string()],
+            )
+            .unwrap();
+            tx.execute("UPDATE traffic_totals SET upload=?1", [upload.to_string()])
+                .unwrap();
+            tx.commit().unwrap();
+        }
+    });
+    for _ in 0..200 {
+        assert_eq!(
+            store.traffic(query(&[])).await.unwrap()["lifetime"]["upload_bytes"],
+            "10000"
+        );
+    }
+    writer.await.unwrap();
+    store.flush_traffic().await.unwrap();
+    assert_eq!(
+        store.traffic(query(&[])).await.unwrap()["lifetime"]["upload_bytes"],
+        "10000"
+    );
+}
+
+#[test]
+fn client_identity_encoding_preserves_existing_database_keys() {
+    assert_eq!(
+        client_id("office", "10.0.0.2"),
+        "cip_af303bfa448346d34a7a5f9b9f5358a23b6b0e0c3f9647dfc5cf39f34413ccfa"
+    );
+}
