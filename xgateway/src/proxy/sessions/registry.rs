@@ -45,7 +45,7 @@ impl SessionRegistry {
             attributed_counters: Mutex::default(),
             named_counters: Mutex::default(),
             name_overflow: Arc::default(),
-            counters: Counters::default(),
+            counters: Arc::default(),
         })
     }
 
@@ -351,6 +351,7 @@ impl SessionRegistry {
             last_ms: AtomicU64::new(now),
             upload: AtomicU64::new(0),
             download: AtomicU64::new(0),
+            global_counters: self.counters.clone(),
             attributed_counters,
             named_counters,
             traffic_counters,
