@@ -13,6 +13,7 @@ import shutil
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--image', default='xgateway-baseline:20261111')
+p.add_argument('--source-commit', help='Commit of the frozen daemon/BPF pair, recorded separately from this harness checkout')
 p.add_argument('runner_args', nargs=argparse.REMAINDER)
 a = p.parse_args()
 repo = Path(__file__).resolve().parent.parent
@@ -22,7 +23,9 @@ if (out / 'trials.jsonl').exists():
 out.mkdir(parents=True, exist_ok=True)
 env = {k: v for k, v in os.environ.items() if k not in ('DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH')}
 docker = ['docker', '--host=unix:///var/run/docker.sock']
-meta = {'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip(),
+checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+source = subprocess.check_output(['git', 'rev-parse', a.source_commit or 'HEAD'], cwd=repo, text=True).strip()
+meta = {'commit': source, 'checkout_commit': checkout,
         'git_status': subprocess.check_output(['git', 'status', '--short'], cwd=repo, text=True),
         'image': json.loads(subprocess.check_output(docker + ['image', 'inspect', a.image], env=env))[0]['Id'],
         'cpu_max': Path('/sys/fs/cgroup/cpu.max').read_text().strip(),

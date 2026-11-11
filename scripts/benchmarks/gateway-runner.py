@@ -16,6 +16,8 @@ import tempfile
 
 P = argparse.ArgumentParser()
 P.add_argument('--output', default='/results')
+P.add_argument('--daemon', default='/repo/target/release/xgatewayd')
+P.add_argument('--bpf-object', default='/repo/target/bpfel-unknown-none/release/xgateway-ebpf')
 P.add_argument('--seconds', type=int, default=10)
 P.add_argument('--repeats', type=int, default=3)
 P.add_argument('--idle', type=int, default=35)
@@ -200,7 +202,7 @@ def main():
         os.environ['PATH'] = str(shim) + ':' + os.environ['PATH']
     meta = {'kernel': run('uname', '-a').strip(), 'cpuinfo': Path('/proc/cpuinfo').read_text(),
         'iperf_version': run('iperf3', '--version'), 'ssserver_version': run('/repo/target/gateway-baseline-tools/ssserver', '--version'),
-        'arguments': vars(A), 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in ['/repo/target/release/xgatewayd', '/repo/target/bpfel-unknown-none/release/xgateway-ebpf', '/repo/target/gateway-baseline-tools/ssserver']},
+        'arguments': vars(A), 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, '/repo/target/gateway-baseline-tools/ssserver']},
         'offloads': {i: run('ethtool', '-k', i, ns='g') for i in ['xg-lan', 'xg-wan']},
         'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': '0,1', 'client': '2', 'ss_and_iperf_server': '3'}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
     (OUT / 'environment.json').write_text(json.dumps(meta, indent=2))
@@ -229,7 +231,7 @@ def main():
                     time.sleep(1)
                     if ss.poll() is not None:
                         raise RuntimeError((directory / 'ss.log').read_text())
-                daemon = start(['/repo/target/release/xgatewayd', '-c', str(path), '--bpf-object', '/repo/target/bpfel-unknown-none/release/xgateway-ebpf'], 'g', '0,1', directory / 'daemon.log')
+                daemon = start([A.daemon, '-c', str(path), '--bpf-object', A.bpf_object], 'g', '0,1', directory / 'daemon.log')
                 deadline = time.monotonic() + 90
                 while True:
                     if daemon.poll() is not None:
