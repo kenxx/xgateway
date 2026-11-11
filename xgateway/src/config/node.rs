@@ -116,13 +116,22 @@ mod tests {
     #[ignore = "CPU microbenchmark; run alone with --nocapture"]
     fn benchmark_node_preparation() {
         use std::{hint::black_box, time::Instant};
-        for method in ["2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"] {
+        for method in [
+            "2022-blake3-aes-128-gcm",
+            "2022-blake3-aes-256-gcm",
+            "2022-blake3-chacha20-poly1305",
+        ] {
             let mut node = node();
             node.method = method.into();
-            node.password = BASE64_STANDARD.encode(vec![7; if method.contains("128") {16} else {32}]);
+            node.password =
+                BASE64_STANDARD.encode(vec![7; if method.contains("128") { 16 } else { 32 }]);
             let first = node.prepared_server().unwrap();
             for round in 0..3 {
-                for prepared in if round % 2 == 0 { [false, true] } else { [true, false] } {
+                for prepared in if round % 2 == 0 {
+                    [false, true]
+                } else {
+                    [true, false]
+                } {
                     let started = Instant::now();
                     for _ in 0..100_000 {
                         if prepared {
@@ -132,17 +141,21 @@ mod tests {
                             // Original per-connection work at e77d941.
                             let node = black_box(&node);
                             assert_eq!(node.node_type, "ss2022");
-                            let method: shadowsocks::crypto::CipherKind = node.method.parse().unwrap();
+                            let method: shadowsocks::crypto::CipherKind =
+                                node.method.parse().unwrap();
                             assert!(method.is_aead_2022());
                             let address: ServerAddr = node.address.parse().unwrap();
-                            let config = ServerConfig::new(address, node.password.clone(), method).unwrap();
+                            let config =
+                                ServerConfig::new(address, node.password.clone(), method).unwrap();
                             assert_eq!(black_box(config.key()), first.key());
                         }
                     }
-                    println!("{{\"method\":\"{method}\",\"prepared\":{prepared},\"round\":{round},\"calls\":100000,\"wall_ns\":{}}}", started.elapsed().as_nanos());
+                    println!(
+                        "{{\"method\":\"{method}\",\"prepared\":{prepared},\"round\":{round},\"calls\":100000,\"wall_ns\":{}}}",
+                        started.elapsed().as_nanos()
+                    );
                 }
             }
         }
     }
-
 }

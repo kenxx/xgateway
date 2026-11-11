@@ -19,7 +19,7 @@ impl BufferBudget {
         }
         if self
             .0
-            .fetch_update(Relaxed, Relaxed, |n| (n < LARGE_LIMIT).then_some(n + 1))
+            .try_update(Relaxed, Relaxed, |n| (n < LARGE_LIMIT).then_some(n + 1))
             .is_ok()
         {
             (requested, Some(Permit(self)))
