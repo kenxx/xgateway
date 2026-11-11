@@ -4,6 +4,7 @@ mod client;
 mod counter_history;
 mod diagnostics;
 mod sessions;
+mod tcp_copy;
 mod traffic;
 mod transparent;
 mod transport;
@@ -36,7 +37,6 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::copy_bidirectional,
     net::TcpListener,
     sync::{mpsc, watch},
     task::JoinSet,
@@ -363,7 +363,7 @@ where
     let closing = handle.clone();
     let mut upstream = CountingStream::with_session(upstream, traffic, handle, selected);
     // Downstream application failures do not make a shared node unhealthy.
-    let result = copy_bidirectional(&mut stream, &mut upstream).await;
+    let result = tcp_copy::relay(&mut stream, &mut upstream).await;
     closing.begin_closing();
     let _ = socket2::SockRef::from(&stream).set_linger(None);
     result.map(|_| ()).map_err(Into::into)

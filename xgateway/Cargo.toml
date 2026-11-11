@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "xgatewayctl"
 path = "src/bin/xgatewayctl.rs"
 
+[features]
+# Test binaries only: production releases ignore the benchmark environment.
+benchmark-tcp = []
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
