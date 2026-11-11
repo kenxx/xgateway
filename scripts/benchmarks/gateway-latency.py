@@ -11,6 +11,12 @@ p.add_argument('role', choices=['server', 'client'])
 p.add_argument('--count', type=int, default=500)
 a = p.parse_args()
 MESSAGE = bytes(range(64))
+TARGET = ("10.99.0.2", 5202)
+MAX_WORKLOAD_SECONDS = 60
+
+
+class EchoClosed(ConnectionError):
+    pass
 
 
 async def echo(reader, writer):
@@ -36,7 +42,7 @@ def exchange(sock):
     while len(reply) < len(MESSAGE):
         data = sock.recv(len(MESSAGE) - len(reply))
         if not data:
-            raise RuntimeError('truncated echo')
+            raise EchoClosed('truncated echo')
         reply.extend(data)
     if reply != MESSAGE:
         raise RuntimeError('echo payload mismatch')
@@ -44,36 +50,62 @@ def exchange(sock):
 
 def distribution(values):
     values = sorted(values)
+    if not values:
+        return {f'p{n}_ms': None for n in [50, 95, 99]}
     return {f'p{n}_ms': values[min(len(values) - 1, (len(values) * n + 99) // 100 - 1)] for n in [50, 95, 99]}
 
 
 def client():
     result = {}
     for workload in ['fresh', 'persistent']:
-        values = []
+        values, errors, setup_errors = [], {}, {}
         sock = None
+        attempts = 0
         started = time.perf_counter()
+        deadline = started + MAX_WORKLOAD_SECONDS
+        setup_ok = True
         try:
             if workload == 'persistent':
-                sock = socket.create_connection(('10.99.0.2', 5202), timeout=5)
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                for _ in range(20):
-                    exchange(sock)
-            for _ in range(a.count):
-                t = time.perf_counter()
-                if workload == 'fresh':
-                    sock = socket.create_connection(('10.99.0.2', 5202), timeout=5)
+                try:
+                    sock = socket.create_connection(TARGET, timeout=5)
                     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                exchange(sock)
-                if workload == 'fresh':
-                    sock.close()
-                    sock = None
-                values.append((time.perf_counter() - t) * 1000)
+                    for _ in range(20):
+                        exchange(sock)
+                except OSError as error:
+                    setup_errors[type(error).__name__] = 1
+                    setup_ok = False
+            if setup_ok:
+                for _ in range(a.count):
+                    if time.perf_counter() >= deadline:
+                        break
+                    attempts += 1
+                    t = time.perf_counter()
+                    try:
+                        if workload == 'fresh':
+                            sock = socket.create_connection(TARGET, timeout=5)
+                            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        exchange(sock)
+                    except OSError as error:
+                        name = type(error).__name__
+                        errors[name] = errors.get(name, 0) + 1
+                        if workload == 'persistent':
+                            break  # Preserve one persistent connection; never silently reconnect.
+                    else:
+                        values.append((time.perf_counter() - t) * 1000)
+                    finally:
+                        if workload == 'fresh' and sock:
+                            sock.close()
+                            sock = None
         finally:
             if sock:
                 sock.close()
         elapsed = time.perf_counter() - started
-        result[workload] = {'count': len(values), 'elapsed_seconds': elapsed, 'requests_per_second': len(values) / elapsed, **distribution(values)}
+        result[workload] = {'count': len(values), 'target_count': a.count,
+            'attempts': attempts, 'failures': sum(errors.values()), 'errors': errors,
+            'setup_errors': setup_errors, 'skipped': a.count - attempts,
+            'success_fraction': len(values) / a.count if a.count else 0,
+            'elapsed_seconds': elapsed, 'requests_per_second': len(values) / elapsed,
+            **distribution(values)}
     print(json.dumps(result))
 
 

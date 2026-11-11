@@ -14,7 +14,9 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--rounds', type=int, default=2)
 p.add_argument('--seconds', type=int, default=5)
-p.add_argument('--steady-seconds', type=int, default=30)
+p.add_argument('--steady-seconds', type=int, default=60)
+p.add_argument('--focus-uplink', action='store_true', help='Compare rounds12/final AES256 and ChaCha single uploads; no steady phase')
+p.add_argument('--only-steady', action='store_true', help='Skip saturation rounds; cover at least one 30-second statistics flush')
 a = p.parse_args()
 repo = Path(__file__).resolve().parent.parent
 out = a.output.resolve()
@@ -25,11 +27,13 @@ variants = {
     'rounds12': ('target/udp-ebpf-comparison/candidate', '65ca5fb'),
     'final': ('target/rounds-three-four/final', final),
 }
+if a.focus_uplink:
+    variants.pop('main')
 manifest = {}
 for name, (directory, ref) in variants.items():
     manifest[name] = {'commit': subprocess.check_output(['git', 'rev-parse', ref], cwd=repo, text=True).strip(),
         'hashes': {filename: hashlib.sha256((repo / directory / filename).read_bytes()).hexdigest() for filename in ['xgatewayd', 'xgateway-ebpf']}}
-(out / 'manifest.json').write_text(json.dumps({'variants': manifest, 'seconds': a.seconds, 'rounds': a.rounds, 'steady_seconds': a.steady_seconds}, indent=2))
+(out / 'manifest.json').write_text(json.dumps({'variants': manifest, 'seconds': a.seconds, 'rounds': 0 if a.only_steady else a.rounds, 'steady_seconds': a.steady_seconds}, indent=2))
 
 def trial(name, label, args):
     directory, _ = variants[name]
@@ -41,12 +45,13 @@ def trial(name, label, args):
     with (out / (label + '.log')).open('w') as log:
         subprocess.run(command, cwd=repo, stdout=log, stderr=subprocess.STDOUT, check=True)
 
-for round_index in range(a.rounds):
+for round_index in range(0 if a.only_steady else a.rounds):
     order = list(variants) if round_index % 2 == 0 else list(reversed(variants))
     for name in order:
-        trial(name, f'r{round_index + 1}-{name}', ['--seconds', str(a.seconds), '--repeats', '1', '--idle', '0', '--settle', '0',
+        workload = ['--modes', 'aes256', 'chacha20', '--cases', 'tcp-up-1'] if a.focus_uplink else [
             '--modes', 'direct', 'aes128', 'aes256', 'chacha20', '--cases',
-            'tcp-up-1', 'tcp-down-1', 'tcp-up-8', 'udp-up-1200', 'udp-up-64'])
-for name in variants:
+            'tcp-up-1', 'tcp-down-1', 'tcp-up-8', 'udp-up-1200', 'udp-up-64']
+        trial(name, f'r{round_index + 1}-{name}', ['--seconds', str(a.seconds), '--repeats', '1', '--idle', '0', '--settle', '0'] + workload)
+for name in ([] if a.focus_uplink else variants):
     trial(name, f'steady-{name}', ['--seconds', str(a.steady_seconds), '--repeats', '1', '--idle', '10', '--settle', '5', '--latency',
         '--modes', 'direct', 'aes128', '--cases', 'tcp-down-20mbps'])

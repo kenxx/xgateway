@@ -27,7 +27,7 @@ if old not in example:
     raise RuntimeError('benchmark imports changed; update candidate wrapper explicitly')
 sources = {
     'main': (repo / 'xgateway/src/rules/compile.rs').read_bytes(),
-    'arena': subprocess.check_output(['git', 'show', '79b177f:xgateway/src/rules/compile.rs'], cwd=repo),
+    'arena': (repo / 'scripts/benchmarks/candidates/ip-trie-arena.rs').read_bytes(),
     'compressed': (repo / 'scripts/benchmarks/candidates/ip-trie-compressed.rs').read_bytes(),
 }
 manifest = {'compiler': subprocess.check_output([a.rustc, '--version'], text=True).strip(),
