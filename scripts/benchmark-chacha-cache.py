@@ -42,7 +42,7 @@ for round_index in range(a.rounds):
             command = [sys.executable, str(repo / 'scripts/benchmark-gateway.py'),
                 '--output', str(out / label), '--source-commit', commit, '--',
                 '--daemon', '/repo/' + daemon, '--bpf-object', '/repo/' + bpf,
-                '--ss-server', '/repo/' + servers[server], '--without-flowtable',
+                '--ss-server', '/repo/' + servers[server], '--ss-single-threaded-implicit', '--without-flowtable',
                 '--seconds', str(a.seconds), '--repeats', '1', '--idle', '0', '--settle', '0',
                 '--udp-small-rate', rate, '--udp-large-rate', rate,
                 '--modes', 'chacha20', 'aes128', '--cases',

@@ -17,6 +17,7 @@ import tempfile
 P = argparse.ArgumentParser()
 P.add_argument('--output', default='/results')
 P.add_argument('--daemon', default='/repo/target/release/xgatewayd')
+P.add_argument('--ss-single-threaded-implicit', action='store_true', help='Server compiled without multi-threaded feature; omit unsupported CLI option')
 P.add_argument('--ss-server', default='/repo/target/gateway-baseline-tools/ssserver')
 P.add_argument('--udp-large-rate', default='100M')
 P.add_argument('--gateway-cpus', default='0,1')
@@ -239,7 +240,7 @@ def main():
             else:
                 path = config(mode, directory)
                 if mode in METHODS:
-                    ss = start([A.ss_server, '-c', str(directory / 'ss.json'), '--single-threaded'], 'u', '3', directory / 'ss.log')
+                    ss = start([A.ss_server, '-c', str(directory / 'ss.json')] + ([] if A.ss_single_threaded_implicit else ['--single-threaded']), 'u', '3', directory / 'ss.log')
                     time.sleep(1)
                     if ss.poll() is not None:
                         raise RuntimeError((directory / 'ss.log').read_text())
