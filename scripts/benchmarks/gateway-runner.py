@@ -17,6 +17,8 @@ import tempfile
 P = argparse.ArgumentParser()
 P.add_argument('--output', default='/results')
 P.add_argument('--daemon', default='/repo/target/release/xgatewayd')
+P.add_argument('--ss-server', default='/repo/target/gateway-baseline-tools/ssserver')
+P.add_argument('--udp-large-rate', default='100M')
 P.add_argument('--gateway-cpus', default='0,1')
 P.add_argument('--bpf-object', default='/repo/target/bpfel-unknown-none/release/xgateway-ebpf')
 P.add_argument('--seconds', type=int, default=10)
@@ -24,7 +26,7 @@ P.add_argument('--repeats', type=int, default=3)
 P.add_argument('--idle', type=int, default=35)
 P.add_argument('--settle', type=int, default=35)
 P.add_argument('--latency', action='store_true')
-P.add_argument('--cases', nargs='+', choices=['tcp-up-1', 'tcp-down-1', 'tcp-up-8', 'tcp-down-20mbps', 'udp-up-1200', 'udp-up-64'])
+P.add_argument('--cases', nargs='+', choices=['tcp-up-1', 'tcp-down-1', 'tcp-up-8', 'tcp-down-20mbps', 'udp-up-1200', 'udp-up-64', 'udp-down-1200', 'udp-down-64'])
 P.add_argument('--udp-small-rate', default='10M')
 P.add_argument('--steady', action='store_true', help='Add a sustained 20Mbps TCP download for --seconds')
 P.add_argument('--without-flowtable', action='store_true', help='Explicit kernel capability exception; changes effective nft rules')
@@ -87,7 +89,16 @@ def cgroup():
     return result
 
 
+def udp_counters():
+    result = {}
+    for ns in ['g', 'c', 'u']:
+        lines = [line.split()[1:] for line in run('cat', '/proc/net/snmp', ns=ns).splitlines() if line.startswith('Udp:')]
+        result[ns] = dict(zip(lines[0], map(int, lines[1])))
+    return result
+
+
 def measure(label, processes, command=None, duration=None):
+    udp_before = udp_counters()
     before = {name: snap(p.pid) for name, p in processes.items()}
     samples = {name: [] for name in processes}
     cg_before = cgroup()
@@ -119,7 +130,7 @@ def measure(label, processes, command=None, duration=None):
     elapsed = time.monotonic() - t0
     after = {name: snap(p.pid) for name, p in processes.items()}
     cg_after = cgroup()
-    result = {'case': label, 'wall_seconds': elapsed, 'resources': {}}
+    result = {'case': label, 'wall_seconds': elapsed, 'resources': {}, 'udp_before': udp_before, 'udp_after': udp_counters()}
     result['container'] = {'cpu_percent_one_core': (cg_after['cpu.stat']['usage_usec'] - cg_before['cpu.stat']['usage_usec']) / elapsed / 10000, 'user_cpu_percent_one_core': (cg_after['cpu.stat']['user_usec'] - cg_before['cpu.stat']['user_usec']) / elapsed / 10000, 'system_cpu_percent_one_core': (cg_after['cpu.stat']['system_usec'] - cg_before['cpu.stat']['system_usec']) / elapsed / 10000, 'peak_memory_mib': cg_memory_peak / 1048576, 'before': cg_before, 'after': cg_after}
     for name in processes:
         b, e = before[name], after[name]
@@ -202,8 +213,8 @@ def main():
         (shim / 'nft').symlink_to('/repo/scripts/benchmarks/nft-without-flowtable.py')
         os.environ['PATH'] = str(shim) + ':' + os.environ['PATH']
     meta = {'kernel': run('uname', '-a').strip(), 'cpuinfo': Path('/proc/cpuinfo').read_text(),
-        'iperf_version': run('iperf3', '--version'), 'ssserver_version': run('/repo/target/gateway-baseline-tools/ssserver', '--version'),
-        'arguments': vars(A), 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, '/repo/target/gateway-baseline-tools/ssserver']},
+        'iperf_version': run('iperf3', '--version'), 'ssserver_version': run(A.ss_server, '--version'),
+        'arguments': vars(A), 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, A.ss_server]},
         'offloads': {i: run('ethtool', '-k', i, ns='g') for i in ['xg-lan', 'xg-wan']},
         'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': A.gateway_cpus, 'client': '2', 'ss_and_iperf_server': '3'}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
     (OUT / 'environment.json').write_text(json.dumps(meta, indent=2))
@@ -228,7 +239,7 @@ def main():
             else:
                 path = config(mode, directory)
                 if mode in METHODS:
-                    ss = start(['/repo/target/gateway-baseline-tools/ssserver', '-c', str(directory / 'ss.json'), '--single-threaded'], 'u', '3', directory / 'ss.log')
+                    ss = start([A.ss_server, '-c', str(directory / 'ss.json'), '--single-threaded'], 'u', '3', directory / 'ss.log')
                     time.sleep(1)
                     if ss.poll() is not None:
                         raise RuntimeError((directory / 'ss.log').read_text())
@@ -253,7 +264,9 @@ def main():
             measure(f'{mode}/idle', processes, duration=A.idle)
             (directory / 'nft.txt').write_text(run('nft', 'list', 'ruleset', ns='g'))
             (directory / 'bpf-maps.json').write_text(run('bpftool', '-j', 'map', 'show'))
-            cases = [('tcp-up-1', []), ('tcp-down-1', ['-R']), ('tcp-up-8', ['-P', '8']), ('tcp-down-20mbps', ['-R', '-b', '20M']), ('udp-up-1200', ['-u', '-b', '100M', '-l', '1200']), ('udp-up-64', ['-u', '-b', A.udp_small_rate, '-l', '64'])]
+            cases = [('tcp-up-1', []), ('tcp-down-1', ['-R']), ('tcp-up-8', ['-P', '8']), ('tcp-down-20mbps', ['-R', '-b', '20M']), ('udp-up-1200', ['-u', '-b', A.udp_large_rate, '-l', '1200']), ('udp-up-64', ['-u', '-b', A.udp_small_rate, '-l', '64']), ('udp-down-1200', ['-R', '-u', '-b', A.udp_large_rate, '-l', '1200']), ('udp-down-64', ['-R', '-u', '-b', A.udp_small_rate, '-l', '64'])]
+            if not A.cases:
+                cases = [(name, args) for name, args in cases if not name.startswith('udp-down')]
             if A.cases:
                 cases = [(name, args) for name, args in cases if name in A.cases]
             for trial in range(A.repeats):
