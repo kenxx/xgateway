@@ -1396,13 +1396,17 @@ fn run_client(directory: &Path) -> Result<()> {
     api.set_read_timeout(Some(Duration::from_secs(3)))?;
     tcp_exchange(&mut api, b"allowed-local-api-under-reject", b"api-local:")?;
     drop(api);
-    control(directory, "api_guard_on")?;
-    ensure!(
-        TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_millis(700))
-            .is_err(),
-        "LAN-disabled management must hit nft INPUT drop"
-    );
-    control(directory, "api_guard_off")?;
+    if std::env::var("XGATEWAY_KERNEL_SKIP_NFT_FIB").as_deref() == Ok("1") {
+        eprintln!("SKIP: nft FIB management INPUT guard (explicit kernel capability exception)");
+    } else {
+        control(directory, "api_guard_on")?;
+        ensure!(
+            TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_millis(700))
+                .is_err(),
+            "LAN-disabled management must hit nft INPUT drop"
+        );
+        control(directory, "api_guard_off")?;
+    }
     ensure!(
         TcpStream::connect_timeout(&"10.99.0.2:9090".parse()?, Duration::from_millis(700)).is_err(),
         "remote same TCP port must retain REJECT policy"
