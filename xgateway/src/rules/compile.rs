@@ -7,26 +7,16 @@ use super::Decision;
 #[derive(Debug, Default)]
 struct Node {
     decision: Option<Decision>,
-    // Zero is the absent edge; the root is never a child.
-    children: [u32; 2],
+    children: [Option<Box<Node>>; 2],
 }
 
 /// The trie discards prefixes already covered by an earlier rule. A broader
 /// later prefix may remain alongside narrower earlier prefixes, whose longer
 /// LPM match preserves their precedence.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct IpMatcher {
-    nodes: Vec<Node>,
+    root: Node,
     prefixes: Vec<(Ipv4Net, Decision)>,
-}
-
-impl Default for IpMatcher {
-    fn default() -> Self {
-        Self {
-            nodes: vec![Node::default()],
-            prefixes: Vec::new(),
-        }
-    }
 }
 
 impl IpMatcher {
@@ -35,45 +25,34 @@ impl IpMatcher {
         for (network, decision) in rules {
             let network = network.trunc();
             let address = u32::from(network.network());
-            let mut index = 0;
-            let mut covered = compiled.nodes[index].decision.is_some();
+            let mut node = &mut compiled.root;
+            let mut covered = node.decision.is_some();
             for depth in 0..network.prefix_len() {
                 if covered {
                     break;
                 }
                 let bit = ((address >> (31 - depth)) & 1) as usize;
-                let next = compiled.nodes[index].children[bit];
-                index = if next == 0 {
-                    let next =
-                        u32::try_from(compiled.nodes.len()).expect("IPv4 trie exceeds u32 arena");
-                    compiled.nodes.push(Node::default());
-                    compiled.nodes[index].children[bit] = next;
-                    next as usize
-                } else {
-                    next as usize
-                };
-                covered = compiled.nodes[index].decision.is_some();
+                node = node.children[bit].get_or_insert_with(|| Box::new(Node::default()));
+                covered = node.decision.is_some();
             }
             if !covered {
-                compiled.nodes[index].decision = Some(decision);
+                node.decision = Some(decision);
                 compiled.prefixes.push((network, decision));
             }
         }
-        compiled.nodes.shrink_to_fit();
         compiled
     }
 
     pub fn decide(&self, address: Ipv4Addr) -> Option<Decision> {
         let address = u32::from(address);
-        let mut node = &self.nodes[0];
+        let mut node = &self.root;
         let mut decision = node.decision;
         for depth in 0..32 {
             let bit = ((address >> (31 - depth)) & 1) as usize;
-            let next = node.children[bit];
-            if next == 0 {
+            let Some(next) = &node.children[bit] else {
                 break;
-            }
-            node = &self.nodes[next as usize];
+            };
+            node = next;
             if node.decision.is_some() {
                 decision = node.decision;
             }
