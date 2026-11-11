@@ -29,6 +29,16 @@ pub struct Packet {
     pub fragmented: bool,
     pub ip_len: u16,
 }
+
+/// Keep classification arguments small: accounting metadata is not carried
+/// through the classifier's BPF call frames or stored in a map.
+#[derive(Clone, Copy, Debug)]
+pub struct ParsedPacket {
+    pub packet: Packet,
+    pub l3_offset: u16,
+    pub headers: u16,
+    pub source_mac: [u8; 6],
+}
 impl Packet {
     pub const fn pure_syn(self) -> bool {
         self.key.proto == TCP && self.tcp_flags & (SYN | ACK | FIN | RST) == SYN
@@ -57,6 +67,11 @@ pub enum ParseError {
 
 #[inline(always)]
 pub fn parse(reader: &(impl PacketReader + ?Sized)) -> Result<Packet, ParseError> {
+    parse_ingress(reader).map(|parsed| parsed.packet)
+}
+
+#[inline(always)]
+pub fn parse_ingress(reader: &(impl PacketReader + ?Sized)) -> Result<ParsedPacket, ParseError> {
     let mut ethernet = [0u8; 14];
     if !reader.read(0, &mut ethernet) {
         return Err(ParseError::Truncated);
@@ -93,21 +108,27 @@ pub fn parse(reader: &(impl PacketReader + ?Sized)) -> Result<Packet, ParseError
         return Err(ParseError::Unsupported);
     }
     let fragments = u16::from_be_bytes([ip[6], ip[7]]) & 0x3fff != 0;
-    let mut packet = Packet {
-        key: FlowKey {
-            saddr: ipv4_key([ip[12], ip[13], ip[14], ip[15]]),
-            daddr: ipv4_key([ip[16], ip[17], ip[18], ip[19]]),
-            sport: 0,
-            dport: 0,
-            proto: ip[9],
-            _pad: [0; 3],
+    let mut parsed = ParsedPacket {
+        packet: Packet {
+            key: FlowKey {
+                saddr: ipv4_key([ip[12], ip[13], ip[14], ip[15]]),
+                daddr: ipv4_key([ip[16], ip[17], ip[18], ip[19]]),
+                sport: 0,
+                dport: 0,
+                proto: ip[9],
+                _pad: [0; 3],
+            },
+            tcp_flags: 0,
+            fragmented: fragments,
+            ip_len,
         },
-        tcp_flags: 0,
-        fragmented: fragments,
-        ip_len,
+        l3_offset: offset as u16,
+        headers: ip_header_len as u16,
+        source_mac: ethernet[6..12].try_into().unwrap(),
     };
+    let packet = &mut parsed.packet;
     if fragments {
-        return Ok(packet);
+        return Ok(parsed);
     }
     offset += ip_header_len;
     if packet.key.proto == TCP {
@@ -121,6 +142,7 @@ pub fn parse(reader: &(impl PacketReader + ?Sized)) -> Result<Packet, ParseError
         packet.key.sport = u16::from_be_bytes([tcp[0], tcp[1]]);
         packet.key.dport = u16::from_be_bytes([tcp[2], tcp[3]]);
         packet.tcp_flags = tcp[13];
+        parsed.headers += u16::from(tcp[12] >> 4) * 4;
     } else {
         let mut udp = [0u8; 8];
         if !reader.read(offset, &mut udp) {
@@ -132,13 +154,14 @@ pub fn parse(reader: &(impl PacketReader + ?Sized)) -> Result<Packet, ParseError
         }
         packet.key.sport = u16::from_be_bytes([udp[0], udp[1]]);
         packet.key.dport = u16::from_be_bytes([udp[2], udp[3]]);
+        parsed.headers += 8;
     }
     // Verify the total IPv4 payload is actually present, including header options.
     let mut last = [0u8; 1];
     if !reader.read(offset - ip_header_len + ip_len as usize - 1, &mut last) {
         return Err(ParseError::Truncated);
     }
-    Ok(packet)
+    Ok(parsed)
 }
 
 #[cfg(test)]

@@ -19,6 +19,18 @@ pub(super) fn account(ctx: &TcContext, upload: bool) {
     let Some(p) = xgateway_common::traffic::parse(&Reader(ctx), upload) else {
         return;
     };
+    account_packet(ctx, p, upload);
+}
+
+#[inline(never)]
+pub(super) fn account_ingress(ctx: &TcContext, packet: packet::ParsedPacket) {
+    if let Some(p) = xgateway_common::traffic::TrafficPacket::from_ingress(packet) {
+        account_packet(ctx, p, true);
+    }
+}
+
+#[inline(always)]
+fn account_packet(ctx: &TcContext, p: xgateway_common::traffic::TrafficPacket, upload: bool) {
     let skb = unsafe { &*ctx.as_ptr().cast::<aya_ebpf::bindings::__sk_buff>() };
     // Keep both context accesses at fixed offsets. A conditional field load
     // lets LLVM select between context pointers, which TC's verifier rejects.
@@ -74,12 +86,16 @@ pub(super) fn account(ctx: &TcContext, upload: bool) {
         ifindex,
         ip: client,
     };
-    if CLIENT_TRAFFIC.get_ptr_mut(&key).is_none() {
-        // Never replace a counter initialized concurrently on another CPU.
-        let _ = CLIENT_TRAFFIC.insert(&key, &ClientTraffic::default(), 1);
-    }
+    let existing = match CLIENT_TRAFFIC.get_ptr_mut(&key) {
+        Some(counter) => Some(counter),
+        None => {
+            // Never replace a counter initialized concurrently on another CPU.
+            let _ = CLIENT_TRAFFIC.insert(&key, &ClientTraffic::default(), 1);
+            CLIENT_TRAFFIC.get_ptr_mut(&key)
+        }
+    };
     let bytes = p.bytes(skb.len, skb.gso_segs);
-    let (counter, known) = match CLIENT_TRAFFIC.get_ptr_mut(&key) {
+    let (counter, known) = match existing {
         Some(counter) => (Some(counter), true),
         None => (CLIENT_TRAFFIC_LOST.get_ptr_mut(0), false),
     };

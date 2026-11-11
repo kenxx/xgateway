@@ -457,12 +457,32 @@ impl PacketReader for Reader<'_> {
     }
 }
 
+// Keep parser scratch arrays out of the frame that calls classification.
+// The packet metadata remains available for accounting after ingress returns.
+#[inline(never)]
+fn parse_ingress_packet(ctx: &TcContext) -> Result<packet::ParsedPacket, ParseError> {
+    packet::parse_ingress(&Reader(ctx))
+}
+
 #[classifier]
 pub fn xgateway_ingress(ctx: TcContext) -> i32 {
-    match ingress(&ctx) {
+    let parsed = match parse_ingress_packet(&ctx) {
+        Ok(p) => p,
+        Err(ParseError::Unsupported) => {
+            traffic::account(&ctx, true);
+            return -1;
+        }
+        Err(_) => return TC_ACT_SHOT,
+    };
+    let p = parsed.packet;
+    match ingress(&ctx, p) {
         Ok(action) => {
             if action == TC_ACT_OK {
-                traffic::account(&ctx, true);
+                if p.fragmented {
+                    traffic::account(&ctx, true);
+                } else {
+                    traffic::account_ingress(&ctx, parsed);
+                }
                 -1
             } else {
                 action
@@ -473,12 +493,7 @@ pub fn xgateway_ingress(ctx: TcContext) -> i32 {
 }
 
 #[inline(always)]
-fn ingress(ctx: &TcContext) -> Result<i32, ()> {
-    let p = match packet::parse(&Reader(ctx)) {
-        Ok(p) => p,
-        Err(ParseError::Unsupported) => return Ok(TC_ACT_OK),
-        Err(_) => return Err(()),
-    };
+fn ingress(ctx: &TcContext, p: packet::Packet) -> Result<i32, ()> {
     let _critical = FlowLock::acquire(p.key)?;
     let guard = if p.key.proto == packet::TCP {
         unsafe { TCP_GUARD.get(&p.key) }.copied()

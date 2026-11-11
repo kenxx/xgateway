@@ -1429,35 +1429,41 @@ fn run_client(directory: &Path) -> Result<()> {
     thread::sleep(Duration::from_millis(150));
     control(directory, "check_l3_cached_stats")?;
     control(directory, "check_stats")?;
-    let before = control(directory, "traffic_flowtable_on")?
-        .split_whitespace()
-        .skip(1)
-        .map(str::parse::<u64>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut forwarded = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
-    forwarded.set_read_timeout(Some(Duration::from_secs(3)))?;
-    let payload = b"count software flowtable traffic";
-    for _ in 0..64 {
-        tcp_exchange(&mut forwarded, payload, b"direct:")?;
+    // Native container kernels may provide TCX/BPF but omit NF_FLOW_TABLE.
+    // Opt out explicitly; normal VM/CI runs retain the acceleration assertion.
+    if std::env::var("XGATEWAY_KERNEL_SKIP_FLOWTABLE").as_deref() == Ok("1") {
+        eprintln!("SKIP: software-flowtable accounting (explicit kernel capability exception)");
+    } else {
+        let before = control(directory, "traffic_flowtable_on")?
+            .split_whitespace()
+            .skip(1)
+            .map(str::parse::<u64>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut forwarded = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
+        forwarded.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let payload = b"count software flowtable traffic";
+        for _ in 0..64 {
+            tcp_exchange(&mut forwarded, payload, b"direct:")?;
+        }
+        let after = control(directory, "traffic_flowtable_off")?
+            .split_whitespace()
+            .skip(1)
+            .map(str::parse::<u64>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ensure!(
+            after[0] - before[0] >= 64 * payload.len() as u64,
+            "LAN upload accounting covers accelerated forwarding: before={before:?}, after={after:?}"
+        );
+        ensure!(
+            after[1] - before[1] >= 64 * (payload.len() + 7) as u64,
+            "LAN download accounting covers accelerated forwarding: before={before:?}, after={after:?}"
+        );
+        ensure!(
+            after[2] > 0 && after[2] < 64,
+            "nft FORWARD sees only setup packets while TC accounts for every exchange: {after:?}"
+        );
+        println!("Flowtable accounting passed: before={before:?}, after={after:?}");
     }
-    let after = control(directory, "traffic_flowtable_off")?
-        .split_whitespace()
-        .skip(1)
-        .map(str::parse::<u64>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    ensure!(
-        after[0] - before[0] >= 64 * payload.len() as u64,
-        "LAN upload accounting covers accelerated forwarding: before={before:?}, after={after:?}"
-    );
-    ensure!(
-        after[1] - before[1] >= 64 * (payload.len() + 7) as u64,
-        "LAN download accounting covers accelerated forwarding: before={before:?}, after={after:?}"
-    );
-    ensure!(
-        after[2] > 0 && after[2] < 64,
-        "nft FORWARD sees only setup packets while TC accounts for every exchange: {after:?}"
-    );
-    println!("Flowtable accounting passed: before={before:?}, after={after:?}");
     println!(
         "Real TCX packet path passed: GROUP TCP/UDP, original destinations, DNS TTL, live rule flip, DIRECT, LRU recovery, closed GROUP drop, REJECT, QUIC and DHCP broadcast"
     );
