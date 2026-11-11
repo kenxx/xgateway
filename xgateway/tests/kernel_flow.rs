@@ -1141,6 +1141,8 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             response=format!("OK {upload} {download} {packets}");
                         }
                         "check_stats" => {
+                            if std::env::var("XGATEWAY_KERNEL_SKIP_FLOWTABLE").as_deref() != Ok("1")
+                                && std::env::var("XGATEWAY_KERNEL_SKIP_NFT_FIB").as_deref() != Ok("1") {
                             let mut nft=Command::new("nft").args(["-f","-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
                             nft.stdin.take().unwrap().write_all(br#"table inet xgateway {
  flowtable ft { hook ingress priority 0; devices = { "xg-wan", "xg-lan" }; }
@@ -1156,6 +1158,9 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             ensure!(output.status.success(),"nft JSON inspection");
                             println!("XGATEWAY_NFT_JSON={}",String::from_utf8_lossy(&output.stdout).trim());
                             ensure!(Command::new("nft").args(["delete","table","inet","xgateway"]).status()?.success(),"remove fixture nft");
+                            } else {
+                                eprintln!("SKIP: nft JSON fixture with flowtable/FIB (explicit kernel capability exception)");
+                            }
                             let stats = bpf.stats()?;
                             for target in [DIRECT, REJECT, 2] { ensure!(stats.iter().any(|(key,value)| key.target == target && value.packets > 0 && value.bytes > 0), "missing packet/byte stats for target {target}"); }
                             ensure!(original_destinations.load(Ordering::SeqCst) >= 2, "UDP source-preserving replies missing");
