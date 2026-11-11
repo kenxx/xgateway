@@ -1,4 +1,4 @@
-# Statistics benchmark
+# Gateway and statistics benchmarks
 
 Run from a checkout with Cargo available:
 
@@ -58,3 +58,25 @@ pending overlay. It does not measure packet forwarding, encryption, kernel
 BPF execution, actual API map scans, network throughput or long-term daemon
 memory growth. Shared telemetry scan caching has separate correctness tests;
 its live-kernel performance needs a privileged gateway benchmark.
+
+
+## Full native gateway baseline
+
+`../benchmark-gateway.py` runs the release daemon, matching eBPF ELF, real
+transparent forwarding, NAT and an official SS2022 peer inside a disposable
+privileged Docker container with `--network none`. It never changes the host
+network namespace. The independent statistics harness above remains useful
+for repeatable SQLite/report workloads with populated history.
+
+See [the measured main baseline](../../docs/benchmarks/main-baseline-2026-11-11.md)
+for prerequisites, exact commands, hardware/resource definitions and limitations.
+The baseline includes plain Linux, DIRECT and all three supported SS2022
+ciphers, TCP/UDP throughput, packet loss, idle/steady resource use and fresh /
+persistent TCP echo latency. Raw iperf JSON is retained alongside process and
+container accounting; `summarize-gateway.py` generates medians and CSV.
+
+Use a fresh output directory for every run. The `--without-flowtable` adapter
+is an explicit exception for a test kernel lacking nft flowtable, not a
+production setting. Keep results obtained with it separate from flowtable-
+enabled or differently offloaded baselines. The [upstream analysis](../../docs/benchmarks/openwrt-openclash-analysis-2026-11-11.md)
+records pinned OpenWrt, OpenClash, LuCI, mihomo and nlbwmon implementation links.

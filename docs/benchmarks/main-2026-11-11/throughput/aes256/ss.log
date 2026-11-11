@@ -1,0 +1,4 @@
+2026-11-11T09:39:13.484321265Z  INFO shadowsocks server 1.25.0 build 2026-08-26T22:55:17.577152626+00:00
+2026-11-11T09:39:13.484589739Z  INFO shadowsocks tcp server listening on 10.99.0.2:8388, inbound address 10.99.0.2:8388
+2026-11-11T09:39:13.484598623Z  INFO shadowsocks udp server listening on 10.99.0.2:8388, inbound address 10.99.0.2:8388
+2026-11-11T09:42:19.707708892Z  INFO received SIGTERM, exiting

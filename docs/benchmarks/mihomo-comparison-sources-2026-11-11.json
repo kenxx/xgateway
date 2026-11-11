@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-11",
+  "xgateway_commit": "21794ff",
+  "method": "Static source comparison; no mihomo head-to-head benchmark executed.",
+  "sources": [
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/common/net/sing.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/adapter/outbound/shadowsocks.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/listener/tproxy/udp.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/listener/tproxy/packet.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/common/pool/buffer_standard.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/common/pool/alloc.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/rules/provider/domain_strategy.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/component/trie/domain_set.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/go.mod"
+    },
+    {
+      "url": "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/tunnel/statistic/manager.go"
+    },
+    {
+      "url": "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/tunnel/statistic/tracker.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/tunnel/tunnel.go"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/tunnel/connection.go"
+    },
+    {
+      "url": "https://github.com/vernesong/OpenClash/blob/e553e82e01c697aefbe1555261a503f425e00ccd/luci-app-openclash/root/etc/init.d/openclash"
+    },
+    {
+      "url": "https://github.com/MetaCubeX/sing/blob/d9dc96d1ce3ac4f2c2fe0596bdec36137f9a18b9/common/bufio/copy.go"
+    },
+    {
+      "url": "https://github.com/MetaCubeX/sing/blob/d9dc96d1ce3ac4f2c2fe0596bdec36137f9a18b9/common/bufio/copy_direct.go"
+    },
+    {
+      "url": "https://github.com/MetaCubeX/sing-shadowsocks2/blob/706d31e8c9a7f1d9ab94c58b326abde7026fd9cc/shadowaead_2022/method.go"
+    }
+  ]
+}

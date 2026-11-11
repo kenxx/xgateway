@@ -1,0 +1,25 @@
+{
+  "elapsed_seconds": 178.87587736699788,
+  "before": {
+    "iperf_server": {
+      "cpu_s": 0.0,
+      "rss_kib": 5012,
+      "pss_kib": 3082,
+      "write_bytes": 0,
+      "wchar": 0,
+      "syscw": 0,
+      "fds": 4
+    }
+  },
+  "after": {
+    "iperf_server": {
+      "cpu_s": 25.37,
+      "rss_kib": 5380,
+      "pss_kib": 3446,
+      "write_bytes": 155648,
+      "wchar": 14196093597,
+      "syscw": 108479,
+      "fds": 5
+    }
+  }
+}

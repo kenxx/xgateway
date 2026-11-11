@@ -1,0 +1,77 @@
+{
+  "retrieved_date": "2026-11-11",
+  "sources": [
+    {
+      "key": "openclash-init",
+      "url": "https://github.com/vernesong/OpenClash/blob/e553e82e01c697aefbe1555261a503f425e00ccd/luci-app-openclash/root/etc/init.d/openclash"
+    },
+    {
+      "key": "openclash-stats",
+      "url": "https://github.com/vernesong/OpenClash/blob/e553e82e01c697aefbe1555261a503f425e00ccd/luci-app-openclash/root/usr/share/openclash/yml_stats_get.sh"
+    },
+    {
+      "key": "openclash-history",
+      "url": "https://github.com/vernesong/OpenClash/blob/e553e82e01c697aefbe1555261a503f425e00ccd/luci-app-openclash/root/usr/share/openclash/openclash_history_get.sh"
+    },
+    {
+      "key": "mihomo-manager",
+      "url": "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/tunnel/statistic/manager.go"
+    },
+    {
+      "key": "mihomo-tracker",
+      "url": "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/tunnel/statistic/tracker.go"
+    },
+    {
+      "key": "mihomo-server",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/hub/route/server.go"
+    },
+    {
+      "key": "mihomo-connections",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/hub/route/connections.go"
+    },
+    {
+      "key": "mihomo-connection",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/tunnel/connection.go"
+    },
+    {
+      "key": "mihomo-sing",
+      "url": "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/common/net/sing.go"
+    },
+    {
+      "key": "mihomo-cache",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/0455d0d28c4526937380505153e65a843d8612e8/component/profile/cachefile/cache.go"
+    },
+    {
+      "key": "fw4-ruleset",
+      "url": "https://raw.githubusercontent.com/openwrt/firewall4/3722eadc088c3ab81389596ca9796112b436583a/root/usr/share/firewall4/templates/ruleset.uc"
+    },
+    {
+      "key": "fw4-defaults",
+      "url": "https://raw.githubusercontent.com/openwrt/firewall4/3722eadc088c3ab81389596ca9796112b436583a/root/usr/share/ucode/fw4.uc"
+    },
+    {
+      "key": "luci-bwc",
+      "url": "https://raw.githubusercontent.com/openwrt/luci/a7e26c4c7deb27f114f0bab9227be077cf62aeb7/modules/luci-mod-status/src/luci-bwc.c"
+    },
+    {
+      "key": "luci-bandwidth",
+      "url": "https://raw.githubusercontent.com/openwrt/luci/a7e26c4c7deb27f114f0bab9227be077cf62aeb7/modules/luci-mod-status/htdocs/luci-static/resources/view/status/bandwidth.js"
+    },
+    {
+      "key": "luci-rpc",
+      "url": "https://raw.githubusercontent.com/openwrt/luci/a7e26c4c7deb27f114f0bab9227be077cf62aeb7/modules/luci-base/root/usr/share/rpcd/ucode/luci"
+    },
+    {
+      "key": "openwrt-base",
+      "url": "https://raw.githubusercontent.com/openwrt/openwrt/d068e4608f83361fb4a6ae8a8cc4b46d81219bbe/package/base-files/Makefile"
+    },
+    {
+      "key": "nlbwmon-config",
+      "url": "https://raw.githubusercontent.com/openwrt/packages/7e5a4ffef248ebcdd17d20fdf7257ee970ba8cfa/net/nlbwmon/files/nlbwmon.config"
+    },
+    {
+      "key": "nlbwmon-readme",
+      "url": "https://raw.githubusercontent.com/jow-/nlbwmon/29236be687927b0c81ee6e2642e7caa8787c4ad3/README.md"
+    }
+  ]
+}
