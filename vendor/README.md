@@ -48,11 +48,30 @@ acknowledged length and authenticate/decrypt the complete resulting byte stream.
 All three SS2022 ciphers have separate first-frame and later-frame cases; each
 case fails deterministically if the writer returns the retry buffer's length.
 
+In `src/relay/udprelay/aead_2022.rs`, the UDP cipher cache owns the
+algorithm/key identity instead of retaining a `ServerConfig` key's raw address.
+This prevents a freed/reused address from selecting a cipher for old credentials.
+Fixed-size key storage avoids allocating on each lookup; lexicographic cache
+ordering replaces repeated hashing inside `Ord` and agrees with equality.
+ChaCha20 (and optional ChaCha8) cache entries omit the session ID: their UDP
+cipher uses the PSK directly. In particular, decryption no longer reads the
+still-encrypted session header as a cache key, which previously made almost
+every incoming packet create a new entry. AES retains the real authenticated
+session ID needed for its derived key. Cache expiry/capacity remain unchanged.
+
+The `udprelay::aead_2022::cache_tests` regressions cover equal keys at different
+addresses, replacement credentials at the same address, cipher/session
+separation for AES, and 1,000 distinct ChaCha nonces with cache reuse and
+rejected tampering/wrong keys. Gateway transport tests separately cover replay
+windows and all three methods in both directions. Performance experiments must
+vary gateway and server independently: changing the gateway does not patch a
+remote upstream server.
+
 Ciphertext construction, authentication, nonce handling, replay protection,
 and the SS2022 wire format are unchanged.
 
 The workspace uses `[patch.crates-io]` to apply this copy. Remove the patch and
-vendored crate after an upstream release provides both fixes.
+vendored crate after upstream releases provide all of these fixes.
 
 Run the deterministic regressions and compile all declared maintenance test
 targets with the workspace dependency graph:
