@@ -1,0 +1,3206 @@
+[
+  {
+    "case": "idle",
+    "mode": "aes256",
+    "variant": "final",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 18.56640625,
+      "min": 18.54296875,
+      "max": 18.5703125,
+      "samples": [
+        18.5703125,
+        18.54296875,
+        18.56640625
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.61328125,
+      "min": 4.55859375,
+      "max": 4.71875,
+      "samples": [
+        4.71875,
+        4.61328125,
+        4.55859375
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 5.6640625,
+      "min": 5.66015625,
+      "max": 5.6640625,
+      "samples": [
+        5.6640625,
+        5.66015625,
+        5.6640625
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "idle",
+    "mode": "aes256",
+    "variant": "rounds12",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 1302.5319021312994,
+      "min": 0.0,
+      "max": 2063.6234606636767,
+      "samples": [
+        0.0,
+        1302.5319021312994,
+        2063.6234606636767
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 17.875,
+      "min": 17.7265625,
+      "max": 18.01953125,
+      "samples": [
+        17.7265625,
+        18.01953125,
+        17.875
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.63671875,
+      "min": 4.53515625,
+      "max": 4.81640625,
+      "samples": [
+        4.81640625,
+        4.63671875,
+        4.53515625
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 5.6640625,
+      "min": 5.66015625,
+      "max": 5.66796875,
+      "samples": [
+        5.6640625,
+        5.66015625,
+        5.66796875
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "idle",
+    "mode": "chacha20",
+    "variant": "final",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 1974.6060837250695,
+      "samples": [
+        0.0,
+        0.0,
+        1974.6060837250695
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 18.59375,
+      "min": 18.49609375,
+      "max": 18.78125,
+      "samples": [
+        18.78125,
+        18.59375,
+        18.49609375
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.75390625,
+      "min": 4.69921875,
+      "max": 5.15234375,
+      "samples": [
+        5.15234375,
+        4.75390625,
+        4.69921875
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 5.66015625,
+      "min": 5.66015625,
+      "max": 5.66796875,
+      "samples": [
+        5.66015625,
+        5.66796875,
+        5.66015625
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "idle",
+    "mode": "chacha20",
+    "variant": "rounds12",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 6014.209584269152,
+      "samples": [
+        0.0,
+        0.0,
+        6014.209584269152
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 17.67578125,
+      "min": 17.65625,
+      "max": 17.6953125,
+      "samples": [
+        17.67578125,
+        17.6953125,
+        17.65625
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 5.04296875,
+      "min": 4.67578125,
+      "max": 5.19921875,
+      "samples": [
+        5.19921875,
+        5.04296875,
+        4.67578125
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 5.6640625,
+      "min": 5.66015625,
+      "max": 5.6640625,
+      "samples": [
+        5.6640625,
+        5.66015625,
+        5.6640625
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "settle",
+    "mode": "aes256",
+    "variant": "final",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 38535.99939500163,
+      "samples": [
+        38535.99939500163,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 19.58203125,
+      "min": 19.52734375,
+      "max": 19.65625,
+      "samples": [
+        19.65625,
+        19.52734375,
+        19.58203125
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.75390625,
+      "min": 4.69921875,
+      "max": 5.15234375,
+      "samples": [
+        5.15234375,
+        4.75390625,
+        4.69921875
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.42578125,
+      "min": 6.42578125,
+      "max": 6.4296875,
+      "samples": [
+        6.42578125,
+        6.4296875,
+        6.42578125
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "settle",
+    "mode": "aes256",
+    "variant": "rounds12",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 18.8359375,
+      "min": 18.62890625,
+      "max": 18.85546875,
+      "samples": [
+        18.62890625,
+        18.85546875,
+        18.8359375
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 5.04296875,
+      "min": 4.67578125,
+      "max": 5.19921875,
+      "samples": [
+        5.19921875,
+        5.04296875,
+        4.67578125
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.4296875,
+      "min": 6.42578125,
+      "max": 6.4296875,
+      "samples": [
+        6.42578125,
+        6.4296875,
+        6.4296875
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "settle",
+    "mode": "chacha20",
+    "variant": "final",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 23738.169393853077,
+      "min": 0.0,
+      "max": 35097.0866537416,
+      "samples": [
+        35097.0866537416,
+        0.0,
+        23738.169393853077
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 19.27734375,
+      "min": 19.2265625,
+      "max": 19.328125,
+      "samples": [
+        19.328125,
+        19.27734375,
+        19.2265625
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.75390625,
+      "min": 4.69921875,
+      "max": 5.15234375,
+      "samples": [
+        5.15234375,
+        4.75390625,
+        4.69921875
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.0546875,
+      "min": 6.05078125,
+      "max": 6.05859375,
+      "samples": [
+        6.0546875,
+        6.05859375,
+        6.05078125
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "settle",
+    "mode": "chacha20",
+    "variant": "rounds12",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 18.1328125,
+      "min": 18.11328125,
+      "max": 18.3515625,
+      "samples": [
+        18.1328125,
+        18.3515625,
+        18.11328125
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 5.04296875,
+      "min": 4.67578125,
+      "max": 5.19921875,
+      "samples": [
+        5.19921875,
+        5.04296875,
+        4.67578125
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "retransmits": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.05078125,
+      "min": 6.05078125,
+      "max": 6.0546875,
+      "samples": [
+        6.05078125,
+        6.05078125,
+        6.0546875
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "tcp-up-1",
+    "mode": "aes256",
+    "variant": "final",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 165.10423572011797,
+      "min": 159.3334238780636,
+      "max": 165.7679248449844,
+      "samples": [
+        165.10423572011797,
+        165.7679248449844,
+        159.3334238780636
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 68.23454986111074,
+      "min": 65.45142332084602,
+      "max": 68.60436025052545,
+      "samples": [
+        68.23454986111074,
+        68.60436025052545,
+        65.45142332084602
+      ]
+    },
+    "gateway_cpu_seconds_per_gigabit": {
+      "median": 0.5126137239049587,
+      "min": 0.5054607622265267,
+      "max": 0.5165597369603577,
+      "samples": [
+        0.5165597369603577,
+        0.5126137239049587,
+        0.5054607622265267
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 19.58203125,
+      "min": 19.52734375,
+      "max": 19.65625,
+      "samples": [
+        19.65625,
+        19.52734375,
+        19.58203125
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_client_cpu_percent_one_core": {
+      "median": 66.01671054370425,
+      "min": 64.00611893319687,
+      "max": 66.69176405421243,
+      "samples": [
+        66.69176405421243,
+        66.01671054370425,
+        64.00611893319687
+      ]
+    },
+    "iperf_client_cpu_seconds_per_gigabit": {
+      "median": 0.4942991308919518,
+      "min": 0.4932787319666725,
+      "max": 0.5048803013632926,
+      "samples": [
+        0.5048803013632926,
+        0.4932787319666725,
+        0.4942991308919518
+      ]
+    },
+    "iperf_client_peak_rss_mib": {
+      "median": 4.97265625,
+      "min": 4.953125,
+      "max": 5.06640625,
+      "samples": [
+        4.97265625,
+        5.06640625,
+        4.953125
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 4.215261767481744,
+      "min": 4.214176149430729,
+      "max": 4.4813607080074265,
+      "samples": [
+        4.215261767481744,
+        4.4813607080074265,
+        4.214176149430729
+      ]
+    },
+    "iperf_server_cpu_seconds_per_gigabit": {
+      "median": 0.03254475732645644,
+      "min": 0.03191102622148927,
+      "max": 0.03348485420320576,
+      "samples": [
+        0.03191102622148927,
+        0.03348485420320576,
+        0.03254475732645644
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.875,
+      "min": 4.8203125,
+      "max": 5.15234375,
+      "samples": [
+        5.15234375,
+        4.875,
+        4.8203125
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 269.7767531188316,
+      "min": 269.7072735635667,
+      "max": 809.808240882283,
+      "samples": [
+        269.7767531188316,
+        809.808240882283,
+        269.7072735635667
+      ]
+    },
+    "retransmits": {
+      "median": 3763,
+      "min": 3636,
+      "max": 4286,
+      "samples": [
+        3636,
+        4286,
+        3763
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 24.89638981418905,
+      "min": 24.429052366231257,
+      "max": 25.57011698098355,
+      "samples": [
+        24.89638981418905,
+        25.57011698098355,
+        24.429052366231257
+      ]
+    },
+    "ss_server_cpu_seconds_per_gigabit": {
+      "median": 0.1886578901268022,
+      "min": 0.18847449862067103,
+      "max": 0.1910606386888799,
+      "samples": [
+        0.18847449862067103,
+        0.1910606386888799,
+        0.1886578901268022
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.48046875,
+      "min": 6.47265625,
+      "max": 6.484375,
+      "samples": [
+        6.484375,
+        6.47265625,
+        6.48046875
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 1320.9420901177834,
+      "min": 1294.8863336599288,
+      "max": 1338.3246887717946,
+      "samples": [
+        1320.9420901177834,
+        1338.3246887717946,
+        1294.8863336599288
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "tcp-up-1",
+    "mode": "aes256",
+    "variant": "rounds12",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 153.4836070209012,
+      "min": 145.22222064730983,
+      "max": 170.77676913010313,
+      "samples": [
+        145.22222064730983,
+        170.77676913010313,
+        153.4836070209012
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 63.016003601896855,
+      "min": 59.98563130120825,
+      "max": 70.25444101770536,
+      "samples": [
+        59.98563130120825,
+        70.25444101770536,
+        63.016003601896855
+      ]
+    },
+    "gateway_cpu_seconds_per_gigabit": {
+      "median": 0.5055147705520189,
+      "min": 0.4854104667133993,
+      "max": 0.5093551845313339,
+      "samples": [
+        0.5055147705520189,
+        0.5093551845313339,
+        0.4854104667133993
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 18.8359375,
+      "min": 18.62890625,
+      "max": 18.85546875,
+      "samples": [
+        18.62890625,
+        18.85546875,
+        18.8359375
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_client_cpu_percent_one_core": {
+      "median": 61.76257056073273,
+      "min": 58.14891842104314,
+      "max": 68.786313787787,
+      "samples": [
+        58.14891842104314,
+        68.786313787787,
+        61.76257056073273
+      ]
+    },
+    "iperf_client_cpu_seconds_per_gigabit": {
+      "median": 0.4900363056255707,
+      "min": 0.47575530798024285,
+      "max": 0.49871104296137836,
+      "samples": [
+        0.4900363056255707,
+        0.49871104296137836,
+        0.47575530798024285
+      ]
+    },
+    "iperf_client_peak_rss_mib": {
+      "median": 4.94921875,
+      "min": 4.91015625,
+      "max": 5.36328125,
+      "samples": [
+        5.36328125,
+        4.91015625,
+        4.94921875
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 4.078279982586226,
+      "min": 3.863703326169527,
+      "max": 4.403225021689671,
+      "samples": [
+        3.863703326169527,
+        4.403225021689671,
+        4.078279982586226
+      ]
+    },
+    "iperf_server_cpu_seconds_per_gigabit": {
+      "median": 0.031924038693731865,
+      "min": 0.03141487362863335,
+      "max": 0.03256044919494445,
+      "samples": [
+        0.03256044919494445,
+        0.031924038693731865,
+        0.03141487362863335
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 5.04296875,
+      "min": 4.796875,
+      "max": 5.19921875,
+      "samples": [
+        5.19921875,
+        5.04296875,
+        4.796875
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 269.18820431105814,
+      "min": 268.2326919320404,
+      "max": 269.4295936882771,
+      "samples": [
+        268.2326919320404,
+        269.18820431105814,
+        269.4295936882771
+      ]
+    },
+    "retransmits": {
+      "median": 4377,
+      "min": 3642,
+      "max": 4791,
+      "samples": [
+        4377,
+        4791,
+        3642
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 23.482999254569076,
+      "min": 21.741517021835303,
+      "max": 26.156471024365512,
+      "samples": [
+        21.741517021835303,
+        26.156471024365512,
+        23.482999254569076
+      ]
+    },
+    "ss_server_cpu_seconds_per_gigabit": {
+      "median": 0.18322151072409418,
+      "min": 0.18088886911971144,
+      "max": 0.18963831940455647,
+      "samples": [
+        0.18322151072409418,
+        0.18963831940455647,
+        0.18088886911971144
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.48046875,
+      "min": 6.47265625,
+      "max": 6.484375,
+      "samples": [
+        6.48046875,
+        6.47265625,
+        6.484375
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 1298.200346370021,
+      "min": 1186.6247001191346,
+      "max": 1379.2819461010813,
+      "samples": [
+        1186.6247001191346,
+        1379.2819461010813,
+        1298.200346370021
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "tcp-up-1",
+    "mode": "chacha20",
+    "variant": "final",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 195.89981190736557,
+      "min": 156.83904264536426,
+      "max": 206.7090081080155,
+      "samples": [
+        206.7090081080155,
+        156.83904264536426,
+        195.89981190736557
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 79.12094285389172,
+      "min": 64.31262332921446,
+      "max": 82.89093567391006,
+      "samples": [
+        82.89093567391006,
+        64.31262332921446,
+        79.12094285389172
+      ]
+    },
+    "gateway_cpu_seconds_per_gigabit": {
+      "median": 0.5253561500922328,
+      "min": 0.5019888882742327,
+      "max": 0.5396480335262945,
+      "samples": [
+        0.5019888882742327,
+        0.5253561500922328,
+        0.5396480335262945
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 19.27734375,
+      "min": 19.2265625,
+      "max": 19.328125,
+      "samples": [
+        19.328125,
+        19.27734375,
+        19.2265625
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_client_cpu_percent_one_core": {
+      "median": 77.47690996483499,
+      "min": 60.83398390685545,
+      "max": 82.5747415658798,
+      "samples": [
+        82.5747415658798,
+        60.83398390685545,
+        77.47690996483499
+      ]
+    },
+    "iperf_client_cpu_seconds_per_gigabit": {
+      "median": 0.5000740114848887,
+      "min": 0.49693988404855804,
+      "max": 0.5284348315138974,
+      "samples": [
+        0.5000740114848887,
+        0.49693988404855804,
+        0.5284348315138974
+      ]
+    },
+    "iperf_client_peak_rss_mib": {
+      "median": 4.9296875,
+      "min": 4.890625,
+      "max": 5.0625,
+      "samples": [
+        5.0625,
+        4.9296875,
+        4.890625
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 4.553248587922043,
+      "min": 3.829704469296138,
+      "max": 5.057529355698157,
+      "samples": [
+        5.057529355698157,
+        3.829704469296138,
+        4.553248587922043
+      ]
+    },
+    "iperf_server_cpu_seconds_per_gigabit": {
+      "median": 0.031055641629119536,
+      "min": 0.030628482089632265,
+      "max": 0.03128404179193993,
+      "samples": [
+        0.030628482089632265,
+        0.03128404179193993,
+        0.031055641629119536
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 4.87890625,
+      "min": 4.82421875,
+      "max": 5.27734375,
+      "samples": [
+        5.27734375,
+        4.87890625,
+        4.82421875
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 270.2913944366476,
+      "min": 0.0,
+      "max": 270.4563707971893,
+      "samples": [
+        0.0,
+        270.4563707971893,
+        270.2913944366476
+      ]
+    },
+    "retransmits": {
+      "median": 3061,
+      "min": 2612,
+      "max": 3764,
+      "samples": [
+        3061,
+        2612,
+        3764
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 33.786424304580954,
+      "min": 26.93999005987628,
+      "max": 34.87724789448989,
+      "samples": [
+        34.87724789448989,
+        26.93999005987628,
+        33.786424304580954
+      ]
+    },
+    "ss_server_cpu_seconds_per_gigabit": {
+      "median": 0.22006705260537052,
+      "min": 0.21121719467006148,
+      "max": 0.23044186252332177,
+      "samples": [
+        0.21121719467006148,
+        0.22006705260537052,
+        0.23044186252332177
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.1640625,
+      "min": 6.16015625,
+      "max": 6.171875,
+      "samples": [
+        6.16015625,
+        6.1640625,
+        6.171875
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 1466.1582723999036,
+      "min": 1224.1718940174887,
+      "max": 1651.2504083283088,
+      "samples": [
+        1651.2504083283088,
+        1224.1718940174887,
+        1466.1582723999036
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "case": "tcp-up-1",
+    "mode": "chacha20",
+    "variant": "rounds12",
+    "window": "business",
+    "n": 3,
+    "container_cpu": {
+      "median": 176.66276025051081,
+      "min": 153.77767173996446,
+      "max": 188.07110895817254,
+      "samples": [
+        176.66276025051081,
+        188.07110895817254,
+        153.77767173996446
+      ]
+    },
+    "gateway_cpu_percent_one_core": {
+      "median": 72.27172836054818,
+      "min": 63.41266284437192,
+      "max": 76.87324723440314,
+      "samples": [
+        72.27172836054818,
+        76.87324723440314,
+        63.41266284437192
+      ]
+    },
+    "gateway_cpu_seconds_per_gigabit": {
+      "median": 0.5341101212525075,
+      "min": 0.5323243913187303,
+      "max": 0.5389240673598881,
+      "samples": [
+        0.5323243913187303,
+        0.5389240673598881,
+        0.5341101212525075
+      ]
+    },
+    "gateway_peak_rss_mib": {
+      "median": 18.1328125,
+      "min": 18.11328125,
+      "max": 18.3515625,
+      "samples": [
+        18.1328125,
+        18.3515625,
+        18.11328125
+      ]
+    },
+    "gateway_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "iperf_client_cpu_percent_one_core": {
+      "median": 68.322612530644,
+      "min": 59.25343156181185,
+      "max": 73.1861960454248,
+      "samples": [
+        68.322612530644,
+        73.1861960454248,
+        59.25343156181185
+      ]
+    },
+    "iperf_client_cpu_seconds_per_gigabit": {
+      "median": 0.5032367974824042,
+      "min": 0.49907788281619725,
+      "max": 0.5130757951089527,
+      "samples": [
+        0.5032367974824042,
+        0.5130757951089527,
+        0.49907788281619725
+      ]
+    },
+    "iperf_client_peak_rss_mib": {
+      "median": 4.99609375,
+      "min": 4.91015625,
+      "max": 5.07421875,
+      "samples": [
+        4.91015625,
+        5.07421875,
+        4.99609375
+      ]
+    },
+    "iperf_server_cpu_percent_one_core": {
+      "median": 4.35212962755126,
+      "min": 3.625464091933946,
+      "max": 4.599254108041214,
+      "samples": [
+        4.35212962755126,
+        4.599254108041214,
+        3.625464091933946
+      ]
+    },
+    "iperf_server_cpu_seconds_per_gigabit": {
+      "median": 0.03205603086408413,
+      "min": 0.030536441443750423,
+      "max": 0.03224332026939502,
+      "samples": [
+        0.03205603086408413,
+        0.03224332026939502,
+        0.030536441443750423
+      ]
+    },
+    "iperf_server_peak_rss_mib": {
+      "median": 5.16796875,
+      "min": 4.80078125,
+      "max": 5.32421875,
+      "samples": [
+        5.32421875,
+        5.16796875,
+        4.80078125
+      ]
+    },
+    "iperf_server_write_bytes_per_second": {
+      "median": 269.9981985556626,
+      "min": 0.0,
+      "max": 270.0958023401509,
+      "samples": [
+        270.0958023401509,
+        0.0,
+        269.9981985556626
+      ]
+    },
+    "retransmits": {
+      "median": 3360,
+      "min": 3118,
+      "max": 3380,
+      "samples": [
+        3118,
+        3380,
+        3360
+      ]
+    },
+    "ss_server_cpu_percent_one_core": {
+      "median": 30.72867282483162,
+      "min": 26.56476416453419,
+      "max": 32.32618601651824,
+      "samples": [
+        30.72867282483162,
+        32.32618601651824,
+        26.56476416453419
+      ]
+    },
+    "ss_server_cpu_seconds_per_gigabit": {
+      "median": 0.2263350057979273,
+      "min": 0.22374883457875314,
+      "max": 0.22662447960774781,
+      "samples": [
+        0.2263350057979273,
+        0.22662447960774781,
+        0.22374883457875314
+      ]
+    },
+    "ss_server_peak_rss_mib": {
+      "median": 6.16796875,
+      "min": 6.16796875,
+      "max": 6.171875,
+      "samples": [
+        6.16796875,
+        6.16796875,
+        6.171875
+      ]
+    },
+    "ss_server_write_bytes_per_second": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "throughput_mbps": {
+      "median": 1357.6632883852835,
+      "min": 1187.2582136370484,
+      "max": 1426.4207499767858,
+      "samples": [
+        1357.6632883852835,
+        1426.4207499767858,
+        1187.2582136370484
+      ]
+    },
+    "udp_c_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_c_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_g_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_InErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_NoPorts": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_RcvbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    },
+    "udp_u_SndbufErrors": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  }
+]

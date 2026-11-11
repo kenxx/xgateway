@@ -1,0 +1,2028 @@
+{
+  "cache-matrix-clean/r1-10M-gfixed-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15386903",
+        "15521775"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12503023",
+        "12615407"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-gfixed-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388257",
+        "15506156"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12491869",
+        "12601588"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-gfixed-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15386665",
+        "15509182"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12496413",
+        "12606102"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-gfixed-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388045",
+        "10701627"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12490789",
+        "9261227"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-goriginal-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388176",
+        "15527519"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12504140",
+        "12618639"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-goriginal-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15387997",
+        "15297732"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12469713",
+        "12456024"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-goriginal-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388041",
+        "15526311"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12504161",
+        "12616835"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-10M-goriginal-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15386730",
+        "10565888"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12503006",
+        "9165180"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-gfixed-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696880",
+        "7761405"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253100",
+        "6305833"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-gfixed-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7697125",
+        "7764571"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6252381",
+        "6308619"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-gfixed-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7697197",
+        "7763672"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253105",
+        "6307612"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-gfixed-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696929",
+        "7765854"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253097",
+        "6309922"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-goriginal-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7697120",
+        "7763982"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253080",
+        "6307862"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-goriginal-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696881",
+        "7762204"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253101",
+        "6307080"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-goriginal-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696710",
+        "7759215"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253086",
+        "6304727"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r1-5M-goriginal-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696963",
+        "7763084"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253079",
+        "6307656"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-gfixed-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388038",
+        "15520485"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12504158",
+        "12612437"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-gfixed-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388220",
+        "15513034"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12489872",
+        "12606866"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-gfixed-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388034",
+        "15528608"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12463054",
+        "12619780"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-gfixed-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15386597",
+        "10840644"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12502877",
+        "9355888"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-goriginal-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388091",
+        "15517081"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12504411",
+        "12610557"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-goriginal-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388155",
+        "14601589"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12503007",
+        "11973441"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-goriginal-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15386894",
+        "6450051"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12481741",
+        "6301011"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-goriginal-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15387661",
+        "10788901"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12501409",
+        "9320169"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-10M-goriginal-soriginal-retry/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "15388316",
+        "15524909"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "12504200",
+        "12615365"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-gfixed-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696913",
+        "7761742"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253081",
+        "6306758"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-gfixed-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696881",
+        "7761203"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253101",
+        "6305687"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-gfixed-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696986",
+        "7765686"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253102",
+        "6308774"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-gfixed-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696829",
+        "7759173"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253101",
+        "6304661"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-goriginal-sfixed/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696564",
+        "7758335"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253020",
+        "6304151"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-goriginal-sfixed/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696949",
+        "7761606"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253065",
+        "6306626"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-goriginal-soriginal/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7697051",
+        "7763132"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253063",
+        "6307652"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "cache-matrix-clean/r2-5M-goriginal-soriginal/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "7696966",
+        "7495205"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6253082",
+        "6121649"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-32768/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2201640571",
+        "2903626983"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2107530675",
+        "2782219492"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-32768/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2249586308",
+        "2716306601"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2158977524",
+        "2602631226"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-32768/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2696837837",
+        "1621976976"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2575795069",
+        "1548858192"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-32768/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "3110679572",
+        "2353943499"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-65536/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2249011817",
+        "3653276820"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2159202756",
+        "3508509450"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-65536/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2250833047",
+        "3867049288"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2164263799",
+        "3714337864"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-65536/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2100461801",
+        "2396235699"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2016060584",
+        "2298389946"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-65536/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "3018998525",
+        "2076979048"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-8192/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2418846426",
+        "1471712539"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2295550118",
+        "1401302336"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-8192/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2481291710",
+        "1548310498"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2375661382",
+        "1473802622"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-8192/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2328376532",
+        "1031485724"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2194732296",
+        "981239642"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r1-8192/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "3023264689",
+        "2151795481"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-32768/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2779497864",
+        "3083619573"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2654229520",
+        "2952036605"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-32768/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2257756248",
+        "2956425949"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2165353640",
+        "2835085438"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-32768/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2456897029",
+        "2353737341"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2362706793",
+        "2250353143"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-32768/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2686919039",
+        "2323709883"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-65536/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2559700668",
+        "3494914307"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2455431794",
+        "3352624089"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-65536/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2390793569",
+        "3707553727"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2294877048",
+        "3554990222"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-65536/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2511359443",
+        "2722637439"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2416053119",
+        "2607440358"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-65536/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2992160274",
+        "2238108061"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-8192/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2256797009",
+        "1231236345"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2071596477",
+        "1176845370"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-8192/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2512925062",
+        "1439563524"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2408316506",
+        "1367235650"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-8192/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2392522491",
+        "1176626552"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2277832051",
+        "1115546740"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "tcp-buffers/r2-8192/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "3029318887",
+        "2351840967"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-final/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2383894050",
+        "3313020610"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2288983922",
+        "3180726051"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-final/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2188984677",
+        "3792348902"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2065139117",
+        "3641460571"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-final/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2548738565",
+        "2734044295"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2369622081",
+        "2621670102"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-final/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2994239431",
+        "2179635076"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-main/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2330967287",
+        "1468383096"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2216604263",
+        "1394367494"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-main/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2248557043",
+        "1279667123"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2146475371",
+        "1222833570"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-main/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2070107557",
+        "1109424760"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1983917005",
+        "1052420244"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-main/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2726646507",
+        "2115527087"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-rounds12/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2529293145",
+        "1436006341"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2392759549",
+        "1366853947"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-rounds12/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2541097062",
+        "1344765164"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2436985142",
+        "1278527560"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-rounds12/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2504304800",
+        "1171190137"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2403685128",
+        "1111582851"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r1-rounds12/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2982583489",
+        "2180054573"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-final/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2357345035",
+        "3709023299"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2260660227",
+        "3561410109"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-final/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2487918531",
+        "3651998531"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2373704979",
+        "3506741586"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-final/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2109443706",
+        "2482703632"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1990993078",
+        "2381378286"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-final/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2909667552",
+        "2332820232"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-main/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2095856079",
+        "1433689311"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2003293951",
+        "1366411203"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-main/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2390913141",
+        "1700628557"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2170808597",
+        "1622004235"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-main/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2298892028",
+        "1080522233"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2188317768",
+        "1024780191"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-main/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2678925337",
+        "2211831010"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-rounds12/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2042531999",
+        "1620823474"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1954776327",
+        "1545500292"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-rounds12/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2439349998",
+        "1293983549"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2332596422",
+        "1228600592"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-rounds12/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2502497493",
+        "1154257039"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2379888997",
+        "1098442792"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/r2-rounds12/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2757687871",
+        "2142420029"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/steady-final/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "468439",
+        "78129444"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "80379",
+        "75184400"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/steady-final/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "838882",
+        "78418379"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/steady-main/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1230615",
+        "78635979"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "196411",
+        "75431503"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/steady-main/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "839505",
+        "78418380"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/steady-rounds12/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1232125",
+        "78636758"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "196413",
+        "75431502"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "main-comparison/steady-rounds12/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "834929",
+        "78418359"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "steady-60/steady-final/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "980393",
+        "156327152"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "196413",
+        "150404688"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "steady-60/steady-final/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "899162",
+        "156098265"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "steady-60/steady-main/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1655204",
+        "156448125"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "196412",
+        "150404690"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "steady-60/steady-main/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "901582",
+        "156098266"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "steady-60/steady-rounds12/aes128/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1661700",
+        "156425306"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "196412",
+        "150404690"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "steady-60/steady-rounds12/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "902922",
+        "156099075"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "rule-gateway/final-10000/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "10361",
+        "2717294"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "rule-gateway/final-100000/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "16791",
+        "2717311"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "rule-gateway/main-10000/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "36967",
+        "2717311"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "rule-gateway/main-100000/direct/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "18972",
+        "2717293"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r1-final/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2581785833",
+        "23066266"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2484293741",
+        "338"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r1-final/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "3220174858",
+        "28588863"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "3105489410",
+        "335"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r1-rounds12/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2315281670",
+        "21255710"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2231370262",
+        "338"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r1-rounds12/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2648038967",
+        "23266996"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2553645091",
+        "336"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r2-final/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2615690035",
+        "24280372"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2517628207",
+        "336"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r2-final/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2391481913",
+        "20977441"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2302100077",
+        "337"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r2-rounds12/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2695553590",
+        "23892090"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2594554506",
+        "334"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r2-rounds12/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2785809925",
+        "24151834"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2682862845",
+        "338"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r3-final/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2526918775",
+        "23007152"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2435842583",
+        "336"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r3-final/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2865557306",
+        "24381865"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2757090098",
+        "337"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r3-rounds12/aes256/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2539114712",
+        "23676003"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2443994776",
+        "335"
+      ]
+    ],
+    "file_bytes": 278528
+  },
+  "uplink-15s/r3-rounds12/chacha20/state.db": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2316600708",
+        "19231216"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "2232943124",
+        "336"
+      ]
+    ],
+    "file_bytes": 278528
+  }
+}
