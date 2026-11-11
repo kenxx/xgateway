@@ -167,7 +167,12 @@ impl MetricsSource for GatewayMetrics {
                 self.selector.sessions.attributed_counter_evictions(),
             );
             for (reason, dropped) in crate::proxy::udp_diagnostics::snapshot() {
-                sample(&mut text, "xgateway_proxy_udp_dropped_total", &[("reason", reason.into())], dropped);
+                sample(
+                    &mut text,
+                    "xgateway_proxy_udp_dropped_total",
+                    &[("reason", reason.into())],
+                    dropped,
+                );
             }
             let totals = self.selector.sessions.counters();
             sample(

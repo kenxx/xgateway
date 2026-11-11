@@ -331,19 +331,22 @@ impl SsUdpReceiver {
                     error,
                 )) => return Err(error.into()),
                 Err(error) => {
-                    super::udp_diagnostics::INVALID_RESPONSE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    super::udp_diagnostics::INVALID_RESPONSE
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::debug!(%error, "discard invalid encrypted UDP response");
                     continue;
                 }
             };
             let Some(control) = control else {
-                super::udp_diagnostics::UNEXPECTED_RESPONSE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                super::udp_diagnostics::UNEXPECTED_RESPONSE
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             };
             if destination != self.destination
                 || control.client_session_id != self.client_session_id
             {
-                super::udp_diagnostics::UNEXPECTED_RESPONSE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                super::udp_diagnostics::UNEXPECTED_RESPONSE
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             }
             return Ok((length, control));

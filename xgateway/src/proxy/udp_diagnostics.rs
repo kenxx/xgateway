@@ -19,7 +19,10 @@ pub(crate) fn snapshot() -> [(&'static str, u64); 4] {
 }
 
 pub(super) fn enqueue(sender: &mpsc::Sender<PacketBuffer>, packet: PacketBuffer) {
-    if matches!(sender.try_send(packet), Err(mpsc::error::TrySendError::Full(_))) {
+    if matches!(
+        sender.try_send(packet),
+        Err(mpsc::error::TrySendError::Full(_))
+    ) {
         QUEUE_FULL.fetch_add(1, Relaxed);
     }
 }
