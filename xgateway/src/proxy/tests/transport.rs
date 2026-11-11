@@ -103,7 +103,7 @@ async fn plaintext_node_group_counters_include_live_tcp_and_udp() {
     let packet = OriginalDatagram {
         client: "10.88.0.12:1234".parse().unwrap(),
         destination,
-        packet: b"metric-udp".to_vec(),
+        packet: b"metric-udp".to_vec().into(),
     };
     dispatch_udp(
         packet,

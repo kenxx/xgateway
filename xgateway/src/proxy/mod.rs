@@ -42,7 +42,7 @@ use tokio::{
     time::{Instant, interval, sleep_until},
 };
 use traffic::{CountingStream, Traffic};
-use transparent::{OriginalDatagram, ReplySockets, TransparentUdp};
+use transparent::{OriginalDatagram, PacketBuffer, ReplySockets, TransparentUdp};
 
 const MAX_TCP_CONNECTIONS: usize = 16_384;
 
@@ -370,7 +370,7 @@ where
 
 type UdpKey = (SocketAddr, SocketAddr);
 struct UdpAssociation {
-    sender: mpsc::Sender<Vec<u8>>,
+    sender: mpsc::Sender<PacketBuffer>,
     last_client: Arc<Mutex<Instant>>,
     abort: tokio::task::AbortHandle,
     handle: Option<SessionHandle>,
@@ -391,7 +391,7 @@ fn dispatch_udp(
     idle: Duration,
     replies: Arc<dyn UdpReplies>,
     sessions: &mut HashMap<UdpKey, UdpAssociation>,
-    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
+    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<PacketBuffer>)>,
 ) {
     dispatch_udp_managed(
         packet,
@@ -417,7 +417,7 @@ fn dispatch_udp_managed(
     idle: Duration,
     replies: Arc<dyn UdpReplies>,
     sessions: &mut HashMap<UdpKey, UdpAssociation>,
-    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
+    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<PacketBuffer>)>,
     registry: Option<Arc<SessionRegistry>>,
     flow_control: Arc<dyn FlowControl>,
 ) {
@@ -530,7 +530,7 @@ async fn udp_session(
     ss: SsClient,
     idle: Duration,
     replies: Arc<dyn UdpReplies>,
-    mut incoming: mpsc::Receiver<Vec<u8>>,
+    mut incoming: mpsc::Receiver<PacketBuffer>,
     traffic: Arc<Traffic>,
     selector: Arc<dyn NodeSelector>,
     last_client: Arc<Mutex<Instant>>,
