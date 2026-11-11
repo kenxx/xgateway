@@ -157,3 +157,6 @@ python3 scripts/benchmark-gateway.py --output target/focused-example \
 AES256 使用 `--modes aes256 --cases tcp-down-1`；ChaCha20 使用
 `--modes chacha20 --cases udp-up-64 --udp-small-rate 5M --seconds 5`。
 main 使用基准目录和 `--source-commit 21794ff`。各轮必须选新输出目录。
+
+
+后续源码核查发现了上游 ChaCha20 UDP 解密 cipher 缓存键的问题；证据、影响边界与第三/第四轮范围见 [后续计划](rounds-three-four-plan-2026-11-11.md)。该发现不改变本报告的原始成绩，也尚未证明是所有丢包的根因。
