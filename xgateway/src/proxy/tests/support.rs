@@ -111,6 +111,7 @@ pub(super) async fn ss_server(name: &str, method: &str) -> TestNode {
     });
     TestNode {
         config: NodeConfig {
+            prepared: Default::default(),
             name: name.into(),
             node_type: "ss2022".into(),
             address: address.to_string(),

@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
 use shadowsocks::{
-    config::{ServerConfig, ServerType},
+    config::ServerType,
     context::{Context, SharedContext},
     net::{TcpStream, UdpSocket},
     relay::{
@@ -63,24 +63,6 @@ impl Default for SsClient {
             budget: resources::global().clone(),
         }
     }
-}
-
-fn server(node: &NodeConfig) -> Result<ServerConfig> {
-    if node.node_type != "ss2022" {
-        bail!("unsupported node protocol")
-    }
-    let method: shadowsocks::crypto::CipherKind = node
-        .method
-        .parse()
-        .map_err(|error| anyhow::anyhow!("Shadowsocks method: {error}"))?;
-    if !method.is_aead_2022() {
-        bail!("node requires a Shadowsocks 2022 cipher")
-    }
-    let address = node
-        .address
-        .parse::<shadowsocks::config::ServerAddr>()
-        .map_err(|error| anyhow::anyhow!("Shadowsocks node address: {error}"))?;
-    ServerConfig::new(address, node.password.clone(), method).context("Shadowsocks node key")
 }
 
 impl SsClient {
@@ -182,7 +164,9 @@ impl SsClient {
         destination: Address,
         permit: FdPermit,
     ) -> Result<SsStream> {
-        let server = server(node).context(TransportStage::NodeConfiguration)?;
+        let server = node
+            .prepared_server()
+            .context(TransportStage::NodeConfiguration)?;
         // A domain node may race one IPv4 and one IPv6 socket. Keep its
         // additional ticket until the connect future has dropped the loser.
         let dialing = if matches!(
@@ -219,7 +203,7 @@ impl SsClient {
     }
 
     pub async fn udp(&self, node: &NodeConfig, destination: Address) -> Result<SsUdpSession> {
-        let server = server(node)?;
+        let server = node.prepared_server()?;
         let permit = self.budget.try_acquire(self.fd_class, 1)?;
         let mut socket = timeout(
             self.timeout,
@@ -351,7 +335,9 @@ impl SsUdpReceiver {
                     continue;
                 }
             };
-            let Some(control) = control else { continue };
+            let Some(control) = control else {
+                continue;
+            };
             if destination != self.destination
                 || control.client_session_id != self.client_session_id
             {

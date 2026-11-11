@@ -142,17 +142,8 @@ impl Config {
             {
                 bail!("only Shadowsocks 2022 nodes are supported")
             }
-            // Let shadowsocks validate key length and supported identity-key chains.
-            let method = node
-                .method
-                .parse()
-                .map_err(|error| anyhow::anyhow!("invalid Shadowsocks method: {error}"))?;
-            let server: shadowsocks::config::ServerAddr = node
-                .address
-                .parse()
-                .map_err(|error| anyhow::anyhow!("invalid Shadowsocks server address: {error}"))?;
-            shadowsocks::config::ServerConfig::new(server, node.password.clone(), method)
-                .context("invalid Shadowsocks key")?;
+            // Validate and retain the immutable parsed address/cipher/base key.
+            node.prepared_server().context("invalid Shadowsocks node")?;
         }
         if self.groups.len() > 64
             || u32::from(self.proxy.port_base) + 63 > u32::from(u16::MAX)

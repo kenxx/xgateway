@@ -162,6 +162,7 @@ async fn downstream_udp_pushes_do_not_extend_client_inactivity_timeout() {
         }
     })]);
     let node = NodeConfig {
+        prepared: Default::default(),
         name: "udp-push".into(),
         node_type: "ss2022".into(),
         address: address.to_string(),

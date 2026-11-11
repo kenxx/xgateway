@@ -192,7 +192,7 @@ pub struct DnsUpstream {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bootstrap: BTreeMap<String, Vec<IpAddr>>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {
     pub name: String,
@@ -202,6 +202,8 @@ pub struct NodeConfig {
     pub method: String,
     #[serde(skip_serializing)]
     pub password: String,
+    #[serde(skip)]
+    pub(crate) prepared: arc_swap::ArcSwapOption<super::node::PreparedServer>,
 }
 impl std::fmt::Debug for NodeConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

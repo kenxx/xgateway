@@ -1,5 +1,6 @@
 //! Configuration schema, validation and secret-safe serialization.
 mod codec;
+mod node;
 mod types;
 mod validation;
 
