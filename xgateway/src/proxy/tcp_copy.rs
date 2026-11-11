@@ -7,7 +7,11 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, copy_bidirectional_with_sizes};
 
 const BASE_SIZE: usize = 8192;
-const DEFAULT_SIZE: usize = BASE_SIZE;
+// SS2022 records hold up to 0xffff plaintext bytes. Receiving a complete
+// record avoids splitting it into eight 8KiB downstream writes. Keep upload
+// batches at the original size; symmetric larger buffers had mixed uplink
+// results. Admission bounds extra payload capacity to less than 7MiB globally.
+const DEFAULT_SIZES: (usize, usize) = (BASE_SIZE, 65_535);
 const LARGE_LIMIT: usize = 128;
 static BUDGET: BufferBudget = BufferBudget(AtomicUsize::new(0));
 struct BufferBudget(AtomicUsize);
@@ -33,24 +37,24 @@ impl Drop for Permit<'_> {
         self.0.0.fetch_sub(1, Relaxed);
     }
 }
-fn requested_size() -> usize {
+fn requested_sizes() -> (usize, usize) {
     #[cfg(feature = "benchmark-tcp")]
     {
-        static SIZE: std::sync::LazyLock<usize> =
-            std::sync::LazyLock::new(|| {
-                match std::env::var("XGATEWAY_BENCH_TCP_BUFFER").as_deref() {
-                    Ok("8192") => BASE_SIZE,
-                    Ok("32768") => 32768,
-                    Ok("65536") => 65536,
-                    Err(std::env::VarError::NotPresent) => DEFAULT_SIZE,
-                    _ => panic!("benchmark TCP buffer must be 8192, 32768, or 65536"),
-                }
-            });
+        static SIZE: std::sync::LazyLock<(usize, usize)> = std::sync::LazyLock::new(|| {
+            match std::env::var("XGATEWAY_BENCH_TCP_BUFFER").as_deref() {
+                Ok("8192") => (BASE_SIZE, BASE_SIZE),
+                Ok("32768") => (32768, 32768),
+                Ok("65535") => (65535, 65535),
+                Ok("65536") => (65536, 65536),
+                Err(std::env::VarError::NotPresent) => DEFAULT_SIZES,
+                _ => panic!("benchmark TCP buffer must be 8192, 32768, 65535, or 65536"),
+            }
+        });
         *SIZE
     }
     #[cfg(not(feature = "benchmark-tcp"))]
     {
-        DEFAULT_SIZE
+        DEFAULT_SIZES
     }
 }
 pub(super) async fn relay<A, B>(a: &mut A, b: &mut B) -> io::Result<(u64, u64)>
@@ -58,8 +62,14 @@ where
     A: AsyncRead + AsyncWrite + Unpin + ?Sized,
     B: AsyncRead + AsyncWrite + Unpin + ?Sized,
 {
-    let (size, _permit) = BUDGET.acquire(requested_size());
-    copy_bidirectional_with_sizes(a, b, size, size).await
+    let requested = requested_sizes();
+    let (allowed, _permit) = BUDGET.acquire(requested.0.max(requested.1));
+    let (upload, download) = if allowed == BASE_SIZE {
+        (BASE_SIZE, BASE_SIZE)
+    } else {
+        requested
+    };
+    copy_bidirectional_with_sizes(a, b, upload, download).await
 }
 
 #[cfg(test)]
