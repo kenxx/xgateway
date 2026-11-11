@@ -7,6 +7,7 @@ mod sessions;
 mod traffic;
 mod transparent;
 mod transport;
+pub(crate) mod udp_diagnostics;
 
 pub use client::{RejectedTarget, SsClient, SsStream, SsUdpSession, is_rejected_target};
 pub(crate) use diagnostics::{TransportStage, health_error_message};
@@ -435,7 +436,7 @@ fn dispatch_udp_managed(
             // FLOW uses client ingress last_seen. Refresh at listener receipt,
             // even when a full actor queue causes this datagram to be dropped.
             *last_client = Instant::now();
-            let _ = association.sender.try_send(packet.packet);
+            udp_diagnostics::enqueue(&association.sender, packet.packet);
             return;
         }
         // The data plane will create a fresh FLOW after the same client idle
@@ -483,7 +484,7 @@ fn dispatch_udp_managed(
     let handle = owner.as_ref().map(|owner| owner.handle());
     let traffic = Traffic::selected(group, selected.node.name());
     let (sender, receiver) = mpsc::channel(128);
-    let _ = sender.try_send(packet.packet);
+    udp_diagnostics::enqueue(&sender, packet.packet);
     let last_client = Arc::new(Mutex::new(Instant::now()));
     let actor_activity = last_client.clone();
     let actor_sender = sender.clone();
@@ -594,7 +595,7 @@ async fn udp_session(
             },
             response = receiver.recv(&mut buffer) => {
                 let (length, control) = response?;
-                if !session.accept_response(&control) {continue}
+                if !session.accept_response(&control) {udp_diagnostics::REPLAY_OR_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed); continue}
                 if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
                 selected.passive_success();
                 replies.send(key.1, key.0, &buffer[..length]).await?;
