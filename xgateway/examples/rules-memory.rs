@@ -48,12 +48,12 @@ unsafe impl GlobalAlloc for Meter {
 }
 #[global_allocator]
 static ALLOCATOR: Meter = Meter;
-fn rss() -> u64 {
+fn status_bytes(field: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .unwrap()
         .lines()
         .find_map(|line| {
-            line.strip_prefix("VmRSS:")
+            line.strip_prefix(field)
                 .map(|n| n.split_whitespace().next().unwrap().parse::<u64>().unwrap() * 1024)
         })
         .unwrap()
@@ -70,7 +70,7 @@ fn measure<T>(kind: &str, count: usize, compile: impl Fn() -> T, query: impl Fn(
     let allocated = BYTES.load(Relaxed) - bytes;
     let allocations = CALLS.load(Relaxed) - calls;
     let build_peak = PEAK.load(Relaxed) - live;
-    let resident = rss();
+    let resident = status_bytes("VmRSS:");
     let started = Instant::now();
     query(&old);
     let lookup_ns = started.elapsed().as_nanos();
@@ -78,12 +78,13 @@ fn measure<T>(kind: &str, count: usize, compile: impl Fn() -> T, query: impl Fn(
     let new = compile();
     let reload_ns = started.elapsed().as_nanos();
     let reload_peak = PEAK.load(Relaxed) - live;
-    let reload_rss = rss();
+    let reload_rss = status_bytes("VmRSS:");
+    let vm_hwm = status_bytes("VmHWM:");
     drop(old); // Existing connections may retain this entire snapshot in practice.
     let after_retire = LIVE.load(Relaxed) - live;
     black_box(&new);
     println!(
-        "{{\"kind\":\"{kind}\",\"count\":{count},\"build_ns\":{build_ns},\"retained_bytes\":{retained},\"allocation_calls\":{allocations},\"allocated_bytes\":{allocated},\"build_peak_bytes\":{build_peak},\"rss_bytes\":{resident},\"lookup_ns\":{lookup_ns},\"queries\":100000,\"reload_ns\":{reload_ns},\"reload_peak_bytes\":{reload_peak},\"reload_rss_bytes\":{reload_rss},\"after_retire_bytes\":{after_retire}}}"
+        "{{\"kind\":\"{kind}\",\"count\":{count},\"build_ns\":{build_ns},\"retained_bytes\":{retained},\"allocation_calls\":{allocations},\"allocated_bytes\":{allocated},\"build_peak_bytes\":{build_peak},\"rss_bytes\":{resident},\"lookup_ns\":{lookup_ns},\"queries\":100000,\"reload_ns\":{reload_ns},\"reload_peak_bytes\":{reload_peak},\"reload_rss_bytes\":{reload_rss},\"vm_hwm_bytes\":{vm_hwm},\"after_retire_bytes\":{after_retire}}}"
     );
 }
 fn main() {
