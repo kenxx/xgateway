@@ -80,3 +80,20 @@ is an explicit exception for a test kernel lacking nft flowtable, not a
 production setting. Keep results obtained with it separate from flowtable-
 enabled or differently offloaded baselines. The [upstream analysis](../../docs/benchmarks/openwrt-openclash-analysis-2026-11-11.md)
 records pinned OpenWrt, OpenClash, LuCI, mihomo and nlbwmon implementation links.
+
+## UDP / eBPF candidate comparison
+
+`../benchmark-gateway-comparison.py` compares frozen daemon/BPF pairs with the
+same container and harness. It alternates version order across three rounds,
+then records a continuous 60-second 20Mbps workload for DIRECT and AES128.
+`--baseline-ref` / `--candidate-ref` record binary source separately from the
+current harness checkout; preserve the matching binary files and hashes.
+
+`summarize-gateway-comparison.py` validates all rounds, echo counts, database
+integrity, binary hashes and the common image/kernel/peer/harness, then emits
+CSV and JSON. `--archive` saves compressed raw records and configuration/map
+observations to a fresh directory. See [the comparison report](../../docs/benchmarks/udp-ebpf-optimization-2026-11-11.md).
+
+`udp-allocation.rs` measures only payload allocation using the production
+buffer implementation and an allocator counter. It excludes network I/O,
+SS and BPF, so its allocation savings are not network throughput savings.

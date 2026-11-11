@@ -17,6 +17,7 @@ import tempfile
 P = argparse.ArgumentParser()
 P.add_argument('--output', default='/results')
 P.add_argument('--daemon', default='/repo/target/release/xgatewayd')
+P.add_argument('--gateway-cpus', default='0,1')
 P.add_argument('--bpf-object', default='/repo/target/bpfel-unknown-none/release/xgateway-ebpf')
 P.add_argument('--seconds', type=int, default=10)
 P.add_argument('--repeats', type=int, default=3)
@@ -204,7 +205,7 @@ def main():
         'iperf_version': run('iperf3', '--version'), 'ssserver_version': run('/repo/target/gateway-baseline-tools/ssserver', '--version'),
         'arguments': vars(A), 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, '/repo/target/gateway-baseline-tools/ssserver']},
         'offloads': {i: run('ethtool', '-k', i, ns='g') for i in ['xg-lan', 'xg-wan']},
-        'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': '0,1', 'client': '2', 'ss_and_iperf_server': '3'}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
+        'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': A.gateway_cpus, 'client': '2', 'ss_and_iperf_server': '3'}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
     (OUT / 'environment.json').write_text(json.dumps(meta, indent=2))
     iperf_server = start(['iperf3', '-s'], 'u', '3', OUT / 'iperf-server.log')
     echo_server = None
@@ -231,7 +232,7 @@ def main():
                     time.sleep(1)
                     if ss.poll() is not None:
                         raise RuntimeError((directory / 'ss.log').read_text())
-                daemon = start([A.daemon, '-c', str(path), '--bpf-object', A.bpf_object], 'g', '0,1', directory / 'daemon.log')
+                daemon = start([A.daemon, '-c', str(path), '--bpf-object', A.bpf_object], 'g', A.gateway_cpus, directory / 'daemon.log')
                 deadline = time.monotonic() + 90
                 while True:
                     if daemon.poll() is not None:

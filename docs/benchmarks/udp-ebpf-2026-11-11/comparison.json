@@ -1,0 +1,47 @@
+{
+  "arguments": {
+    "output": "target/udp-ebpf-comparison/results",
+    "baseline_binaries": "target/udp-ebpf-comparison/baseline",
+    "candidate_binaries": "target/udp-ebpf-comparison/candidate",
+    "baseline_ref": "21794ff",
+    "candidate_ref": "65ca5fb",
+    "rounds": 3,
+    "seconds": 5,
+    "steady_seconds": 60,
+    "without_flowtable": true,
+    "modes": [
+      "direct",
+      "aes128",
+      "aes256",
+      "chacha20"
+    ]
+  },
+  "variants": {
+    "main": {
+      "commit": "21794ff76adcc1b98c0d22adf28d82f0d09a8857",
+      "files": {
+        "xgatewayd": {
+          "path": "target/udp-ebpf-comparison/baseline/xgatewayd",
+          "sha256": "26f89bc281984a25e1d1e761df12a23fff542d9ca267a8594c0b37788cdbce80"
+        },
+        "xgateway-ebpf": {
+          "path": "target/udp-ebpf-comparison/baseline/xgateway-ebpf",
+          "sha256": "1960a7c9267fdc430c4b5460a1403f97f2fae8bb612bbeb547cf579092bbe2c2"
+        }
+      }
+    },
+    "candidate": {
+      "commit": "65ca5fbf01d9c0447c536d656e751ddae24e87f4",
+      "files": {
+        "xgatewayd": {
+          "path": "target/udp-ebpf-comparison/candidate/xgatewayd",
+          "sha256": "8d948cc564c358fc3c10c342090421a59aea8e950777b16a26fc104b6447e22a"
+        },
+        "xgateway-ebpf": {
+          "path": "target/udp-ebpf-comparison/candidate/xgateway-ebpf",
+          "sha256": "d7163c87002a21ae386903dbc5e8d2e2ea67b5ee9df7812eecb0fd9d74f16a2b"
+        }
+      }
+    }
+  }
+}
