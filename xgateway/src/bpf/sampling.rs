@@ -2,7 +2,7 @@
 use anyhow::Result;
 use std::time::{Duration, Instant};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MapSample<T> {
     pub items: Vec<T>,
     pub complete: bool,

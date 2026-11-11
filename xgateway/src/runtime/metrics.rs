@@ -6,6 +6,7 @@ use crate::dhcp::DhcpClock;
 pub(super) struct GatewayMetrics {
     pub(super) selector: Arc<Selector>,
     pub(super) bpf: Arc<Mutex<Bpf>>,
+    pub(super) telemetry: Arc<super::telemetry::Telemetry>,
     pub(super) dns: Arc<DnsState>,
     pub(super) store: Store,
 }
@@ -21,14 +22,10 @@ impl MetricsSource for GatewayMetrics {
                     .traffic_metrics(chrono::Utc::now().timestamp())
                     .await?,
             );
-            let (stats, flows, lost) = {
-                let maps = self.bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
-                (
-                    maps.bounded_stats(10_000)?,
-                    maps.bounded_flows(10_000)?,
-                    maps.stats_lost()?,
-                )
-            };
+            let stats = self.telemetry.stats(&self.bpf, snapshot.generation)?;
+            let flows = self.telemetry.flows(&self.bpf, snapshot.generation)?;
+            let (stats, lost) = &stats.value;
+            let flows = &flows.value;
             let names: BTreeMap<_, _> = snapshot
                 .registry
                 .all_entries()
@@ -63,7 +60,7 @@ impl MetricsSource for GatewayMetrics {
                 flows.scanned,
                 flows.items.len(),
             );
-            for (key, stats) in stats.items {
+            for (key, stats) in &stats.items {
                 let attributed = history.get(&key.generation);
                 let rule = attributed
                     .and_then(|version| {
@@ -247,7 +244,7 @@ impl MetricsSource for GatewayMetrics {
                     })
                     .count(),
             );
-            render_flow_counts(&mut text, &flows, snapshot.generation, |generation, id| {
+            render_flow_counts(&mut text, flows, snapshot.generation, |generation, id| {
                 if id < 2 {
                     return target(id);
                 }

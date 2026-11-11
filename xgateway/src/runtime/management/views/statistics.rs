@@ -107,14 +107,14 @@ impl GatewayApi {
                 .as_ref()
                 .expect("business DNS counters requested");
             view.stats = json!({"counter_epoch":format!("ctr_{}",view.meta.instance_id),"counter_since":self.started_at,
-            "sample_started_at":view.meta.observed_at,"sample_completed_at":chrono::Utc::now().to_rfc3339(),
+            "sample_started_at":observations.flows_counted_at.clone().min(observations.stats_counted_at.clone()),"sample_completed_at":chrono::Utc::now().to_rfc3339(),
             "proxy":{"sessions_open":{"tcp":tcp,"udp":udp},"sessions_created_total":counters.created_total.to_string(),
                 "attribution_complete":view.proxy_counters_complete,
                 "retired_detail_evictions_total":self.selector.sessions.attributed_counter_evictions().to_string(),
                 "sessions_closed_total":counters.closed_total.to_string(),"stale_generation_sessions_open":stale,
                 "payload_from_client_total":counters.payload_from_client_total.to_string(),"payload_to_client_total":counters.payload_to_client_total.to_string()},
             "flow_observations":{"cached_entries":if flows.complete{Some(flows.items.len())}else{None},"captured_entries":flows.items.len(),
-                "by_target":by_target,"approximate":true,"complete":flows.complete,"counted_at":view.meta.observed_at},
+                "by_target":by_target,"approximate":true,"complete":flows.complete,"counted_at":observations.flows_counted_at},
             "dataplane":dataplane,
             "fd_resources":crate::resources::global().snapshot(),
             "dns":{"queries_total":dns.queries_total.to_string(),"cache_hits_total":dns.cache_hits_total.to_string(),"aaaa_suppressed_total":dns.aaaa_suppressed_total.to_string(),"decisions_total":dns.decisions_total.to_string(),"decision_overflow_total":dns.decision_overflow_total.to_string(),"decision_counts_complete":dns.decision_counts_complete,"mapping_conflicts_total":self.dns.conflict_count().to_string()},

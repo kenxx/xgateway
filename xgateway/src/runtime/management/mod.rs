@@ -31,6 +31,7 @@ pub(super) struct ApiReload {
 pub(super) struct GatewayApi {
     pub selector: Arc<Selector>,
     pub bpf: Arc<Mutex<Bpf>>,
+    pub telemetry: Arc<super::telemetry::Telemetry>,
     pub dns: Arc<DnsState>,
     pub dhcp: crate::dhcp::DhcpHandle,
     pub store: Store,

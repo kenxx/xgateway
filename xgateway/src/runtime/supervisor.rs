@@ -216,6 +216,7 @@ pub(super) async fn run_initialized(
     let api = Arc::new(GatewayApi {
         selector: selector.clone(),
         bpf: bpf.clone(),
+        telemetry: Default::default(),
         dns: dns.clone(),
         dhcp: dhcp_handle,
         store: store.clone(),
@@ -502,7 +503,13 @@ pub(super) async fn run_initialized(
         while tasks.join_next().await.is_some() {}
     }
     stop_background(&mut health_task.task).await;
-    if let Err(error) = super::traffic::collect_traffic(&api).await {
+    if let Err(error) = async {
+        let captured = super::traffic::collect_traffic(&api).await;
+        let flushed = api.store.flush_traffic().await;
+        captured.and(flushed)
+    }
+    .await
+    {
         tracing::error!(%error,"final traffic checkpoint failed");
         if outcome.is_ok() {
             outcome = Err(error);

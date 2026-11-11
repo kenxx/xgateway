@@ -44,7 +44,9 @@ pub struct Store {
     traffic_reader: Arc<Mutex<Connection>>,
     path: Arc<Option<PathBuf>>,
     operations: Arc<AtomicU64>,
+    traffic_revision: Arc<AtomicU64>,
     limits: capacity::Limits,
+    pub(crate) traffic_buffer: Arc<tokio::sync::Mutex<crate::traffic::buffer::Buffer>>,
 }
 
 impl Store {
@@ -55,6 +57,7 @@ impl Store {
         let connection = tokio::task::spawn_blocking(move || -> Result<Connection> {
             let mut connection = Connection::open(&path)
                 .with_context(|| format!("open SQLite store {}", path.display()))?;
+            connection.set_prepared_statement_cache_capacity(64);
             connection.busy_timeout(std::time::Duration::from_secs(5))?;
             capacity::configure(&connection)?;
             connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -142,6 +145,7 @@ impl Store {
                         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
                             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
                     )?;
+                    reader.set_prepared_statement_cache_capacity(64);
                     reader.busy_timeout(std::time::Duration::from_secs(5))?;
                     reader.pragma_update(None, "query_only", true)?;
                     Ok(reader)
@@ -155,7 +159,9 @@ impl Store {
             traffic_reader,
             path: Arc::new(database_path),
             operations: Arc::new(AtomicU64::new(0)),
+            traffic_revision: Arc::new(AtomicU64::new(0)),
             limits: capacity::Limits::default(),
+            traffic_buffer: Default::default(),
         })
     }
 
@@ -169,10 +175,15 @@ impl Store {
             self.path.is_some() && self.operations.fetch_add(1, Ordering::Relaxed) % 32 == 31;
         let path = self.path.clone();
         let limits = self.limits;
+        let revision = self.traffic_revision.clone();
         Self::on_connection(self.connection.clone(), move |connection| {
+            let changes = connection.total_changes();
             let result = action(connection);
             if maintain && let Err(error) = capacity::maintain(connection, path.as_ref().as_deref(), limits, chrono::Utc::now().timestamp()) {
                 tracing::warn!(%error, "storage maintenance deferred; gateway state remains available");
+            }
+            if connection.total_changes() != changes {
+                revision.fetch_add(1, Ordering::Release);
             }
             result
         }).await
@@ -192,6 +203,7 @@ impl Store {
     {
         let path = self.path.clone();
         let limits = self.limits;
+        let revision = self.traffic_revision.clone();
         Self::on_connection(self.connection.clone(), move |connection| {
             capacity::admit_history(
                 connection,
@@ -200,7 +212,9 @@ impl Store {
                 now,
                 reserve_bytes,
             )?;
-            action(connection)
+            let result = action(connection);
+            revision.fetch_add(1, Ordering::Release);
+            result
         })
         .await
     }
@@ -229,6 +243,14 @@ impl Store {
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
         Self::on_connection(self.traffic_reader.clone(), action).await
+    }
+
+    pub(crate) fn traffic_reader_is_shared(&self) -> bool {
+        Arc::ptr_eq(&self.connection, &self.traffic_reader)
+    }
+
+    pub(crate) fn traffic_write_revision(&self) -> u64 {
+        self.traffic_revision.load(Ordering::Acquire)
     }
 
     async fn on_connection<T, F>(connection: Arc<Mutex<Connection>>, action: F) -> Result<T>

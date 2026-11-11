@@ -78,8 +78,9 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
         });
         acknowledged.push(sample);
     }
-    api.store
-        .record_traffic(Batch {
+    let committed = api
+        .store
+        .sample_traffic(Batch {
             epoch: api.selector.sessions.instance_id().into(),
             at: chrono::Utc::now().timestamp(),
             readings,
@@ -89,7 +90,9 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             attachments_complete,
         })
         .await?;
-    api.selector.sessions.traffic.acknowledge(&acknowledged);
+    if committed {
+        api.selector.sessions.traffic.acknowledge(&acknowledged);
+    }
     Ok(())
 }
 

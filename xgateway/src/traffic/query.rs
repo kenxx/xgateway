@@ -1,3 +1,4 @@
+pub(super) mod pending;
 use super::*;
 use crate::api::views::ViewError;
 use anyhow::Result;
@@ -258,9 +259,21 @@ fn history_complete(status: &Value, q: &TrafficQuery) -> bool {
         && (last_hour >= q.to || q.from.max(last_hour) > minute)
 }
 
-pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Value> {
-    let tx = connection.transaction()?;
-    let aggregated = aggregate(&tx, q, true)?;
+pub(super) fn read(
+    connection: &Connection,
+    q: &TrafficQuery,
+    overlay: &pending::Overlay,
+) -> Result<Value> {
+    let tx = connection;
+    let mut aggregated = aggregate(tx, q, true)?;
+    let mut status = health(tx, chrono::Utc::now().timestamp())?;
+    overlay.apply(
+        q,
+        &mut aggregated,
+        &mut status,
+        true,
+        chrono::Utc::now().timestamp(),
+    )?;
     let mut clients = aggregated
         .clients
         .into_values()
@@ -310,7 +323,6 @@ pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Valu
         series.push(value);
         bucket += q.interval;
     }
-    let mut status = health(&tx, chrono::Utc::now().timestamp())?;
     let history_complete = history_complete(&status, q);
     status["history_complete"] = json!(history_complete);
     status["complete"] = json!(status["complete"] == true && history_complete);
@@ -326,12 +338,18 @@ pub(super) fn read(connection: &mut Connection, q: &TrafficQuery) -> Result<Valu
     )
 }
 
-pub(super) fn metrics(connection: &mut Connection, now: i64) -> Result<String> {
+pub(super) fn metrics(
+    connection: &Connection,
+    now: i64,
+    overlay: &pending::Overlay,
+) -> Result<String> {
     use crate::metrics::sample;
-    let tx = connection.transaction()?;
+    let tx = connection;
     let q = TrafficQuery::parse(&BTreeMap::new(), now).map_err(|e| anyhow::anyhow!(e.message))?;
-    let aggregated = aggregate(&tx, &q, false)?;
-    let status = health(&tx, now)?;
+    let mut aggregated = aggregate(tx, &q, false)?;
+    let mut status = health(tx, now)?;
+    let persisted_at = status["last_collected_at"].as_i64().unwrap_or(0);
+    overlay.apply(&q, &mut aggregated, &mut status, false, now)?;
     let mut text = String::new();
     for (name, help) in [
         (
@@ -406,6 +424,18 @@ pub(super) fn metrics(connection: &mut Connection, now: i64) -> Result<String> {
             );
         }
     }
+    sample(
+        &mut text,
+        "xgateway_traffic_last_persisted_timestamp_seconds",
+        &[],
+        persisted_at,
+    );
+    sample(
+        &mut text,
+        "xgateway_traffic_pending_samples",
+        &[],
+        overlay.samples,
+    );
     text.push_str("# TYPE xgateway_traffic_unattributed_bytes_total counter\n");
     for (measure, direction, field) in [
         ("l3", "upload", "l3_unattributed_upload_bytes"),
