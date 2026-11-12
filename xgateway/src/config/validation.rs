@@ -14,6 +14,32 @@ pub fn valid_interface(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
+
+/// User-defined proxy identities must survive rule parsing, URI paths and traffic storage.
+pub(crate) fn valid_proxy_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value.trim() == value
+        && !matches!(value, "." | ".." | "DIRECT" | "REJECT")
+        && !value.contains(['/', '\\', ','])
+        && !value.chars().any(char::is_control)
+}
+
+impl DnsConfig {
+    pub(crate) fn validate_capacity(&self) -> Result<()> {
+        if self.upstreams.len() > 1024
+            || self
+                .upstreams
+                .iter()
+                .map(|upstream| upstream.servers.len())
+                .sum::<usize>()
+                > 4096
+        {
+            bail!("DNS upstream observation capacity exceeded");
+        }
+        Ok(())
+    }
+}
 impl Config {
     pub fn validate(&self) -> Result<()> {
         self.validate_network()?;
@@ -126,11 +152,10 @@ impl Config {
     fn validate_nodes_and_groups(&self) -> Result<()> {
         let mut names = BTreeSet::new();
         for node in &self.nodes {
-            if node.name.is_empty()
-                || matches!(node.name.as_str(), "DIRECT" | "REJECT")
-                || !names.insert(node.name.clone())
-            {
-                bail!("duplicate or reserved node name")
+            if !valid_proxy_name(&node.name) || !names.insert(node.name.clone()) {
+                bail!(
+                    "node name must be unique, URI-safe and 1..=256 bytes, excluding DIRECT/REJECT"
+                )
             }
             if node.node_type != "ss2022"
                 || !matches!(
@@ -152,11 +177,10 @@ impl Config {
             bail!("at most 64 groups and a valid port-base are required")
         }
         for group in &self.groups {
-            if group.name.is_empty()
-                || matches!(group.name.as_str(), "DIRECT" | "REJECT")
-                || !names.insert(group.name.clone())
-            {
-                bail!("duplicate or reserved group name")
+            if !valid_proxy_name(&group.name) || !names.insert(group.name.clone()) {
+                bail!(
+                    "group name must be unique, URI-safe and 1..=256 bytes, excluding DIRECT/REJECT"
+                )
             }
         }
         if xgateway_common::socket_mark_target(self.routing.fwmark).is_some() {
@@ -233,6 +257,7 @@ impl Config {
     }
 
     fn validate_services(&self) -> Result<()> {
+        self.dns.validate_capacity()?;
         let targets: BTreeSet<_> = self.groups.iter().map(|g| g.name.as_str()).collect();
         let groups: BTreeMap<_, _> = self
             .groups

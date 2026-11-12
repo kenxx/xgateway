@@ -212,6 +212,26 @@ fn old_ranges_require_hour_resolution_including_partial_retention_hour() {
     assert_eq!((q.from, q.to), (cutoff, cutoff + 60));
 }
 
+#[test]
+fn expired_history_is_rejected_instead_of_reported_as_complete_zero_traffic() {
+    let parameters = BTreeMap::from([
+        ("from".into(), (NOW - 40 * 86400).to_string()),
+        ("to".into(), (NOW - 39 * 86400).to_string()),
+    ]);
+    assert!(TrafficQuery::parse(&parameters, NOW).is_err());
+    let oldest_hour = NOW / 3600 * 3600 - RETENTION_SECONDS;
+    let mut boundary = BTreeMap::from([
+        ("from".into(), oldest_hour.to_string()),
+        ("to".into(), (oldest_hour + 3600).to_string()),
+    ]);
+    assert_eq!(
+        TrafficQuery::parse(&boundary, NOW).unwrap().from,
+        oldest_hour
+    );
+    boundary.insert("from".into(), (oldest_hour - 1).to_string());
+    assert!(TrafficQuery::parse(&boundary, NOW).is_err());
+}
+
 #[tokio::test]
 async fn retention_cleanup_is_bounded_and_continues_next_sample() {
     let store = Store::open(":memory:").await.unwrap();

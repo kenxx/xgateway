@@ -15,7 +15,7 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use tokio::sync::watch;
 
 use crate::{
-    config::{GroupConfig, GroupKind, LbStrategy, NodeConfig},
+    config::{GroupConfig, GroupKind, LbStrategy, NodeConfig, valid_proxy_name},
     store::Store,
 };
 
@@ -896,8 +896,7 @@ fn build_inner(
 ) -> Result<Inner> {
     let mut node_map = HashMap::new();
     for node in nodes {
-        if node.name.is_empty()
-            || matches!(node.name.as_str(), "DIRECT" | "REJECT")
+        if !valid_proxy_name(&node.name)
             || node_map
                 .insert(node.name.clone(), Arc::new(node.clone()))
                 .is_some()
@@ -907,8 +906,7 @@ fn build_inner(
     }
     let mut group_map = HashMap::new();
     for group in groups {
-        if group.name.is_empty()
-            || matches!(group.name.as_str(), "DIRECT" | "REJECT")
+        if !valid_proxy_name(&group.name)
             || node_map.contains_key(&group.name)
             || group_map
                 .insert(group.name.clone(), group.clone())

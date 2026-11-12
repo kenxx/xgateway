@@ -54,3 +54,28 @@ async fn request_body_limits_and_content_type_are_enforced() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test(start_paused = true)]
+async fn stalled_request_body_returns_a_documented_error_without_acceptance() {
+    let fixture = fixture().await;
+    let body = Body::from_stream(futures::stream::pending::<
+        std::result::Result<bytes::Bytes, std::io::Error>,
+    >());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/config/validate")
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .header("x-request-id", "test-request")
+        .header("content-type", "application/json")
+        .body(body)
+        .unwrap();
+    let (status, value) = json_response(router(fixture.app, false), req).await;
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(value["error"]["code"], "request_timeout");
+    assert!(crate::api::openapi::validate_fixture(&value, "Error"));
+    assert!(
+        crate::api::openapi::document()["paths"]["/config/validate"]["post"]["responses"]["408"]
+            .is_object()
+    );
+    assert_eq!(fixture.backend.executions.load(Ordering::SeqCst), 0);
+}

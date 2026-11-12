@@ -2,7 +2,7 @@
 
 发布分支是 `main`，整个 Rust workspace 作为一个产品 `xgateway` 统一版本。
 
-首次发布使用 patch changeset：未发布基线 `0.0.0` → 首个版本 `0.0.1`。
+产品版本见根 `package.json` 与 `CHANGELOG.md`。每次用户可见的修改添加相应 changeset，版本 PR 统一递增产品版本。
 
 ```bash
 npm ci

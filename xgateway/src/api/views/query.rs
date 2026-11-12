@@ -2,23 +2,7 @@
 use super::{Query, ViewError};
 use std::net::Ipv4Addr;
 pub fn normalize_domain(value: &str) -> Result<String, ViewError> {
-    let value = value.trim_end_matches('.');
-    let normalized = idna::domain_to_ascii(value)
-        .map_err(|_| ViewError::invalid("invalid domain name"))?
-        .to_ascii_lowercase();
-    if normalized.is_empty()
-        || normalized.len() > 253
-        || normalized.split('.').any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label
-                    .bytes()
-                    .any(|byte| !(byte.is_ascii_alphanumeric() || b"-_".contains(&byte)))
-        })
-    {
-        return Err(ViewError::invalid("invalid domain name"));
-    }
-    Ok(normalized)
+    crate::domain::normalize_domain(value).map_err(|_| ViewError::invalid("invalid domain name"))
 }
 pub fn domain_suffix(domain: &str, suffix: &str) -> bool {
     domain == suffix

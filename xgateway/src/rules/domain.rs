@@ -88,7 +88,7 @@ impl DomainMatcher {
     }
 
     pub fn decide(&self, domain: &str) -> Option<Decision> {
-        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        let domain = canonical_name(domain).ok()?;
         let mut best = self.exact.get(&domain).copied();
         let mut node = &self.suffix;
         for label in domain.rsplit('.') {
@@ -113,20 +113,7 @@ impl DomainMatcher {
 }
 
 pub(crate) fn canonical_name(name: &str) -> Result<String> {
-    let name = name.trim_end_matches('.').to_ascii_lowercase();
-    if name.is_empty()
-        || name.len() > 253
-        || name.split('.').any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label
-                    .chars()
-                    .any(|c| c.is_whitespace() || matches!(c, '*' | ',' | '/' | ':'))
-        })
-    {
-        bail!("invalid domain name {name:?}");
-    }
-    Ok(name)
+    crate::domain::normalize_domain(name)
 }
 
 pub(crate) fn earlier(a: Decision, b: Decision) -> Decision {
@@ -184,6 +171,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(matcher.decide("abc.test"), Some(decision(0)));
+    }
+
+    #[test]
+    fn unicode_exact_suffix_and_api_queries_share_idna_names() {
+        let patterns = [
+            Matcher::Domain("例子.中国".into()),
+            Matcher::DomainSuffix("例子.中国".into()),
+        ];
+        let matcher = DomainMatcher::compile(
+            patterns
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m, decision(i as u16))),
+        )
+        .unwrap();
+        let ascii = crate::api::views::normalize_domain("例子.中国.").unwrap();
+        assert_eq!(matcher.decide(&ascii), Some(decision(0)));
+        assert_eq!(matcher.decide("例子.中国"), Some(decision(0)));
+        assert_eq!(matcher.decide(&format!("www.{ascii}")), Some(decision(1)));
+        assert_eq!(matcher.decide("www.例子.中国"), Some(decision(1)));
     }
 
     #[test]

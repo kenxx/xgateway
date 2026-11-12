@@ -43,21 +43,13 @@ pub fn parse_provider(spec: &ProviderConfig, bytes: &[u8]) -> Result<RuleSet> {
     }
 }
 pub struct ProviderManager {
-    base: PathBuf,
     cache: PathBuf,
-    downloader: Arc<dyn ProviderDownloader>,
     last: BTreeMap<String, Instant>,
 }
 impl ProviderManager {
-    pub fn new(
-        config_path: &Path,
-        data_dir: &Path,
-        downloader: Arc<dyn ProviderDownloader>,
-    ) -> Self {
+    pub fn new(data_dir: &Path) -> Self {
         Self {
-            base: config_path.parent().unwrap_or(Path::new(".")).to_owned(),
             cache: data_dir.join("providers"),
-            downloader,
             last: BTreeMap::new(),
         }
     }
@@ -71,48 +63,6 @@ impl ProviderManager {
             bail!("invalid provider cache name")
         }
         Ok(self.cache.join(format!("{name}.rules")))
-    }
-    pub async fn load(
-        &mut self,
-        specs: &BTreeMap<String, ProviderConfig>,
-    ) -> Result<BTreeMap<String, RuleSet>> {
-        let mut result = BTreeMap::new();
-        for (name, spec) in specs {
-            let bytes = if let Some(path) = &spec.path {
-                tokio::fs::read(self.base.join(path))
-                    .await
-                    .with_context(|| format!("read provider {name}"))?
-            } else {
-                let url = spec.url.as_deref().context("provider missing URL")?;
-                match self
-                    .downloader
-                    .download(url, &spec.via)
-                    .await
-                    .and_then(|b| {
-                        parse_provider(spec, &b)?;
-                        Ok(b)
-                    }) {
-                    Ok(bytes) => {
-                        self.save(name, &bytes).await?;
-                        bytes
-                    }
-                    Err(error) => {
-                        tracing::warn!(provider=%name,%error,"download failed; use validated previous provider");
-                        tokio::fs::read(self.cache_path(name)?)
-                            .await
-                            .with_context(|| {
-                                format!("provider {name} unavailable and has no previous cache")
-                            })?
-                    }
-                }
-            };
-            result.insert(
-                name.clone(),
-                parse_provider(spec, &bytes).with_context(|| format!("parse provider {name}"))?,
-            );
-            self.last.insert(name.clone(), Instant::now());
-        }
-        Ok(result)
     }
     async fn save(&self, name: &str, bytes: &[u8]) -> Result<()> {
         tokio::fs::create_dir_all(&self.cache).await?;
@@ -158,112 +108,126 @@ impl ProviderManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    struct Fake {
-        fail: AtomicBool,
-    }
-    impl ProviderDownloader for Fake {
+    use crate::{
+        api::candidates::{self, Fetch, Inputs, Source},
+        config::Config,
+    };
+    use std::{collections::BTreeSet, sync::Mutex};
+
+    struct Download(Mutex<Option<Vec<u8>>>);
+    impl ProviderDownloader for Download {
         fn download<'a>(&'a self, _: &'a str, _: &'a str) -> DownloadFuture<'a> {
-            Box::pin(async move {
-                if self.fail.load(Ordering::SeqCst) {
-                    bail!("offline")
-                }
-                Ok(b"example.com\n+.example.org\n".to_vec())
-            })
+            Box::pin(async { self.0.lock().unwrap().clone().context("offline") })
         }
     }
-    #[tokio::test]
-    async fn preserves_previous_when_network_fails() {
-        let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("config.yaml");
-        let fetcher = Arc::new(Fake {
-            fail: AtomicBool::new(false),
-        });
-        let mut manager = ProviderManager::new(&source, temp.path(), fetcher.clone());
-        let spec = ProviderConfig {
+    fn spec(path: Option<PathBuf>) -> ProviderConfig {
+        ProviderConfig {
             provider_type: "clash".into(),
             behavior: Some("domain".into()),
-            path: None,
-            url: Some("https://example.com/list".into()),
+            url: path.is_none().then(|| "https://example.com/rules".into()),
+            path,
             interval: Duration::from_secs(1),
             via: "DIRECT".into(),
-        };
-        let specs = BTreeMap::from([("domains".into(), spec)]);
-        let first = manager.load(&specs).await.unwrap();
-        fetcher.fail.store(true, Ordering::SeqCst);
-        let second = manager.load(&specs).await.unwrap();
-        assert_eq!(first["domains"].rules.len(), second["domains"].rules.len());
-    }
-    #[tokio::test]
-    async fn relative_paths_and_no_cache_escape() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("rules.txt"), "10.0.0.0/8").unwrap();
-        let spec = ProviderConfig {
-            provider_type: "clash".into(),
-            behavior: Some("ipcidr".into()),
-            path: Some("rules.txt".into()),
-            url: None,
-            interval: Duration::from_secs(1),
-            via: "DIRECT".into(),
-        };
-        let mut manager = ProviderManager::new(
-            &temp.path().join("config.yaml"),
-            temp.path(),
-            Arc::new(DirectDownloader::default()),
-        );
-        assert_eq!(
-            manager
-                .load(&BTreeMap::from([("local".into(), spec)]))
-                .await
-                .unwrap()["local"]
-                .rules
-                .len(),
-            1
-        );
-        assert!(manager.cache_path("../../x").is_err());
-    }
-    struct MutableDownload(Mutex<Vec<u8>>);
-    use std::sync::Mutex;
-    impl ProviderDownloader for MutableDownload {
-        fn download<'a>(&'a self, _: &'a str, _: &'a str) -> DownloadFuture<'a> {
-            Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
         }
     }
+    fn write_config(directory: &Path, specs: &BTreeMap<String, ProviderConfig>) -> PathBuf {
+        let mut config = Config::parse(include_str!("../../config.example.yaml")).unwrap();
+        config.nodes.clear();
+        config.groups.clear();
+        config.rules = vec!["MATCH,DIRECT".into()];
+        config.dns.policy.clear();
+        for upstream in &mut config.dns.upstreams {
+            upstream.via = "DIRECT".into();
+        }
+        config.rule_providers = specs.clone();
+        let path = directory.join("config.yaml");
+        std::fs::write(&path, serde_saphyr::to_string(&config).unwrap()).unwrap();
+        path
+    }
+    async fn prepare(path: &Path, download: Arc<dyn ProviderDownloader>) -> Inputs {
+        candidates::prepare(
+            Source::Disk(path.to_owned()),
+            path,
+            &path.parent().unwrap().join("providers"),
+            download,
+            Fetch::Validate,
+            &[7; 32],
+        )
+        .await
+        .unwrap()
+    }
     #[tokio::test]
-    async fn malformed_update_does_not_replace_validated_cache() {
+    async fn preparation_uses_published_cache_when_network_fails_without_writing_it() {
         let temp = tempfile::tempdir().unwrap();
-        let downloader = Arc::new(MutableDownload(Mutex::new(
-            b"payload: [example.com]\n".to_vec(),
-        )));
-        let mut manager = ProviderManager::new(
-            &temp.path().join("config.yaml"),
-            temp.path(),
-            downloader.clone(),
-        );
-        let spec = ProviderConfig {
-            provider_type: "clash".into(),
-            behavior: Some("domain".into()),
-            path: None,
-            url: Some("https://example.com/rules".into()),
-            interval: Duration::from_secs(1),
-            via: "DIRECT".into(),
-        };
-        let specs = BTreeMap::from([("domains".into(), spec)]);
-        let original = manager.load(&specs).await.unwrap();
-        let cached = tokio::fs::read(manager.cache_path("domains").unwrap())
+        let specs = BTreeMap::from([("domains".into(), spec(None))]);
+        let path = write_config(temp.path(), &specs);
+        let download = Arc::new(Download(Mutex::new(Some(
+            b"example.com\n+.example.org\n".to_vec(),
+        ))));
+        let mut manager = ProviderManager::new(temp.path());
+        let first = prepare(&path, download.clone()).await;
+        let cache = manager.cache_path("domains").unwrap();
+        assert!(!cache.exists(), "preparation must not publish a cache");
+        manager
+            .publish_frozen(&specs, &first.provider_bytes)
             .await
             .unwrap();
-        *downloader.0.lock().unwrap() = b"payload: [42]\n".to_vec();
-        let fallback = manager.load(&specs).await.unwrap();
+        *download.0.lock().unwrap() = None;
+        let second = prepare(&path, download).await;
+        assert_eq!(first.providers, second.providers);
+        assert!(second.provider_errors.contains_key("domains"));
         assert_eq!(
-            original["domains"].rules.len(),
-            fallback["domains"].rules.len()
+            std::fs::read(cache).unwrap(),
+            *first.provider_bytes["domains"]
         );
-        assert_eq!(
-            cached,
-            tokio::fs::read(manager.cache_path("domains").unwrap())
-                .await
-                .unwrap()
+    }
+    #[tokio::test]
+    async fn production_preparation_resolves_relative_files_and_cache_rejects_escape() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("rules.txt"), "10.0.0.0/8").unwrap();
+        let mut local = spec(Some("rules.txt".into()));
+        local.behavior = Some("ipcidr".into());
+        let specs = BTreeMap::from([("local".into(), local)]);
+        let path = write_config(temp.path(), &specs);
+        let inputs = prepare(&path, Arc::new(DirectDownloader::default())).await;
+        assert_eq!(inputs.providers["local"].rules.len(), 1);
+        assert_eq!(inputs.local[0].path, temp.path().join("rules.txt"));
+        assert!(
+            ProviderManager::new(temp.path())
+                .cache_path("../../x")
+                .is_err()
         );
+    }
+    #[tokio::test]
+    async fn malformed_update_preserves_effective_inputs_and_published_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let specs = BTreeMap::from([("domains".into(), spec(None))]);
+        let path = write_config(temp.path(), &specs);
+        let download = Arc::new(Download(Mutex::new(Some(
+            b"payload: [example.com]\n".to_vec(),
+        ))));
+        let original = prepare(&path, download.clone()).await;
+        let mut manager = ProviderManager::new(temp.path());
+        manager
+            .publish_frozen(&specs, &original.provider_bytes)
+            .await
+            .unwrap();
+        let cache = manager.cache_path("domains").unwrap();
+        let cached = std::fs::read(&cache).unwrap();
+        *download.0.lock().unwrap() = Some(b"payload: [42]\n".to_vec());
+        assert!(
+            candidates::update_effective(
+                &original,
+                &BTreeSet::from(["domains".into()]),
+                download.clone(),
+                &[7; 32]
+            )
+            .await
+            .is_err()
+        );
+        let fallback = prepare(&path, download).await;
+        assert_eq!(original.providers, fallback.providers);
+        assert_eq!(std::fs::read(cache).unwrap(), cached);
+        assert_eq!(*original.provider_bytes["domains"], cached);
     }
 }

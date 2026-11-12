@@ -302,6 +302,52 @@ mod tests {
     }
 
     #[test]
+    fn unicode_reject_rules_match_dns_and_api_ascii_names() {
+        for (rule, domain) in [
+            ("DOMAIN,例子.中国,REJECT", "例子.中国"),
+            ("DOMAIN-SUFFIX,例子.中国,REJECT", "www.例子.中国"),
+        ] {
+            let compiled = rules(&[rule, "MATCH,DIRECT"]);
+            let canonical = crate::api::views::normalize_domain(domain).unwrap();
+            assert_eq!(
+                compiled.decide(Some(&canonical), Ipv4Addr::LOCALHOST),
+                Decision {
+                    target: REJECT,
+                    rule_id: 0,
+                }
+            );
+        }
+
+        let providers = BTreeMap::from([(
+            "international".into(),
+            formats::parse_clash("*.例子.中国", "domain").unwrap(),
+        )]);
+        let compiled = Rules::compile(
+            &[
+                "RULE-SET,international,REJECT".into(),
+                "MATCH,DIRECT".into(),
+            ],
+            &BTreeMap::new(),
+            &providers,
+        )
+        .unwrap();
+        let canonical = crate::api::views::normalize_domain("www.例子.中国").unwrap();
+        assert_eq!(
+            compiled
+                .decide(Some(&canonical), Ipv4Addr::LOCALHOST)
+                .target,
+            REJECT
+        );
+        assert_eq!(
+            compiled
+                .decide(Some("例子.中国"), Ipv4Addr::LOCALHOST)
+                .target,
+            DIRECT,
+            "Clash single-label wildcard still excludes the root"
+        );
+    }
+
+    #[test]
     fn domain_and_ip_matches_compete_in_original_order() {
         let compiled = rules(&[
             "IP-CIDR,10.0.0.0/8,DIRECT",

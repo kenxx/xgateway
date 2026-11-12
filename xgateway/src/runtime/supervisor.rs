@@ -98,11 +98,7 @@ pub async fn run(
         .lock()
         .map_err(|_| anyhow!("history lock poisoned"))?
         .insert(snapshot.generation, snapshot);
-    let mut manager = ProviderManager::new(
-        &config_path,
-        state_dir(&config),
-        Arc::new(ProxyDownloader::new(selector.clone())),
-    );
+    let mut manager = ProviderManager::new(state_dir(&config));
     // Load/verify the object before changing routing/firewall state.
     let bpf = Arc::new(Mutex::new(Bpf::load(object)?));
     *selector

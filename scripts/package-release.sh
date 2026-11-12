@@ -36,13 +36,7 @@ python3 scripts/release_artifacts.py "$target" --verify-payload \
   "$package/bin/xgatewayd" "$package/bin/xgatewayctl" \
   "$package/lib/xgateway-ebpf" "$package/share/xgateway/ui"
 install -m 0644 config.example.yaml README.md "$package/"
-python3 - "$package/deploy" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-
-shutil.copytree("deploy", sys.argv[1], dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-PY
+python3 scripts/package_contents.py "$package"
 find "$package/deploy" -type d -exec chmod 0755 {} +
 find "$package/deploy" -type f -exec chmod 0644 {} +
 install -d -m 0755 "$package/licenses"
@@ -50,11 +44,6 @@ install -m 0644 xgateway/proto/v2fly/LICENSE "$package/licenses/v2fly-MIT.txt"
 install -m 0644 xgateway/proto/v2fly/SOURCE "$package/licenses/v2fly-SOURCE.txt"
 install -m 0644 vendor/shadowsocks/LICENSE "$package/licenses/shadowsocks-MIT.txt"
 install -m 0644 vendor/README.md "$package/licenses/shadowsocks-SOURCE.txt"
-for document in docs/*; do
-  if [ -f "$document" ]; then
-    install -m 0644 "$document" "$package/docs/"
-  fi
-done
 if [ -f CHANGELOG.md ]; then
   install -m 0644 CHANGELOG.md "$package/"
 fi

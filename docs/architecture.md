@@ -48,11 +48,22 @@ flowchart LR
 
 现有测试随职责放入对应模块的 `tests` 子目录，夹具单独维护。生成的 `docs/openapi.json` 是接口产物，来源仍在 `api/openapi.rs`。
 
+## 数据面与判定约束
+
+- 内核完成 IPv4 直连和分流，透明代理流量进入用户态。规则按原始序号首次匹配，域名索引和 IP LPM 的结果也按序号比较。
+- DOMAIN 与 DOMAIN-SUFFIX、DNS 查询、API 域名参数共用 IDNA ASCII 规范化；正则和关键词仍按各自表达式语义匹配。
+- FLOW 在首包固定规则、出口和 generation，配置或组选择更新只作用于新连接。需要重建时显式终止；TCP 依靠持续保护阻止旧包回落 DIRECT。
+- DNS_IP 保存某个 IP 最近一次域名判定；共享 IP 不等于域名身份，无法区分同一 CDN 地址上的不同域名。更新规则时重判映射，不以清空所有缓存替代。
+- 多个互不重叠的 LAN 共用规则、DNS 缓存和代理出口，DHCP 身份与流量累计以稳定 LAN 名称隔离。
+- 管理候选和 provider 更新使用隔离选择器；准备阶段不发布缓存。测速可显式共享 live DNS，冻结配置准备不读取 live DNS，避免未发布状态泄漏。
+
 ## 构建、发布与部署
 
-Changesets 以 `main` 为发布分支。开发代码和 changeset 先通过代码 PR 合并，再由 Actions 生成版本 PR；版本 PR 合并后才编译并公开 Release。首发保持 patch：`0.0.0` → `0.0.1`。
+Changesets 以 `main` 为发布分支。开发代码和 changeset 先通过代码 PR 合并，再由 Actions 生成版本 PR；版本 PR 合并后才编译并公开 Release。产品版本见根 `package.json` 与 `CHANGELOG.md`，由版本 PR 统一维护。
 
 Tar 和 Debian 包共用 `scripts/release_artifacts.py` 的版本、架构和 ELF 检查。两个架构的四个包、各自校验文件和汇总校验全部通过后，draft 才成为公开 Release。
+
+发行包的当前文档和部署 helper 由 `scripts/package_contents.py` 明确列出；历史设计与修复记录留在源码的 `docs/archive/`，测试夹具不随包分发。
 
 部署入口为 Debian 包和 `xgateway-setup`，详见 [部署说明](deployment.md)；版本与发布过程详见 [发布说明](releases.md)。
 

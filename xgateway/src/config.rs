@@ -11,6 +11,7 @@ pub use types::{
     ProviderConfig, ProxyConfig, RoutingConfig, StaticLease, StorageConfig, WanConfig,
 };
 pub use validation::valid_interface;
+pub(crate) use validation::valid_proxy_name;
 
 use anyhow::{Context, Result};
 use std::path::Path;

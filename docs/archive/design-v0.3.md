@@ -1,5 +1,7 @@
 # xgateway：基于 eBPF 的 VLAN 代理网关
 
+> 历史归档：记录当时的设计或验证结果，不作为当前实现与部署契约。现行说明见[代码结构与职责](../architecture.md)、[管理 API](../api-v0.2.md)和[部署说明](../deployment.md)。
+
 > 设计稿 v0.3
 
 **v0.3 变更**

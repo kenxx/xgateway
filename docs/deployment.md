@@ -9,8 +9,8 @@
 下载 [GitHub Release](https://github.com/kenxx/xgateway/releases) 中与 CPU 对应的 `.deb` 和 `.deb.sha256`，在下载目录执行：
 
 ```sh
-sha256sum --check xgateway_0.0.1_amd64.deb.sha256
-sudo apt install ./xgateway_0.0.1_amd64.deb
+sha256sum --check xgateway_0.1.0_amd64.deb.sha256
+sudo apt install ./xgateway_0.1.0_amd64.deb
 
 # 下面网卡和地址是示例，替换成实际 VLAN/LAN、WAN 和网关地址。
 sudo xgateway-setup \
@@ -30,6 +30,8 @@ setup 非交互执行，并完成：
 - 调用 daemon 的 `--check` 校验，再启用并启动 systemd 服务，确认 Unix socket API 已就绪。
 
 自动 DHCP 范围不能探测静态地址或其他机器的地址占用。已有静态设备时应明确选择空闲池，并配置静态租约；不要将 setup 用于仍有其他 DHCP 服务的 VLAN。
+
+首次配置若在写入后启动失败，会在核对文件仍属于本次操作后移除新配置，可修正环境并用相同命令重试；并发替换的配置会保留。
 
 已有配置时默认拒绝覆盖。`--force` 会保留 root-only `config.yaml.bak-<id>`，在校验新配置后停止旧服务、原子替换并启动；若启动失败，会恢复旧配置，并尝试恢复原先运行的服务。就绪检查会等待控制发布完成，核对生效输入的 SHA256；未能确认恢复时会明确提示，保留 SQLite、pending intent 和 TCP 保护 pins，不擅自删除恢复记录。控制发布正在更新时拒绝替换配置，等待它完成后重试。它会重新生成 DIRECT 配置，使用自定义代理、规则或凭据时应先备份并人工修改，或通过管理 API 更新。`--no-start` 只准备配置，适用于暂不启动的网关；不能覆盖仍在运行的服务。
 
@@ -59,7 +61,7 @@ PVE 给同一 VM 增加分别接入各 VLAN 的虚拟网卡；VLAN 标签由 PVE
 | `/var/lib/xgateway` | SQLite、provider 缓存和恢复输入，目录 `0700`；升级和卸载保留 |
 | `/run/xgateway` | systemd 自动创建 `0700` runtime 目录；UDS 为 root-only |
 | `/run/xgateway-setup` | root-only 配置事务锁，独立于服务启停期间会删除的 runtime 目录 |
-| `/usr/share/doc/xgateway` | README、部署/发布/API/设计文档、完整 deploy 文件和示例配置 |
+| `/usr/share/doc/xgateway` | README、当前部署/发布/API/架构文档、单份示例配置及构建来源记录 |
 
 服务启动前只检查运行时前提，不重新读取并否决当前 YAML，保证 daemon 自身的已验证冻结配置恢复仍能运行。LAN 地址、sysctl、策略路由和独占 `inet xgateway` nftables 表由 daemon 管理，正常停止会按所有权清理；安装脚本不会另写永久 sysctl，也不会修改管理员的防火墙。
 
@@ -122,7 +124,7 @@ sudo xgatewayd --check -c /etc/xgateway/config.yaml
 sudo systemctl reload xgateway
 
 # 升级：仍使用 apt 安装本地新版本；保留配置和 SQLite。
-sudo apt install ./xgateway_0.0.2_amd64.deb
+sudo apt install ./xgateway_<VERSION>_amd64.deb
 
 sudo apt remove xgateway
 ```
@@ -152,4 +154,18 @@ python3 scripts/build-release.py aarch64-unknown-linux-gnu
 
 两个打包入口都要求这份记录与当前干净工作树、提交、版本和实际产物逐项一致；残留的旧 ELF、旧 Web 目录、缺少记录或构建后的修改会被拒绝。打包完成前还会核对复制到暂存目录的产物。`build-provenance.json` 随 tar 包及 Debian 包的 `/usr/share/doc/xgateway/` 一同发布，便于追溯；它是本地构建记录，并非独立签名证明。
 
-打包脚本检查 ELF 架构，并使用提交时间或 `SOURCE_DATE_EPOCH` 固定包时间戳。发行版本 `0.0.1` 生成 `dist/xgateway_0.0.1_amd64.deb` 及 `.sha256`；预发布 `0.0.1-alpha.1` 的 Debian 版本为 `0.0.1~alpha.1`，符合 Debian 预发布排序。打包不安装、不修改构建宿主网络。
+打包脚本检查 ELF 架构，并使用提交时间或 `SOURCE_DATE_EPOCH` 固定包时间戳。发行版本 `0.0.1` 生成 `dist/xgateway_0.1.0_amd64.deb` 及 `.sha256`；预发布 `0.0.1-alpha.1` 的 Debian 版本为 `0.0.1~alpha.1`，符合 Debian 预发布排序。打包不安装、不修改构建宿主网络。
+
+## 数据库容量与维护
+
+默认容量目标为 **200 MiB（数据库主文件加 WAL）**。有效页面达到 160 MiB 时，分批裁剪历史，向 128 MiB 回收；健康接口 `/system/health` 的 `storage` 返回实际占用、可复用空间和容量压力。
+
+审计历史同时受 90 天、64 MiB 文档预算、100,000 条存储记录约束，达到任一容量配额就提前清理已完成历史，通常降至 48 MiB / 75,000 条。整库压力下进一步降至 24 MiB / 25,000 条。记录数包含操作、变更、outbox 和 intent，并非仅 `/changes` 条目数。
+
+清理保留未完成操作、待发布 outbox、恢复状态、DHCP 和有效回放 pin。无法腾出配额时，新管理操作返回 `resource_limit`，既有操作完成及关键状态仍可写入。新管理历史还检查主文件和 WAL 的实际占用；WAL 超过 8 MiB 或写入余量不足时暂停接收新的可选记录，空间回收后恢复。过期事件游标按现有协议返回历史已过期，序号不会重用。维护失败会告警和重试，不因清理失败终止网关。
+
+新数据库开启增量空间回收。旧库不超过 16 MiB 时，启动会转换为支持增量回收的格式；更大的旧库先裁剪历史并复用空页，避免启动时执行漫长的全库重建。需要离线收缩时，`maintenance_required=true` 会明确报告。仅升级程序不会立即把已经膨胀的大文件变小。
+
+200 MiB 是历史容量控制目标，**不是阻止所有 SQLite 写入的绝对上限**。关键状态、暂时无法释放的回放历史、长读取占用的 WAL 或一次正在完成的事务可能使实际文件暂时超过目标。系统保留关键状态并报告压力，而不是让 DHCP 和恢复事务因 `SQLITE_FULL` 失败。
+
+流量统计还受分钟/小时行数、终身身份数量和单次写入准入限制；容量不足会缩短可查询历史，不删除已记录的终身累计。具体口径和限制见[流量统计](traffic-accounting.md)。

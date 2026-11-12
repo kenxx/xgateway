@@ -161,6 +161,51 @@ api: &defaults {unix-socket: /run/xgateway/old.sock}
     def test_failed_new_readiness_restores_old_bytes_and_checks_old_digest_socket(self):
         self.exercise_replacement(True)
 
+    def test_failed_initial_setup_restores_absence_and_can_be_retried(self):
+        self.exercise_failed_initial_setup(False)
+
+    def test_failed_initial_setup_preserves_concurrent_configuration_replacement(self):
+        self.exercise_failed_initial_setup(True)
+
+    def exercise_failed_initial_setup(self, replace_during_failure):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            encoded = BUSINESS + b"api: {}\n"
+            config = load_config(encoded)
+            config["dhcp"] = {"range": ["10.88.0.100", "10.88.0.200"]}
+            replacement = b"# administrator replacement\n"
+            commands = []
+
+            def command(args, **_):
+                commands.append(args)
+                return subprocess.CompletedProcess(args, 1 if "is-enabled" in args else 0, "disabled\n", "")
+
+            def failed_ready(*_):
+                if replace_during_failure:
+                    path.write_bytes(replacement)
+                raise DeploymentError("initial start failed")
+
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(setup, "CONFIG", path))
+                stack.enter_context(patch.object(setup.Path, "is_dir", return_value=True))
+                stack.enter_context(patch.object(setup, "service_active", return_value=False))
+                stack.enter_context(patch.object(setup, "network_prerequisites"))
+                stack.enter_context(patch.object(setup, "private_file", side_effect=lambda item: item))
+                stack.enter_context(patch.object(setup, "command", side_effect=command))
+                readiness = stack.enter_context(patch.object(setup, "wait_ready", side_effect=failed_ready))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                with self.assertRaises(DeploymentError):
+                    setup.run_configuration(arguments(enable_web=False), config, encoded, None)
+                if replace_during_failure:
+                    self.assertEqual(path.read_bytes(), replacement)
+                else:
+                    self.assertFalse(path.exists())
+                    readiness.side_effect = None
+                    setup.run_configuration(arguments(enable_web=False), config, encoded, None)
+                    self.assertEqual(path.read_bytes(), encoded)
+            self.assertIn(["systemctl", "disable", setup.SERVICE], commands)
+
 
 if __name__ == "__main__":
     unittest.main()

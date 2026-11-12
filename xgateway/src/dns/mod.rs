@@ -677,17 +677,7 @@ impl DnsState {
 }
 
 fn validate_snapshot(snapshot: &DnsSnapshot) -> Result<()> {
-    if snapshot.config.upstreams.len() > 1024
-        || snapshot
-            .config
-            .upstreams
-            .iter()
-            .map(|v| v.servers.len())
-            .sum::<usize>()
-            > 4096
-    {
-        bail!("DNS upstream observation capacity exceeded");
-    }
+    snapshot.config.validate_capacity()?;
     if !snapshot
         .config
         .upstreams
