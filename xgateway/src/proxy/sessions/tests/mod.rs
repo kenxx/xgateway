@@ -96,6 +96,7 @@ impl FlowControl for TestFlows {
 }
 fn node() -> NodeConfig {
     NodeConfig {
+        prepared: Default::default(),
         name: "node".into(),
         node_type: "ss2022".into(),
         address: "127.0.0.1:8388".into(),

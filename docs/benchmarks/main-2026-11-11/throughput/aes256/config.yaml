@@ -1,0 +1,59 @@
+{
+  "lan": {
+    "interface": "xg-lan",
+    "address": "10.88.0.1/24"
+  },
+  "wan": {
+    "interface": "xg-wan"
+  },
+  "storage": {
+    "path": "/results/aes256/state.db"
+  },
+  "routing": {
+    "fwmark": 1,
+    "table": 100
+  },
+  "dhcp": {
+    "range": [
+      "10.88.0.100",
+      "10.88.0.200"
+    ],
+    "lease": "12h"
+  },
+  "dns": {
+    "listen-port": 53,
+    "grace": "60s",
+    "upstreams": [
+      {
+        "name": "local",
+        "servers": [
+          "udp://10.99.0.2:53"
+        ],
+        "via": "DIRECT"
+      }
+    ],
+    "default-upstream": "local"
+  },
+  "nodes": [
+    {
+      "name": "node",
+      "type": "ss2022",
+      "address": "10.99.0.2:8388",
+      "method": "2022-blake3-aes-256-gcm",
+      "password": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ],
+  "groups": [
+    {
+      "name": "proxy",
+      "type": "select",
+      "members": [
+        "node"
+      ],
+      "default": "node"
+    }
+  ],
+  "rules": [
+    "MATCH,proxy"
+  ]
+}

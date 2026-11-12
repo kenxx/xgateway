@@ -394,3 +394,35 @@ fn blocked_target_rejects_tcp_udp_and_supersession_without_cancelling_old_owner(
         drop(new);
     }
 }
+
+#[test]
+fn io_counters_remain_exact_and_do_not_keep_registry_alive() {
+    let registry = SessionRegistry::new("io-counters");
+    let weak = Arc::downgrade(&registry);
+    let owner = register(&registry, SessionProtocol::Tcp, TestFlows::new(), 54321);
+    let handle = owner.handle();
+    for length in [1, 3, 8192, 0, 17] {
+        handle.upload(length);
+        handle.download(length * 2);
+    }
+    assert_eq!(registry.counters.snapshot().payload_from_client_total, 8213);
+    assert_eq!(registry.counters.snapshot().payload_to_client_total, 16426);
+    assert_eq!(handle.entry.upload.load(Ordering::Relaxed), 8213);
+    assert_eq!(
+        handle
+            .entry
+            .attributed_counters
+            .upload
+            .load(Ordering::Relaxed),
+        8213
+    );
+    for counter in &handle.entry.named_counters {
+        assert_eq!(counter.upload.load(Ordering::Relaxed), 8213);
+    }
+    let global = handle.entry.global_counters.clone();
+    drop(registry);
+    assert!(weak.upgrade().is_none());
+    handle.upload(9);
+    assert_eq!(global.upload.load(Ordering::Relaxed), 8222);
+    drop(owner);
+}

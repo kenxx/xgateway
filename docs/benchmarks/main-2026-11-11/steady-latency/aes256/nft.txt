@@ -1,0 +1,10 @@
+table inet xgateway {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+	}
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "xg-wan" masquerade
+	}
+}

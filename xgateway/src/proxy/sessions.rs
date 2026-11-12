@@ -87,6 +87,7 @@ struct Entry {
     last_ms: AtomicU64,
     upload: AtomicU64,
     download: AtomicU64,
+    global_counters: Arc<Counters>,
     attributed_counters: Arc<Counters>,
     named_counters: [Arc<Counters>; 2],
     traffic_counters: Option<Arc<crate::traffic::ProxyCounters>>,
@@ -123,7 +124,7 @@ pub struct SessionRegistry {
     attributed_counters: Mutex<super::counter_history::CounterHistory<CounterKey, Counters>>,
     named_counters: Mutex<BTreeMap<(&'static str, String), Arc<Counters>>>,
     name_overflow: Arc<Counters>,
-    counters: Counters,
+    counters: Arc<Counters>,
 }
 impl Rows {
     /// Tuple ownership is authoritative even while old entries are retained.

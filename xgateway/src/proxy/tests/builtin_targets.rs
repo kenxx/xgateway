@@ -265,7 +265,7 @@ struct ManagedUdp {
     replies: Arc<dyn UdpReplies>,
     received: mpsc::UnboundedReceiver<(SocketAddr, SocketAddr, Vec<u8>)>,
     associations: HashMap<UdpKey, UdpAssociation>,
-    tasks: JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
+    tasks: JoinSet<(UdpKey, mpsc::Sender<PacketBuffer>)>,
 }
 impl ManagedUdp {
     fn new(manager: Arc<GroupManager>) -> Self {
@@ -288,7 +288,7 @@ impl ManagedUdp {
             OriginalDatagram {
                 client,
                 destination,
-                packet: bytes.to_vec(),
+                packet: bytes.to_vec().into(),
             },
             "proxy",
             xgateway_common::group_target(0),

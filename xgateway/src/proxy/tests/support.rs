@@ -74,7 +74,7 @@ pub(super) async fn ss_server(name: &str, method: &str) -> TestNode {
                     children.spawn(async move {
                         let address = stream.handshake().await.unwrap();
                         let mut destination = TcpStream::connect(resolve(address).await).await.unwrap();
-                        let _ = copy_bidirectional(&mut stream, &mut destination).await;
+                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut destination).await;
                     });
                 },
                 Some(_) = children.join_next(), if !children.is_empty() => {}
@@ -111,6 +111,7 @@ pub(super) async fn ss_server(name: &str, method: &str) -> TestNode {
     });
     TestNode {
         config: NodeConfig {
+            prepared: Default::default(),
             name: name.into(),
             node_type: "ss2022".into(),
             address: address.to_string(),

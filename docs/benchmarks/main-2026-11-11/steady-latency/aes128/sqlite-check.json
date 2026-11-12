@@ -1,0 +1,19 @@
+{
+  "quick_check": "ok",
+  "traffic_totals": [
+    {
+      "client_id": "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+      "node": "",
+      "user_id": "",
+      "upload": "1642132",
+      "download": "156393912"
+    },
+    {
+      "client_id": "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+      "node": "node",
+      "user_id": "",
+      "upload": "196412",
+      "download": "150404688"
+    }
+  ]
+}

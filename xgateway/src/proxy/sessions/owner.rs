@@ -103,7 +103,12 @@ impl SessionHandle {
         if let Some(counter) = &self.entry.traffic_counters {
             counter.record(length, upload);
         }
-        self.entry.last_ms.fetch_max(now_ms(), Ordering::Relaxed);
+        let now = now_ms();
+        // Millisecond precision is unchanged. Most relay callbacks occur in
+        // the same millisecond: avoid a locked RMW when it cannot advance time.
+        if now > self.entry.last_ms.load(Ordering::Relaxed) {
+            self.entry.last_ms.fetch_max(now, Ordering::Relaxed);
+        }
         let counter = if upload {
             &self.entry.upload
         } else {
@@ -124,14 +129,14 @@ impl SessionHandle {
             };
             counter.fetch_add(length as u64, Ordering::Relaxed);
         }
-        if let Some(registry) = self.entry.registry.upgrade() {
-            let counter = if upload {
-                &registry.counters.upload
-            } else {
-                &registry.counters.download
-            };
-            counter.fetch_add(length as u64, Ordering::Relaxed);
-        }
+        // A standalone counter Arc avoids upgrading the registry Weak on
+        // every successful I/O. It cannot keep the registry/entries alive.
+        let counter = if upload {
+            &self.entry.global_counters.upload
+        } else {
+            &self.entry.global_counters.download
+        };
+        counter.fetch_add(length as u64, Ordering::Relaxed);
     }
 }
 pub(in crate::proxy) struct SessionOwner {

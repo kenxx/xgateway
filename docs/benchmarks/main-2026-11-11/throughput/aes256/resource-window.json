@@ -1,0 +1,61 @@
+{
+  "elapsed_seconds": 182.63850156699482,
+  "before": {
+    "iperf_server": {
+      "cpu_s": 50.1,
+      "rss_kib": 5384,
+      "pss_kib": 2978,
+      "write_bytes": 401408,
+      "wchar": 25117487556,
+      "syscw": 192144,
+      "fds": 5
+    },
+    "gateway": {
+      "cpu_s": 0.16,
+      "rss_kib": 18200,
+      "pss_kib": 16506,
+      "write_bytes": 634880,
+      "wchar": 510499,
+      "syscw": 310,
+      "fds": 53
+    },
+    "ss_server": {
+      "cpu_s": 0.0,
+      "rss_kib": 9576,
+      "pss_kib": 9572,
+      "write_bytes": 4096,
+      "wchar": 369,
+      "syscw": 6,
+      "fds": 14
+    }
+  },
+  "after": {
+    "iperf_server": {
+      "cpu_s": 53.23,
+      "rss_kib": 5388,
+      "pss_kib": 2982,
+      "write_bytes": 471040,
+      "wchar": 29469917320,
+      "syscw": 225522,
+      "fds": 5
+    },
+    "gateway": {
+      "cpu_s": 54.2,
+      "rss_kib": 21608,
+      "pss_kib": 19914,
+      "write_bytes": 1343488,
+      "wchar": 1178548,
+      "syscw": 7492,
+      "fds": 60
+    },
+    "ss_server": {
+      "cpu_s": 15.18,
+      "rss_kib": 10172,
+      "pss_kib": 10168,
+      "write_bytes": 4096,
+      "wchar": 473,
+      "syscw": 19,
+      "fds": 20
+    }
+  }
+}

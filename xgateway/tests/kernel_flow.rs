@@ -1141,6 +1141,8 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             response=format!("OK {upload} {download} {packets}");
                         }
                         "check_stats" => {
+                            if std::env::var("XGATEWAY_KERNEL_SKIP_FLOWTABLE").as_deref() != Ok("1")
+                                && std::env::var("XGATEWAY_KERNEL_SKIP_NFT_FIB").as_deref() != Ok("1") {
                             let mut nft=Command::new("nft").args(["-f","-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
                             nft.stdin.take().unwrap().write_all(br#"table inet xgateway {
  flowtable ft { hook ingress priority 0; devices = { "xg-wan", "xg-lan" }; }
@@ -1156,6 +1158,9 @@ async fn run_gateway(directory: &Path) -> Result<()> {
                             ensure!(output.status.success(),"nft JSON inspection");
                             println!("XGATEWAY_NFT_JSON={}",String::from_utf8_lossy(&output.stdout).trim());
                             ensure!(Command::new("nft").args(["delete","table","inet","xgateway"]).status()?.success(),"remove fixture nft");
+                            } else {
+                                eprintln!("SKIP: nft JSON fixture with flowtable/FIB (explicit kernel capability exception)");
+                            }
                             let stats = bpf.stats()?;
                             for target in [DIRECT, REJECT, 2] { ensure!(stats.iter().any(|(key,value)| key.target == target && value.packets > 0 && value.bytes > 0), "missing packet/byte stats for target {target}"); }
                             ensure!(original_destinations.load(Ordering::SeqCst) >= 2, "UDP source-preserving replies missing");
@@ -1396,13 +1401,17 @@ fn run_client(directory: &Path) -> Result<()> {
     api.set_read_timeout(Some(Duration::from_secs(3)))?;
     tcp_exchange(&mut api, b"allowed-local-api-under-reject", b"api-local:")?;
     drop(api);
-    control(directory, "api_guard_on")?;
-    ensure!(
-        TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_millis(700))
-            .is_err(),
-        "LAN-disabled management must hit nft INPUT drop"
-    );
-    control(directory, "api_guard_off")?;
+    if std::env::var("XGATEWAY_KERNEL_SKIP_NFT_FIB").as_deref() == Ok("1") {
+        eprintln!("SKIP: nft FIB management INPUT guard (explicit kernel capability exception)");
+    } else {
+        control(directory, "api_guard_on")?;
+        ensure!(
+            TcpStream::connect_timeout(&"192.168.50.5:9090".parse()?, Duration::from_millis(700))
+                .is_err(),
+            "LAN-disabled management must hit nft INPUT drop"
+        );
+        control(directory, "api_guard_off")?;
+    }
     ensure!(
         TcpStream::connect_timeout(&"10.99.0.2:9090".parse()?, Duration::from_millis(700)).is_err(),
         "remote same TCP port must retain REJECT policy"
@@ -1429,35 +1438,41 @@ fn run_client(directory: &Path) -> Result<()> {
     thread::sleep(Duration::from_millis(150));
     control(directory, "check_l3_cached_stats")?;
     control(directory, "check_stats")?;
-    let before = control(directory, "traffic_flowtable_on")?
-        .split_whitespace()
-        .skip(1)
-        .map(str::parse::<u64>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut forwarded = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
-    forwarded.set_read_timeout(Some(Duration::from_secs(3)))?;
-    let payload = b"count software flowtable traffic";
-    for _ in 0..64 {
-        tcp_exchange(&mut forwarded, payload, b"direct:")?;
+    // Native container kernels may provide TCX/BPF but omit NF_FLOW_TABLE.
+    // Opt out explicitly; normal VM/CI runs retain the acceleration assertion.
+    if std::env::var("XGATEWAY_KERNEL_SKIP_FLOWTABLE").as_deref() == Ok("1") {
+        eprintln!("SKIP: software-flowtable accounting (explicit kernel capability exception)");
+    } else {
+        let before = control(directory, "traffic_flowtable_on")?
+            .split_whitespace()
+            .skip(1)
+            .map(str::parse::<u64>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut forwarded = TcpStream::connect_timeout(&DEST.parse()?, Duration::from_secs(3))?;
+        forwarded.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let payload = b"count software flowtable traffic";
+        for _ in 0..64 {
+            tcp_exchange(&mut forwarded, payload, b"direct:")?;
+        }
+        let after = control(directory, "traffic_flowtable_off")?
+            .split_whitespace()
+            .skip(1)
+            .map(str::parse::<u64>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ensure!(
+            after[0] - before[0] >= 64 * payload.len() as u64,
+            "LAN upload accounting covers accelerated forwarding: before={before:?}, after={after:?}"
+        );
+        ensure!(
+            after[1] - before[1] >= 64 * (payload.len() + 7) as u64,
+            "LAN download accounting covers accelerated forwarding: before={before:?}, after={after:?}"
+        );
+        ensure!(
+            after[2] > 0 && after[2] < 64,
+            "nft FORWARD sees only setup packets while TC accounts for every exchange: {after:?}"
+        );
+        println!("Flowtable accounting passed: before={before:?}, after={after:?}");
     }
-    let after = control(directory, "traffic_flowtable_off")?
-        .split_whitespace()
-        .skip(1)
-        .map(str::parse::<u64>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    ensure!(
-        after[0] - before[0] >= 64 * payload.len() as u64,
-        "LAN upload accounting covers accelerated forwarding: before={before:?}, after={after:?}"
-    );
-    ensure!(
-        after[1] - before[1] >= 64 * (payload.len() + 7) as u64,
-        "LAN download accounting covers accelerated forwarding: before={before:?}, after={after:?}"
-    );
-    ensure!(
-        after[2] > 0 && after[2] < 64,
-        "nft FORWARD sees only setup packets while TC accounts for every exchange: {after:?}"
-    );
-    println!("Flowtable accounting passed: before={before:?}, after={after:?}");
     println!(
         "Real TCX packet path passed: GROUP TCP/UDP, original destinations, DNS TTL, live rule flip, DIRECT, LRU recovery, closed GROUP drop, REJECT, QUIC and DHCP broadcast"
     );

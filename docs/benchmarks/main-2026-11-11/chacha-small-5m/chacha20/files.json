@@ -1,0 +1,16 @@
+{
+  "state.db-shm": 32768,
+  "bpf-maps-end.json": 2493,
+  "nft.txt": 218,
+  "bpf-maps.json": 2493,
+  "state.db": 4096,
+  "resource-window.json": 1138,
+  "config.yaml": 982,
+  "daemon.log": 585,
+  "state.db-wal": 494432,
+  ".config.yaml.xgateway-state.json": 92,
+  "ss.log": 344,
+  "ss.json": 170,
+  "control-staging/startup_TkBHkjhNAlpj891EZgKs6ydi/manifest.json": 112,
+  "control-staging/startup_TkBHkjhNAlpj891EZgKs6ydi/input-0": 982
+}

@@ -46,9 +46,6 @@
 
 use std::{
     cell::RefCell,
-    cmp::Ordering,
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
     io::{self, Cursor, Seek, SeekFrom},
     rc::Rc,
     slice,
@@ -108,33 +105,36 @@ pub enum ProtocolError {
 /// AEAD 2022 protocol result
 pub type ProtocolResult<T> = Result<T, ProtocolError>;
 
-#[derive(PartialEq, Eq, Hash, Clone, Debug)]
+// Own the key identity: ServerConfig storage can be freed or reused on reload.
+// Fixed-size storage avoids a heap allocation on every cache lookup. The method
+// discriminant distinguishes AES-128's zero-padded key from 256-bit keys.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone)]
 struct CipherKey {
-    method: CipherKind,
-    key: usize,
+    method: u8,
+    key: [u8; 32],
     session_id: u64,
 }
 
-impl PartialOrd for CipherKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for CipherKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let hash1 = {
-            let mut hasher = DefaultHasher::new();
-            self.hash(&mut hasher);
-            hasher.finish()
+impl CipherKey {
+    fn new(method: CipherKind, key: &[u8], session_id: u64) -> Self {
+        let (method, key_len, session_id) = match method {
+            CipherKind::AEAD2022_BLAKE3_AES_128_GCM => (0, 16, session_id),
+            CipherKind::AEAD2022_BLAKE3_AES_256_GCM => (1, 32, session_id),
+            // ChaCha uses the PSK directly; session IDs are authenticated inside
+            // each packet, but do not participate in cipher construction.
+            CipherKind::AEAD2022_BLAKE3_CHACHA20_POLY1305 => (2, 32, 0),
+            #[cfg(feature = "aead-cipher-2022-extra")]
+            CipherKind::AEAD2022_BLAKE3_CHACHA8_POLY1305 => (3, 32, 0),
+            _ => unreachable!("{method} is not an AEAD 2022 cipher"),
         };
-        let hash2 = {
-            let mut hasher = DefaultHasher::new();
-            other.hash(&mut hasher);
-            hasher.finish()
-        };
-
-        hash1.cmp(&hash2)
+        assert_eq!(key.len(), key_len, "invalid AEAD 2022 key length");
+        let mut owned = [0; 32];
+        owned[..key.len()].copy_from_slice(key);
+        Self {
+            method,
+            key: owned,
+            session_id,
+        }
     }
 }
 
@@ -158,12 +158,7 @@ fn get_cipher(method: CipherKind, key: &[u8], session_id: u64) -> Rc<UdpCipher> 
     CIPHER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
 
-        let cache_key = CipherKey {
-            method,
-            // The key is stored in ServerConfig structure, so the address of it won't change.
-            key: key.as_ptr() as usize,
-            session_id,
-        };
+        let cache_key = CipherKey::new(method, key, session_id);
 
         cache
             .entry(cache_key)
@@ -258,16 +253,9 @@ fn decrypt_message(
 
             let (nonce, message) = packet.split_at_mut(nonce_size);
 
-            // NOTE: ChaCha20-Poly1305's session_id is not required because it uses PSK directly
-            //
-            // But still, we get the session_id for cache
-            let session_id = {
-                let session_id_buf = &message[0..8];
-                let session_id_slice: &[u64] = unsafe { slice::from_raw_parts(session_id_buf.as_ptr() as *const _, 1) };
-                u64::from_be(session_id_slice[0])
-            };
-
-            let cipher = get_cipher(method, key, session_id);
+            // The session header is still ciphertext here. ChaCha's cipher
+            // depends only on the PSK, so never use these bytes as a cache key.
+            let cipher = get_cipher(method, key, 0);
 
             if !cipher.decrypt_packet(nonce, message) {
                 return Err(ProtocolError::DecryptPayloadError);
@@ -280,16 +268,9 @@ fn decrypt_message(
 
             let (nonce, message) = packet.split_at_mut(nonce_size);
 
-            // NOTE: ChaCha20-Poly1305's session_id is not required because it uses PSK directly
-            //
-            // But still, we get the session_id for cache
-            let session_id = {
-                let session_id_buf = &message[0..8];
-                let session_id_slice: &[u64] = unsafe { slice::from_raw_parts(session_id_buf.as_ptr() as *const _, 1) };
-                u64::from_be(session_id_slice[0])
-            };
-
-            let cipher = get_cipher(method, key, session_id);
+            // The session header is still ciphertext here. ChaCha's cipher
+            // depends only on the PSK, so never use these bytes as a cache key.
+            let cipher = get_cipher(method, key, 0);
 
             if !cipher.decrypt_packet(nonce, message) {
                 return Err(ProtocolError::DecryptPayloadError);
@@ -697,4 +678,57 @@ pub fn decrypt_server_payload_aead_2022(
     payload.copy_within(nonce_len + payload_start..nonce_len + payload_start + payload_len, 0);
 
     Ok((payload_len, addr, control))
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::config::ServerType;
+
+    #[test]
+    fn chacha_cache_owns_key_and_ignores_session_id() {
+        CIPHER_CACHE.with(|cache| cache.borrow_mut().clear());
+        let method = CipherKind::AEAD2022_BLAKE3_CHACHA20_POLY1305;
+        let mut key = [7; 32];
+        let first = get_cipher(method, &key, 1);
+        let same_key_elsewhere = key.to_vec();
+        assert!(Rc::ptr_eq(&first, &get_cipher(method, &same_key_elsewhere, 999)));
+        key.fill(8); // Same address, changed credentials must not reuse a cipher.
+        assert!(!Rc::ptr_eq(&first, &get_cipher(method, &key, 1)));
+        let aes = CipherKind::AEAD2022_BLAKE3_AES_256_GCM;
+        assert!(!Rc::ptr_eq(&get_cipher(aes, &key, 1), &get_cipher(aes, &key, 2)));
+        assert!(!Rc::ptr_eq(&get_cipher(aes, &key, 1), &get_cipher(method, &key, 1)));
+    }
+
+    #[test]
+    fn chacha_decrypt_reuses_cipher_across_nonces_and_preserves_authentication() {
+        CIPHER_CACHE.with(|cache| cache.borrow_mut().clear());
+        let context = Context::new(ServerType::Local);
+        let method = CipherKind::AEAD2022_BLAKE3_CHACHA20_POLY1305;
+        let key = [3; 32];
+        let first = get_cipher(method, &key, 0);
+        for sequence in 0..1000_u64 {
+            let mut packet = BytesMut::from(&[0; 24][..]);
+            packet[..8].copy_from_slice(&sequence.to_be_bytes());
+            packet.extend_from_slice(&sequence.to_be_bytes());
+            packet.extend_from_slice(b"authenticated payload");
+            let plaintext = packet[24..].to_vec();
+            encrypt_message(&context, method, &key, &key, &mut packet, sequence, 0);
+            let wire = packet.clone();
+            decrypt_message(&context, method, &key, &mut packet, None).unwrap();
+            assert_eq!(&packet[24..packet.len() - method.tag_len()], plaintext);
+            let mut damaged = wire.clone();
+            damaged[25] ^= 1;
+            assert!(matches!(
+                decrypt_message(&context, method, &key, &mut damaged, None),
+                Err(ProtocolError::DecryptPayloadError)
+            ));
+            let mut wrong_key = wire;
+            assert!(decrypt_message(&context, method, &[4; 32], &mut wrong_key, None).is_err());
+        }
+        assert!(Rc::ptr_eq(&first, &get_cipher(method, &key, 123)));
+        // 1,000 nonces/session headers and rejected packets introduce only the
+        // valid and wrong PSK entries; neither ciphertext nor SID grow the cache.
+        CIPHER_CACHE.with(|cache| assert_eq!(cache.borrow().len(), 2));
+    }
 }

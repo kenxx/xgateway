@@ -12,6 +12,10 @@ async fn all_ss2022_methods_real_tcp_udp_and_tcp_half_close() {
         let node = ss_server("test", method).await;
         let ss = SsClient::default();
         let mut stream = ss.connect(&node.config, tcp_target.into()).await.unwrap();
+        assert!(
+            stream.get_ref().get_ref().nodelay().unwrap(),
+            "SS upstream must not delay small records"
+        );
         let payload = vec![0x7c; 48_000];
         stream.write_all(&payload).await.unwrap();
         stream.shutdown().await.unwrap();
@@ -103,7 +107,7 @@ async fn plaintext_node_group_counters_include_live_tcp_and_udp() {
     let packet = OriginalDatagram {
         client: "10.88.0.12:1234".parse().unwrap(),
         destination,
-        packet: b"metric-udp".to_vec(),
+        packet: b"metric-udp".to_vec().into(),
     };
     dispatch_udp(
         packet,

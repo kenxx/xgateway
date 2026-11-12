@@ -1,0 +1,63 @@
+{
+  "cache-matrix-clean": {
+    "runs": 17,
+    "kernel_consistent": true,
+    "affinity_consistent": true,
+    "binary_hashes_verified": true,
+    "executed_runner_and_nft_shim_consistent": true,
+    "peer_hashes": [
+      "19d4aa7f02fb22c88d32e17a66df72d6edebee4a7e5482febf0e510e3feec4ee",
+      "9f67e9048431c9d57c3daf7e4745b8ee03b3202026fa795f8a6e30759d6802f8"
+    ]
+  },
+  "tcp-buffers": {
+    "runs": 6,
+    "kernel_consistent": true,
+    "affinity_consistent": true,
+    "binary_hashes_verified": true,
+    "executed_runner_and_nft_shim_consistent": true,
+    "peer_hashes": [
+      "d63836978a3d2534f0ea1206ca12502b77b965fcfed2958d327353071b6bbf91"
+    ]
+  },
+  "main-comparison": {
+    "runs": 9,
+    "kernel_consistent": true,
+    "affinity_consistent": true,
+    "binary_hashes_verified": true,
+    "executed_runner_and_nft_shim_consistent": true,
+    "peer_hashes": [
+      "d63836978a3d2534f0ea1206ca12502b77b965fcfed2958d327353071b6bbf91"
+    ]
+  },
+  "steady-60": {
+    "runs": 3,
+    "kernel_consistent": true,
+    "affinity_consistent": true,
+    "binary_hashes_verified": true,
+    "executed_runner_and_nft_shim_consistent": true,
+    "peer_hashes": [
+      "d63836978a3d2534f0ea1206ca12502b77b965fcfed2958d327353071b6bbf91"
+    ]
+  },
+  "rule-gateway": {
+    "runs": 4,
+    "kernel_consistent": true,
+    "affinity_consistent": true,
+    "binary_hashes_verified": true,
+    "executed_runner_and_nft_shim_consistent": true,
+    "peer_hashes": [
+      "d63836978a3d2534f0ea1206ca12502b77b965fcfed2958d327353071b6bbf91"
+    ]
+  },
+  "uplink-15s": {
+    "runs": 6,
+    "kernel_consistent": true,
+    "affinity_consistent": true,
+    "binary_hashes_verified": true,
+    "executed_runner_and_nft_shim_consistent": true,
+    "peer_hashes": [
+      "d63836978a3d2534f0ea1206ca12502b77b965fcfed2958d327353071b6bbf91"
+    ]
+  }
+}

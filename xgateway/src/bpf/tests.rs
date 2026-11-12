@@ -864,6 +864,7 @@ fn bpf_object_schema() {
         ("CONFIG", 1, 4, 24, xgateway_common::MAX_LANS * 2 + 1, 0),
         ("LAN_PREFIXES", 11, 8, 4, xgateway_common::MAX_LANS * 2, 1),
         ("FLOW_LOCK", 2, 4, 8, xgateway_common::FLOW_LOCK_BUCKETS, 0),
+        ("FLOW_CONTENTION", 6, 4, 8, 2, 0),
         ("STATS", 5, 8, 24, 8_192, 0),
         ("STATS_LOST", 6, 4, 24, 1, 0),
         (

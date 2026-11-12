@@ -1,0 +1,7 @@
+{
+  "commit": "21794ff76adcc1b98c0d22adf28d82f0d09a8857",
+  "git_status": "?? scripts/benchmark-gateway.py\n?? scripts/benchmarks/gateway-runner.py\n?? scripts/benchmarks/gateway.Dockerfile\n?? scripts/benchmarks/nft-without-flowtable.py\n",
+  "image": "sha256:43e1a5c5740c27247a818df3e3eee9759ae1bd262ff5240eee36c357bbd77138",
+  "cpu_max": "400000 100000",
+  "memory_max": "17179869184"
+}

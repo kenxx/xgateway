@@ -1,0 +1,17 @@
+{
+  "daemon_and_bpf_source": "e2b7384",
+  "post_build_changes": "test coverage and item ordering only; production behavior unchanged",
+  "build": "cargo build --release --locked -p xgateway --bin xgatewayd (no benchmark-tcp feature)",
+  "ss_peer_source": "ab388c7466d21f979430e33cc9ef10e22fb05955",
+  "ss_patch": "vendor/shadowsocks/src/relay/udprelay/aead_2022.rs",
+  "hashes": {
+    "target/short-udp-followup/final/xgatewayd": "cd1bb7f12c4bd5f16239982dcc0d12433c9daf1316cb82e47b92f67a352a9041",
+    "target/short-udp-followup/final/xgateway-ebpf": "94ba17960e34fcf0096aa72e79fd5b07e781d8c412cec62f3752ec1fd6d02f39",
+    "target/rounds-three-four/ss-fixed/ssserver": "19d4aa7f02fb22c88d32e17a66df72d6edebee4a7e5482febf0e510e3feec4ee",
+    "target/rounds-three-four/ss-original/ssserver": "9f67e9048431c9d57c3daf7e4745b8ee03b3202026fa795f8a6e30759d6802f8"
+  },
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "selected_production_commit": "61a5302",
+  "rejected_timed_bpf_source": "0ab8cb8",
+  "selected_bpf_rebuild": "byte-for-byte equal to e2b7384 frozen BPF after reverting timed waits"
+}

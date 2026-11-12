@@ -1,0 +1,402 @@
+{
+  "business": {
+    "fixed/followup/chacha20/udp-up-64": {
+      "n": 2,
+      "median": {
+        "mbps": 9.94175277564989,
+        "gateway_cpu_percent": 22.1651439112792,
+        "cpu_seconds_per_gbit": 22.294668908286837,
+        "rss_mib": 29.828125,
+        "pss_mib": 27.9912109375,
+        "write_kib_per_second": 3.342476036873902,
+        "loss_percent": 0.17433376852776283,
+        "container_cpu_percent": 69.45346361533112,
+        "container_peak_memory_mib": 75.521484375
+      },
+      "trials": [
+        {
+          "run": "fixed-followup",
+          "mbps": 9.95789854385522,
+          "gateway_cpu_percent": 22.407577345414857,
+          "cpu_seconds_per_gbit": 22.502315369784554,
+          "rss_mib": 29.4296875,
+          "pss_mib": 27.5927734375,
+          "container_cpu_percent": 70.92433660911955,
+          "container_peak_memory_mib": 74.82421875,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 14.481753044198248,
+          "ingress_busy": 0
+        },
+        {
+          "run": "fixed-followup",
+          "mbps": 9.92560700744456,
+          "gateway_cpu_percent": 21.92271047714354,
+          "cpu_seconds_per_gbit": 22.08702244678912,
+          "rss_mib": 30.2265625,
+          "pss_mib": 28.3896484375,
+          "container_cpu_percent": 67.98259062154267,
+          "container_peak_memory_mib": 76.21875,
+          "write_kib_per_second": 6.684952073747804,
+          "loss_percent": 0.34866753705552567,
+          "lost_packets": 681,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 681
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 13.861444741153536,
+          "ingress_busy": 0
+        }
+      ]
+    },
+    "fixed/followup/chacha20/udp-down-64": {
+      "n": 2,
+      "median": {
+        "mbps": 9.980059788106708,
+        "gateway_cpu_percent": 26.790505335787007,
+        "cpu_seconds_per_gbit": 26.843772292212176,
+        "rss_mib": 30.185546875,
+        "pss_mib": 28.3486328125,
+        "write_kib_per_second": 0.0,
+        "loss_percent": 0.6165866193230438,
+        "container_cpu_percent": 64.06404883646502,
+        "container_peak_memory_mib": 76.5078125
+      },
+      "trials": [
+        {
+          "run": "fixed-followup",
+          "mbps": 9.976874593479575,
+          "gateway_cpu_percent": 25.96701054312475,
+          "cpu_seconds_per_gbit": 26.027199500027386,
+          "rss_mib": 30.0703125,
+          "pss_mib": 28.2333984375,
+          "container_cpu_percent": 62.38005762830649,
+          "container_peak_memory_mib": 76.1796875,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0.6210926743699836,
+          "lost_packets": 1218,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 1001,
+            "u": 217
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 15.442502482085555,
+          "ingress_busy": 0
+        },
+        {
+          "run": "fixed-followup",
+          "mbps": 9.98324498273384,
+          "gateway_cpu_percent": 27.614000128449263,
+          "cpu_seconds_per_gbit": 27.660345084396965,
+          "rss_mib": 30.30078125,
+          "pss_mib": 28.4638671875,
+          "container_cpu_percent": 65.74804004462356,
+          "container_peak_memory_mib": 76.8359375,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0.612080564276104,
+          "lost_packets": 1201,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 1201,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 16.312896873034084,
+          "ingress_busy": 0
+        }
+      ]
+    },
+    "uplink/followup/aes128/tcp-up-1": {
+      "n": 3,
+      "median": {
+        "mbps": 1492.2840089748167,
+        "gateway_cpu_percent": 74.37963391586548,
+        "cpu_seconds_per_gbit": 0.49842813746267706,
+        "rss_mib": 20.796875,
+        "pss_mib": 18.9697265625,
+        "write_kib_per_second": 0.0,
+        "loss_percent": 0,
+        "container_cpu_percent": 184.03518868002524,
+        "container_peak_memory_mib": 72.09375
+      },
+      "trials": [
+        {
+          "run": "uplink-followup",
+          "mbps": 1565.4964069174537,
+          "gateway_cpu_percent": 78.05126401171091,
+          "cpu_seconds_per_gbit": 0.49857197797980274,
+          "rss_mib": 20.65625,
+          "pss_mib": 18.8330078125,
+          "container_cpu_percent": 192.61423090783074,
+          "container_peak_memory_mib": 71.62890625,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 31.088773513525364,
+          "ingress_busy": 255
+        },
+        {
+          "run": "uplink-followup",
+          "mbps": 1358.615771126537,
+          "gateway_cpu_percent": 65.3415292231049,
+          "cpu_seconds_per_gbit": 0.4809419308368915,
+          "rss_mib": 20.796875,
+          "pss_mib": 18.9697265625,
+          "container_cpu_percent": 163.00616128653357,
+          "container_peak_memory_mib": 72.09375,
+          "write_kib_per_second": 5.27479549732431,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 28.220155910685058,
+          "ingress_busy": 375
+        },
+        {
+          "run": "uplink-followup",
+          "mbps": 1492.2840089748167,
+          "gateway_cpu_percent": 74.37963391586548,
+          "cpu_seconds_per_gbit": 0.49842813746267706,
+          "rss_mib": 20.921875,
+          "pss_mib": 19.0869140625,
+          "container_cpu_percent": 184.03518868002524,
+          "container_peak_memory_mib": 72.19140625,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 31.12804062558247,
+          "ingress_busy": 710
+        }
+      ]
+    },
+    "uplink/main/aes128/tcp-up-1": {
+      "n": 3,
+      "median": {
+        "mbps": 1168.0456793805333,
+        "gateway_cpu_percent": 67.69863874483052,
+        "cpu_seconds_per_gbit": 0.5501916980520761,
+        "rss_mib": 19.76953125,
+        "pss_mib": 18.025390625,
+        "write_kib_per_second": 0.0,
+        "loss_percent": 0,
+        "container_cpu_percent": 162.0869662908741,
+        "container_peak_memory_mib": 71.56640625
+      },
+      "trials": [
+        {
+          "run": "uplink-main",
+          "mbps": 1158.6034531267535,
+          "gateway_cpu_percent": 67.69863874483052,
+          "cpu_seconds_per_gbit": 0.5843124199408385,
+          "rss_mib": 19.5078125,
+          "pss_mib": 17.787109375,
+          "container_cpu_percent": 162.0869662908741,
+          "container_peak_memory_mib": 71.5,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {},
+          "ss_cpu_percent": 25.107650485946852
+        },
+        {
+          "run": "uplink-main",
+          "mbps": 1454.584927037399,
+          "gateway_cpu_percent": 79.21276606336866,
+          "cpu_seconds_per_gbit": 0.5445729884242917,
+          "rss_mib": 19.76953125,
+          "pss_mib": 18.025390625,
+          "container_cpu_percent": 195.186962742271,
+          "container_peak_memory_mib": 71.56640625,
+          "write_kib_per_second": 4.9877135218028315,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {},
+          "ss_cpu_percent": 30.51693141629364
+        },
+        {
+          "run": "uplink-main",
+          "mbps": 1168.0456793805333,
+          "gateway_cpu_percent": 64.26490357407665,
+          "cpu_seconds_per_gbit": 0.5501916980520761,
+          "rss_mib": 19.83203125,
+          "pss_mib": 18.087890625,
+          "container_cpu_percent": 156.47631994980708,
+          "container_peak_memory_mib": 71.91015625,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {},
+          "ss_cpu_percent": 23.860405224426408
+        }
+      ]
+    },
+    "uplink/rounds34/aes128/tcp-up-1": {
+      "n": 3,
+      "median": {
+        "mbps": 1402.9258891500622,
+        "gateway_cpu_percent": 69.06564901768975,
+        "cpu_seconds_per_gbit": 0.4922972022387579,
+        "rss_mib": 19.78515625,
+        "pss_mib": 17.943359375,
+        "write_kib_per_second": 0.0,
+        "loss_percent": 0,
+        "container_cpu_percent": 166.13230614545557,
+        "container_peak_memory_mib": 80.35546875
+      },
+      "trials": [
+        {
+          "run": "uplink-rounds34",
+          "mbps": 1506.7655825662134,
+          "gateway_cpu_percent": 74.36547631689248,
+          "cpu_seconds_per_gbit": 0.4935437680374848,
+          "rss_mib": 19.62109375,
+          "pss_mib": 17.802734375,
+          "container_cpu_percent": 181.45395832896386,
+          "container_peak_memory_mib": 80.23046875,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 27.681578717428586
+        },
+        {
+          "run": "uplink-rounds34",
+          "mbps": 1402.9258891500622,
+          "gateway_cpu_percent": 69.06564901768975,
+          "cpu_seconds_per_gbit": 0.4922972022387579,
+          "rss_mib": 19.78515625,
+          "pss_mib": 17.943359375,
+          "container_cpu_percent": 166.13230614545557,
+          "container_peak_memory_mib": 80.35546875,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 25.365690314774735
+        },
+        {
+          "run": "uplink-rounds34",
+          "mbps": 1394.654974782332,
+          "gateway_cpu_percent": 67.21210298618051,
+          "cpu_seconds_per_gbit": 0.48192638467209786,
+          "rss_mib": 20.06640625,
+          "pss_mib": 18.193359375,
+          "container_cpu_percent": 160.8125671766868,
+          "container_peak_memory_mib": 80.98046875,
+          "write_kib_per_second": 0.0,
+          "loss_percent": 0,
+          "lost_packets": 0,
+          "socket_rcvbuf_drops": {
+            "g": 0,
+            "c": 0,
+            "u": 0
+          },
+          "application_drops": {
+            "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+            "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+          },
+          "ss_cpu_percent": 24.578543542985624
+        }
+      ]
+    }
+  },
+  "latency": {}
+}

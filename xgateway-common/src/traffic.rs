@@ -20,6 +20,7 @@ pub struct ClientTraffic {
     pub _pad: [u8; 2],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrafficPacket {
     pub source: u32,
     pub destination: u32,
@@ -104,6 +105,27 @@ pub fn parse(reader: &(impl PacketReader + ?Sized), upload: bool) -> Option<Traf
 }
 
 impl TrafficPacket {
+    /// Reuse validated TCP/UDP ingress metadata. Fragment parsing differs:
+    /// accounting must still recognize initial-fragment ports and non-TCP/UDP.
+    #[inline(always)]
+    pub fn from_ingress(parsed: crate::packet::ParsedPacket) -> Option<Self> {
+        let packet = parsed.packet;
+        if packet.fragmented {
+            return None;
+        }
+        Some(Self {
+            source: packet.key.saddr,
+            destination: packet.key.daddr,
+            mac: parsed.source_mac,
+            protocol: packet.key.proto,
+            source_port: packet.key.sport,
+            destination_port: packet.key.dport,
+            ip_len: u32::from(packet.ip_len),
+            l3_offset: u32::from(parsed.l3_offset),
+            headers: u32::from(parsed.headers),
+        })
+    }
+
     #[inline(always)]
     pub fn bytes(&self, skb_len: u32, gso_segs: u32) -> u64 {
         // A GRO/GSO skb contains one copy of the headers. Account for headers
@@ -125,6 +147,55 @@ unsafe impl aya::Pod for ClientTraffic {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reused_ingress_metadata_matches_independent_accounting_parser() {
+        for protocol in [6, 17] {
+            for vlans in 0..=2usize {
+                for ihl in [5usize, 6, 15] {
+                    for tcp_words in [5usize, 8, 15] {
+                        for payload in [0usize, 1, 64, 1200] {
+                            let mut frame = [0u8; 1536];
+                            frame[..12].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+                            for tag in 0..vlans {
+                                frame[12 + tag * 4..14 + tag * 4]
+                                    .copy_from_slice(&0x8100u16.to_be_bytes());
+                            }
+                            frame[12 + vlans * 4..14 + vlans * 4]
+                                .copy_from_slice(&0x0800u16.to_be_bytes());
+                            let offset = 14 + vlans * 4;
+                            let transport = if protocol == 6 { tcp_words * 4 } else { 8 };
+                            let ip_len = ihl * 4 + transport + payload;
+                            frame[offset] = 0x40 | ihl as u8;
+                            frame[offset + 2..offset + 4]
+                                .copy_from_slice(&(ip_len as u16).to_be_bytes());
+                            frame[offset + 9] = protocol;
+                            frame[offset + 12..offset + 16].copy_from_slice(&[10, 88, 0, 2]);
+                            frame[offset + 16..offset + 20].copy_from_slice(&[10, 99, 0, 2]);
+                            let start = offset + ihl * 4;
+                            frame[start..start + 4].copy_from_slice(&[0x9c, 0x40, 0, 53]);
+                            if protocol == 6 {
+                                frame[start + 12] = (tcp_words as u8) << 4;
+                                frame[start + 13] = 2;
+                            } else {
+                                frame[start + 4..start + 6]
+                                    .copy_from_slice(&((transport + payload) as u16).to_be_bytes());
+                            }
+                            let reader = &frame[..offset + ip_len];
+                            let classified = crate::packet::parse_ingress(reader).unwrap();
+                            let reused = TrafficPacket::from_ingress(classified).unwrap();
+                            let original = parse(reader, true).unwrap();
+                            assert_eq!(reused, original);
+                            assert_eq!(reused.bytes(8192, 3), original.bytes(8192, 3));
+                            let mut fragment = classified;
+                            fragment.packet.fragmented = true;
+                            assert!(TrafficPacket::from_ingress(fragment).is_none());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn accounts_icmp_vlan_direction_and_segmentation() {
         let mut frame = [0u8; 70];

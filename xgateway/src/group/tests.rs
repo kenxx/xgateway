@@ -4,6 +4,7 @@ fn nodes() -> Vec<NodeConfig> {
     ["a", "b", "c"]
         .into_iter()
         .map(|name| NodeConfig {
+            prepared: Default::default(),
             name: name.into(),
             node_type: "ss2022".into(),
             address: format!("{name}.example:8388"),

@@ -1,0 +1,25 @@
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+initial proxy TCP handshake/echo passed
+SKIP: nft FIB management INPUT guard (explicit kernel capability exception)
+SKIP: nft JSON fixture with flowtable/FIB (explicit kernel capability exception)
+SKIP: software-flowtable accounting (explicit kernel capability exception)
+Real TCX packet path passed: GROUP TCP/UDP, original destinations, DNS TTL, live rule flip, DIRECT, LRU recovery, closed GROUP drop, REJECT, QUIC and DHCP broadcast
+test kernel_namespace_helper ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 8.27s
+
+test kernel_namespace_helper ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 8.48s
+
+test kernel_packet_path ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 8.64s
+

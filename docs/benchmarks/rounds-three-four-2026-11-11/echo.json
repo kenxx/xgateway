@@ -1,0 +1,614 @@
+[
+  {
+    "variant": "final",
+    "mode": "direct",
+    "trials": [
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.0777894370003196,
+          "requests_per_second": 6427.607902573531,
+          "p50_ms": 0.11056600123993121,
+          "p95_ms": 0.237836999076535,
+          "p99_ms": 0.3715780003403779
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.020253507000234094,
+          "requests_per_second": 24687.082587436384,
+          "p50_ms": 0.03064600059587974,
+          "p95_ms": 0.06880300134071149,
+          "p99_ms": 0.13069699889456388
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.06981623100000434,
+          "requests_per_second": 7161.658440140788,
+          "p50_ms": 0.10265399941999931,
+          "p95_ms": 0.2353529998799786,
+          "p99_ms": 0.3042659991479013
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.01969363600073848,
+          "requests_per_second": 25388.912437563627,
+          "p50_ms": 0.03090599966526497,
+          "p95_ms": 0.07540299884567503,
+          "p99_ms": 0.1223740000568796
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.07596652099891799,
+          "requests_per_second": 6581.8467586151755,
+          "p50_ms": 0.10777199895528611,
+          "p95_ms": 0.24683999981789384,
+          "p99_ms": 0.32684999860066455
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.025510797999231727,
+          "requests_per_second": 19599.54369185385,
+          "p50_ms": 0.043805999666801654,
+          "p95_ms": 0.07727599950158037,
+          "p99_ms": 0.13753600069321692
+        }
+      }
+    ]
+  },
+  {
+    "variant": "final",
+    "mode": "aes128",
+    "trials": [
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.5141481930004375,
+          "requests_per_second": 972.4822664106389,
+          "p50_ms": 0.49254900113737676,
+          "p95_ms": 1.1264789991400903,
+          "p99_ms": 2.40158400083601
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.05572117300107493,
+          "requests_per_second": 8973.249719462194,
+          "p50_ms": 0.08144200000970159,
+          "p95_ms": 0.1953230002982309,
+          "p99_ms": 0.40031099888437893
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.4949543580005411,
+          "requests_per_second": 1010.1941561234893,
+          "p50_ms": 0.46008000026631635,
+          "p95_ms": 0.7071510008245241,
+          "p99_ms": 1.1008419987774687
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.04449285000009695,
+          "requests_per_second": 11237.760673881545,
+          "p50_ms": 0.07527299931098241,
+          "p95_ms": 0.11721600094460882,
+          "p99_ms": 0.1849569998739753
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.2638656790004461,
+          "requests_per_second": 1894.9035050486982,
+          "p50_ms": 0.45923899961053394,
+          "p95_ms": 0.6275509986153338,
+          "p99_ms": 1.132899998992798
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.05079619900061516,
+          "requests_per_second": 9843.256185250097,
+          "p50_ms": 0.07966900011524558,
+          "p95_ms": 0.14280399955168832,
+          "p99_ms": 0.2694140002859058
+        }
+      }
+    ]
+  },
+  {
+    "variant": "rounds12",
+    "mode": "direct",
+    "trials": [
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.08812266200038721,
+          "requests_per_second": 5673.909396856429,
+          "p50_ms": 0.121442000818206,
+          "p95_ms": 0.29999999969732016,
+          "p99_ms": 0.4085929995198967
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.01806215400029032,
+          "requests_per_second": 27682.19117121708,
+          "p50_ms": 0.030544999390258454,
+          "p95_ms": 0.0521889996889513,
+          "p99_ms": 0.08472699846606702
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.0699627000012697,
+          "requests_per_second": 7146.6652943772315,
+          "p50_ms": 0.1036850007949397,
+          "p95_ms": 0.22033099958207458,
+          "p99_ms": 0.3717480012710439
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.01720391699927859,
+          "requests_per_second": 29063.148817851565,
+          "p50_ms": 0.030686000172863714,
+          "p95_ms": 0.039619000745005906,
+          "p99_ms": 0.0780970003688708
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.06763500000124623,
+          "requests_per_second": 7392.62216294503,
+          "p50_ms": 0.10235300032945815,
+          "p95_ms": 0.21959900004731026,
+          "p99_ms": 0.3326090009068139
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.017119880998507142,
+          "requests_per_second": 29205.810486860282,
+          "p50_ms": 0.03076599932683166,
+          "p95_ms": 0.04238399924361147,
+          "p99_ms": 0.07028499931038823
+        }
+      }
+    ]
+  },
+  {
+    "variant": "rounds12",
+    "mode": "aes128",
+    "trials": [
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.2301415640013147,
+          "requests_per_second": 2172.5758324869284,
+          "p50_ms": 0.42519800081208814,
+          "p95_ms": 0.5494140004884684,
+          "p99_ms": 0.6742820005456451
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.04173093200006406,
+          "requests_per_second": 11981.520086808328,
+          "p50_ms": 0.07197900049504824,
+          "p95_ms": 0.10851300066860858,
+          "p99_ms": 0.20375500025693327
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.2417273020000721,
+          "requests_per_second": 2068.446534019773,
+          "p50_ms": 0.4372359999251785,
+          "p95_ms": 0.5451890010590432,
+          "p99_ms": 0.6950829993002117
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.03554231400084973,
+          "requests_per_second": 14067.739089470828,
+          "p50_ms": 0.05980000059935264,
+          "p95_ms": 0.10608900083752815,
+          "p99_ms": 0.1751729996612994
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.23097081699961564,
+          "requests_per_second": 2164.7756478292754,
+          "p50_ms": 0.4247879987815395,
+          "p95_ms": 0.5671909984812373,
+          "p99_ms": 0.9117280005739303
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.03737973100032832,
+          "requests_per_second": 13376.233231737497,
+          "p50_ms": 0.06084099914005492,
+          "p95_ms": 0.12014000094495714,
+          "p99_ms": 0.1908470003399998
+        }
+      }
+    ]
+  },
+  {
+    "variant": "main",
+    "mode": "direct",
+    "trials": [
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.0835209990000294,
+          "requests_per_second": 5986.518432326509,
+          "p50_ms": 0.11577399891393725,
+          "p95_ms": 0.2751930005615577,
+          "p99_ms": 0.38445700010925066
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.017425456000637496,
+          "requests_per_second": 28693.653697309725,
+          "p50_ms": 0.03041600029973779,
+          "p95_ms": 0.04175300091446843,
+          "p99_ms": 0.08352599979843944
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.07119307399989339,
+          "requests_per_second": 7023.155089507004,
+          "p50_ms": 0.10535799992794637,
+          "p95_ms": 0.22033099958207458,
+          "p99_ms": 0.33739599894033745
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.01741833499909262,
+          "requests_per_second": 28705.38429913345,
+          "p50_ms": 0.031107001632335596,
+          "p95_ms": 0.045898999815108255,
+          "p99_ms": 0.07819799975550268
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.06780610999885539,
+          "requests_per_second": 7373.966741469763,
+          "p50_ms": 0.09897800009639468,
+          "p95_ms": 0.2210610000474844,
+          "p99_ms": 0.39972000013221987
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.01780769999822951,
+          "requests_per_second": 28077.741653875088,
+          "p50_ms": 0.031046000003698282,
+          "p95_ms": 0.04494799941312522,
+          "p99_ms": 0.09113700070884079
+        }
+      }
+    ]
+  },
+  {
+    "variant": "main",
+    "mode": "aes128",
+    "trials": [
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.26981768099904,
+          "requests_per_second": 1853.1031700690473,
+          "p50_ms": 0.43404200005170424,
+          "p95_ms": 0.6199010003911098,
+          "p99_ms": 1.5808160005690297
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.04646615099954943,
+          "requests_per_second": 10760.521137308067,
+          "p50_ms": 0.08005999916349538,
+          "p95_ms": 0.13210799988883082,
+          "p99_ms": 0.2282229997945251
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.23825566800041997,
+          "requests_per_second": 2098.5859610236794,
+          "p50_ms": 0.4376380002213409,
+          "p95_ms": 0.5773869997938164,
+          "p99_ms": 0.7425660005537793
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.04136743100025342,
+          "requests_per_second": 12086.803263101761,
+          "p50_ms": 0.06082099935156293,
+          "p95_ms": 0.16264400073850993,
+          "p99_ms": 0.2908770002250094
+        }
+      },
+      {
+        "fresh": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.4404512440014514,
+          "requests_per_second": 1135.1994274270965,
+          "p50_ms": 0.4302869983803248,
+          "p95_ms": 0.5949939986749087,
+          "p99_ms": 0.90308700055175
+        },
+        "persistent": {
+          "count": 500,
+          "target_count": 500,
+          "attempts": 500,
+          "failures": 0,
+          "errors": {},
+          "setup_errors": {},
+          "skipped": 0,
+          "success_fraction": 1.0,
+          "elapsed_seconds": 0.04148295400045754,
+          "requests_per_second": 12053.143563365455,
+          "p50_ms": 0.07148700024117716,
+          "p95_ms": 0.12537800103018526,
+          "p99_ms": 0.19145800069964025
+        }
+      }
+    ]
+  }
+]

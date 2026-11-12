@@ -47,6 +47,18 @@ static CONFIG: HashMap<u32, Config> = HashMap::with_max_entries(MAX_LANS * 2 + 1
 static LAN_PREFIXES: LpmTrie<u32, u32> = LpmTrie::with_max_entries(MAX_LANS * 2, 1);
 #[map]
 static FLOW_LOCK: Array<u64> = Array::with_max_entries(FLOW_LOCK_BUCKETS, 0);
+// Drop/retry-only diagnostics. Existing map layouts and pinned state stay intact.
+#[map]
+static FLOW_CONTENTION: PerCpuArray<u64> = PerCpuArray::with_max_entries(2, 0);
+
+#[inline(always)]
+fn record_contention(index: u32) {
+    if let Some(value) = FLOW_CONTENTION.get_ptr_mut(index) {
+        unsafe {
+            *value = (*value).wrapping_add(1);
+        }
+    }
+}
 #[map]
 static STATS: PerCpuHashMap<StatsKey, Stats> = PerCpuHashMap::with_max_entries(8_192, 0);
 #[map]
@@ -95,13 +107,20 @@ impl AtomicWord {
 }
 
 /// No userspace read/delete gap and no packet can publish an old recovery after
-/// a control transition. A bounded attempt never spins behind a preempted CPU.
+/// a control transition. The bounded wait also tolerates the short map/socket
+/// helper calls made by the owner; it cannot wait indefinitely for a preempted CPU.
 struct FlowLock(*mut u64);
 impl FlowLock {
     #[inline(always)]
     fn acquire(key: FlowKey) -> Result<Self, ()> {
         let pointer = FLOW_LOCK.get_ptr_mut(flow_lock_index(key)).ok_or(())?;
-        for _ in 0..32 {
+        for _ in 0..1024 {
+            // Poll without a locked write while another CPU owns the bucket.
+            // Repeated failed CAS otherwise bounces its cache line and delays
+            // the very owner we are waiting for. The uncontended path is one CAS.
+            if unsafe { core::ptr::read_volatile(pointer) } != 0 {
+                continue;
+            }
             if atomic(pointer)
                 .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
                 .is_ok()
@@ -165,7 +184,10 @@ fn control() -> Result<i64, ()> {
     }
     let _critical = match FlowLock::acquire(command.key) {
         Ok(guard) => guard,
-        Err(()) => return Ok(6), // No mutation occurred; userspace retries briefly.
+        Err(()) => {
+            record_contention(1);
+            return Ok(6);
+        } // No mutation occurred.
     };
     let owner = *OWNER.get(0).ok_or(())?;
     if owner == 0 || owner != command.owner {
@@ -457,12 +479,32 @@ impl PacketReader for Reader<'_> {
     }
 }
 
+// Keep parser scratch arrays out of the frame that calls classification.
+// The packet metadata remains available for accounting after ingress returns.
+#[inline(never)]
+fn parse_ingress_packet(ctx: &TcContext) -> Result<packet::ParsedPacket, ParseError> {
+    packet::parse_ingress(&Reader(ctx))
+}
+
 #[classifier]
 pub fn xgateway_ingress(ctx: TcContext) -> i32 {
-    match ingress(&ctx) {
+    let parsed = match parse_ingress_packet(&ctx) {
+        Ok(p) => p,
+        Err(ParseError::Unsupported) => {
+            traffic::account(&ctx, true);
+            return -1;
+        }
+        Err(_) => return TC_ACT_SHOT,
+    };
+    let p = parsed.packet;
+    match ingress(&ctx, p) {
         Ok(action) => {
             if action == TC_ACT_OK {
-                traffic::account(&ctx, true);
+                if p.fragmented {
+                    traffic::account(&ctx, true);
+                } else {
+                    traffic::account_ingress(&ctx, parsed);
+                }
                 -1
             } else {
                 action
@@ -473,13 +515,14 @@ pub fn xgateway_ingress(ctx: TcContext) -> i32 {
 }
 
 #[inline(always)]
-fn ingress(ctx: &TcContext) -> Result<i32, ()> {
-    let p = match packet::parse(&Reader(ctx)) {
-        Ok(p) => p,
-        Err(ParseError::Unsupported) => return Ok(TC_ACT_OK),
-        Err(_) => return Err(()),
+fn ingress(ctx: &TcContext, p: packet::Packet) -> Result<i32, ()> {
+    let _critical = match FlowLock::acquire(p.key) {
+        Ok(guard) => guard,
+        Err(()) => {
+            record_contention(0);
+            return Err(());
+        }
     };
-    let _critical = FlowLock::acquire(p.key)?;
     let guard = if p.key.proto == packet::TCP {
         unsafe { TCP_GUARD.get(&p.key) }.copied()
     } else {

@@ -1,0 +1,52 @@
+{
+  "small-legacy": {
+    "samples": 9,
+    "cps_median": 2014.1180531430637,
+    "p95_ms_median": 0.594182999975601,
+    "worst_max_ms": 205.26872699997512,
+    "failures": 1,
+    "ingress_busy": 12,
+    "control_busy": 551,
+    "client_retransmissions": 10
+  },
+  "large-legacy": {
+    "samples": 9,
+    "cps_median": 1437.121065037317,
+    "p95_ms_median": 0.7022049999250157,
+    "worst_max_ms": 204.83349799997086,
+    "failures": 2,
+    "ingress_busy": 15,
+    "control_busy": 1070,
+    "client_retransmissions": 15
+  },
+  "large-nodelay": {
+    "samples": 9,
+    "cps_median": 1968.370655851433,
+    "p95_ms_median": 0.6761059999007557,
+    "worst_max_ms": 204.70449699996607,
+    "failures": 3,
+    "ingress_busy": 8,
+    "control_busy": 900,
+    "client_retransmissions": 6
+  },
+  "large-backoff": {
+    "samples": 9,
+    "cps_median": 1998.547216058544,
+    "p95_ms_median": 0.5806619999475515,
+    "worst_max_ms": 208.68426100014403,
+    "failures": 0,
+    "ingress_busy": 17,
+    "control_busy": 209,
+    "client_retransmissions": 16
+  },
+  "small-backoff": {
+    "samples": 9,
+    "cps_median": 2076.7770778975596,
+    "p95_ms_median": 0.6083330001729337,
+    "worst_max_ms": 210.78126999987035,
+    "failures": 0,
+    "ingress_busy": 13,
+    "control_busy": 135,
+    "client_retransmissions": 12
+  }
+}

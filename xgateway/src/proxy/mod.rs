@@ -4,9 +4,12 @@ mod client;
 mod counter_history;
 mod diagnostics;
 mod sessions;
+mod tcp_copy;
 mod traffic;
 mod transparent;
 mod transport;
+mod udp_buffer;
+pub(crate) mod udp_diagnostics;
 
 pub use client::{RejectedTarget, SsClient, SsStream, SsUdpSession, is_rejected_target};
 pub(crate) use diagnostics::{TransportStage, health_error_message};
@@ -35,14 +38,13 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::copy_bidirectional,
     net::TcpListener,
     sync::{mpsc, watch},
     task::JoinSet,
     time::{Instant, interval, sleep_until},
 };
 use traffic::{CountingStream, Traffic};
-use transparent::{OriginalDatagram, ReplySockets, TransparentUdp};
+use transparent::{OriginalDatagram, PacketBuffer, ReplySockets, TransparentUdp};
 
 const MAX_TCP_CONNECTIONS: usize = 16_384;
 
@@ -342,6 +344,9 @@ where
 {
     // Cancellation drops the downstream with linger zero, attempting an RST.
     // A normally completed relay restores the default close behavior.
+    if tcp_copy::nodelay_enabled() {
+        socket2::SockRef::from(&stream).set_tcp_nodelay(true)?;
+    }
     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
     let upstream_result = match outbound {
         Some(permit) => {
@@ -362,7 +367,7 @@ where
     let closing = handle.clone();
     let mut upstream = CountingStream::with_session(upstream, traffic, handle, selected);
     // Downstream application failures do not make a shared node unhealthy.
-    let result = copy_bidirectional(&mut stream, &mut upstream).await;
+    let result = tcp_copy::relay(&mut stream, &mut upstream).await;
     closing.begin_closing();
     let _ = socket2::SockRef::from(&stream).set_linger(None);
     result.map(|_| ()).map_err(Into::into)
@@ -370,7 +375,7 @@ where
 
 type UdpKey = (SocketAddr, SocketAddr);
 struct UdpAssociation {
-    sender: mpsc::Sender<Vec<u8>>,
+    sender: mpsc::Sender<PacketBuffer>,
     last_client: Arc<Mutex<Instant>>,
     abort: tokio::task::AbortHandle,
     handle: Option<SessionHandle>,
@@ -391,7 +396,7 @@ fn dispatch_udp(
     idle: Duration,
     replies: Arc<dyn UdpReplies>,
     sessions: &mut HashMap<UdpKey, UdpAssociation>,
-    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
+    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<PacketBuffer>)>,
 ) {
     dispatch_udp_managed(
         packet,
@@ -417,7 +422,7 @@ fn dispatch_udp_managed(
     idle: Duration,
     replies: Arc<dyn UdpReplies>,
     sessions: &mut HashMap<UdpKey, UdpAssociation>,
-    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<Vec<u8>>)>,
+    tasks: &mut JoinSet<(UdpKey, mpsc::Sender<PacketBuffer>)>,
     registry: Option<Arc<SessionRegistry>>,
     flow_control: Arc<dyn FlowControl>,
 ) {
@@ -435,7 +440,7 @@ fn dispatch_udp_managed(
             // FLOW uses client ingress last_seen. Refresh at listener receipt,
             // even when a full actor queue causes this datagram to be dropped.
             *last_client = Instant::now();
-            let _ = association.sender.try_send(packet.packet);
+            udp_diagnostics::enqueue(&association.sender, packet.packet);
             return;
         }
         // The data plane will create a fresh FLOW after the same client idle
@@ -482,8 +487,8 @@ fn dispatch_udp_managed(
     };
     let handle = owner.as_ref().map(|owner| owner.handle());
     let traffic = Traffic::selected(group, selected.node.name());
-    let (sender, receiver) = mpsc::channel(128);
-    let _ = sender.try_send(packet.packet);
+    let (sender, receiver) = mpsc::channel(512);
+    udp_diagnostics::enqueue(&sender, packet.packet);
     let last_client = Arc::new(Mutex::new(Instant::now()));
     let actor_activity = last_client.clone();
     let actor_sender = sender.clone();
@@ -530,7 +535,7 @@ async fn udp_session(
     ss: SsClient,
     idle: Duration,
     replies: Arc<dyn UdpReplies>,
-    mut incoming: mpsc::Receiver<Vec<u8>>,
+    mut incoming: mpsc::Receiver<PacketBuffer>,
     traffic: Arc<Traffic>,
     selector: Arc<dyn NodeSelector>,
     last_client: Arc<Mutex<Instant>>,
@@ -594,7 +599,7 @@ async fn udp_session(
             },
             response = receiver.recv(&mut buffer) => {
                 let (length, control) = response?;
-                if !session.accept_response(&control) {continue}
+                if !session.accept_response(&control) {udp_diagnostics::REPLAY_OR_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed); continue}
                 if handle.as_ref().is_some_and(|handle| !handle.accepting()) { break }
                 selected.passive_success();
                 replies.send(key.1, key.0, &buffer[..length]).await?;

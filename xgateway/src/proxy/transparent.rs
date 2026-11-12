@@ -1,5 +1,9 @@
 //! Linux transparent socket plumbing; ancillary buffers are aligned before
 //! using libc's CMSG accessors and truncated packets are never forwarded.
+#[path = "transparent/buffers.rs"]
+mod buffers;
+pub use buffers::PacketBuffer;
+
 use crate::resources::{self, Budgeted, FdClass};
 use anyhow::{Context, Result, bail};
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
@@ -84,10 +88,11 @@ pub fn original_tcp_destination(stream: &TcpStream, target: u16) -> Result<Socke
 pub struct OriginalDatagram {
     pub client: SocketAddr,
     pub destination: SocketAddr,
-    pub packet: Vec<u8>,
+    pub packet: PacketBuffer,
 }
 pub struct TransparentUdp {
     io: Budgeted<AsyncFd<std::net::UdpSocket>>,
+    scratch: Mutex<Box<[u8; 65_535]>>,
 }
 impl TransparentUdp {
     pub fn bind(bind: SocketAddr, target: u16) -> Result<Self> {
@@ -95,13 +100,17 @@ impl TransparentUdp {
         let datagram: std::net::UdpSocket = socket(bind, Protocol::UDP, Some(target))?.into();
         // SAFETY: this owned socket remains open and unchanged until AsyncFd drops it.
         Ok(Self {
+            scratch: Mutex::new(Box::new([0; 65_535])),
             io: Budgeted::new(unsafe { AsyncFd::register(datagram)? }, permit),
         })
     }
     pub async fn recv(&self) -> Result<OriginalDatagram> {
         loop {
             let mut ready = self.io.readable().await?;
-            match ready.try_io(|io| recv_original(io.get_ref())) {
+            match ready.try_io(|io| {
+                let mut scratch = self.scratch.lock().unwrap();
+                recv_original(io.get_ref(), scratch.as_mut_slice())
+            }) {
                 Ok(result) => return result.context("recvmsg original UDP destination"),
                 Err(_) => continue,
             }
@@ -122,8 +131,7 @@ fn decode_address(address: libc::sockaddr_in) -> io::Result<SocketAddr> {
     )))
 }
 
-fn recv_original(socket: &std::net::UdpSocket) -> io::Result<OriginalDatagram> {
-    let mut packet = vec![0; 65_535];
+fn recv_original(socket: &std::net::UdpSocket, packet: &mut [u8]) -> io::Result<OriginalDatagram> {
     // usize storage provides alignment suitable for cmsghdr on Linux.
     let mut control = [0usize; 16];
     // SAFETY: all-zero sockaddr_in and msghdr representations are valid before
@@ -178,7 +186,7 @@ fn recv_original(socket: &std::net::UdpSocket) -> io::Result<OriginalDatagram> {
             "missing original UDP destination",
         )
     })?;
-    packet.truncate(length as usize);
+    let packet = PacketBuffer::copy_from_slice(&packet[..length as usize]);
     Ok(OriginalDatagram {
         client: decode_address(address)?,
         destination,
@@ -248,6 +256,7 @@ mod tests {
         .unwrap();
         let destination = raw.local_addr().unwrap().as_socket().unwrap();
         let io = TransparentUdp {
+            scratch: Mutex::new(Box::new([0; 65_535])),
             // SAFETY: AsyncFd owns this socket; no code closes or replaces its descriptor.
             io: Budgeted::new(
                 unsafe { AsyncFd::register(raw.into()).unwrap() },
@@ -259,6 +268,24 @@ mod tests {
         let received = io.recv().await.unwrap();
         assert_eq!(received.destination, destination);
         assert_eq!(received.client, sender.local_addr().unwrap());
-        assert_eq!(received.packet, b"payload");
+        assert_eq!(received.packet.as_ref(), b"payload");
+        for length in [0, 64, 1200, 65_507] {
+            let payload: Vec<_> = (0..length).map(|i| i as u8).collect();
+            sender.send_to(&payload, destination).await.unwrap();
+            let received = io.recv().await.unwrap();
+            assert_eq!(received.packet.as_ref(), payload);
+            assert_eq!(received.destination, destination);
+        }
+        sender.send_to(&[1; 128], destination).await.unwrap();
+        drop(io.io.readable().await.unwrap());
+        let error = recv_original(io.io.get_ref().get_ref(), &mut [0; 4])
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        // A would-block attempt neither manufactures a packet nor consumes pool memory.
+        let error = recv_original(io.io.get_ref().get_ref(), &mut [0; 4])
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
     }
 }

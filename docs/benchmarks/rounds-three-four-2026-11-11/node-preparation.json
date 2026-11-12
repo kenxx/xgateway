@@ -1,0 +1,128 @@
+[
+  {
+    "method": "2022-blake3-aes-128-gcm",
+    "prepared": false,
+    "round": 0,
+    "calls": 100000,
+    "wall_ns": 16467122
+  },
+  {
+    "method": "2022-blake3-aes-128-gcm",
+    "prepared": true,
+    "round": 0,
+    "calls": 100000,
+    "wall_ns": 2065979
+  },
+  {
+    "method": "2022-blake3-aes-128-gcm",
+    "prepared": true,
+    "round": 1,
+    "calls": 100000,
+    "wall_ns": 1619920
+  },
+  {
+    "method": "2022-blake3-aes-128-gcm",
+    "prepared": false,
+    "round": 1,
+    "calls": 100000,
+    "wall_ns": 18477277
+  },
+  {
+    "method": "2022-blake3-aes-128-gcm",
+    "prepared": false,
+    "round": 2,
+    "calls": 100000,
+    "wall_ns": 17113071
+  },
+  {
+    "method": "2022-blake3-aes-128-gcm",
+    "prepared": true,
+    "round": 2,
+    "calls": 100000,
+    "wall_ns": 1725518
+  },
+  {
+    "method": "2022-blake3-aes-256-gcm",
+    "prepared": false,
+    "round": 0,
+    "calls": 100000,
+    "wall_ns": 18346171
+  },
+  {
+    "method": "2022-blake3-aes-256-gcm",
+    "prepared": true,
+    "round": 0,
+    "calls": 100000,
+    "wall_ns": 1641502
+  },
+  {
+    "method": "2022-blake3-aes-256-gcm",
+    "prepared": true,
+    "round": 1,
+    "calls": 100000,
+    "wall_ns": 1604307
+  },
+  {
+    "method": "2022-blake3-aes-256-gcm",
+    "prepared": false,
+    "round": 1,
+    "calls": 100000,
+    "wall_ns": 17847362
+  },
+  {
+    "method": "2022-blake3-aes-256-gcm",
+    "prepared": false,
+    "round": 2,
+    "calls": 100000,
+    "wall_ns": 18302884
+  },
+  {
+    "method": "2022-blake3-aes-256-gcm",
+    "prepared": true,
+    "round": 2,
+    "calls": 100000,
+    "wall_ns": 1662113
+  },
+  {
+    "method": "2022-blake3-chacha20-poly1305",
+    "prepared": false,
+    "round": 0,
+    "calls": 100000,
+    "wall_ns": 17589453
+  },
+  {
+    "method": "2022-blake3-chacha20-poly1305",
+    "prepared": true,
+    "round": 0,
+    "calls": 100000,
+    "wall_ns": 3236856
+  },
+  {
+    "method": "2022-blake3-chacha20-poly1305",
+    "prepared": true,
+    "round": 1,
+    "calls": 100000,
+    "wall_ns": 1836806
+  },
+  {
+    "method": "2022-blake3-chacha20-poly1305",
+    "prepared": false,
+    "round": 1,
+    "calls": 100000,
+    "wall_ns": 18400780
+  },
+  {
+    "method": "2022-blake3-chacha20-poly1305",
+    "prepared": false,
+    "round": 2,
+    "calls": 100000,
+    "wall_ns": 16689402
+  },
+  {
+    "method": "2022-blake3-chacha20-poly1305",
+    "prepared": true,
+    "round": 2,
+    "calls": 100000,
+    "wall_ns": 1604156
+  }
+]

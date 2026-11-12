@@ -25,7 +25,7 @@ async fn managed_udp_termination_preserves_shared_replies_and_reused_tuple_gets_
             OriginalDatagram {
                 client,
                 destination,
-                packet: b"start".to_vec(),
+                packet: b"start".to_vec().into(),
             },
             "proxy",
             xgateway_common::group_target(0),
@@ -72,7 +72,7 @@ async fn managed_udp_termination_preserves_shared_replies_and_reused_tuple_gets_
             OriginalDatagram {
                 client,
                 destination,
-                packet: b"after".to_vec(),
+                packet: b"after".to_vec().into(),
             },
             "proxy",
             xgateway_common::group_target(0),
@@ -143,7 +143,7 @@ async fn managed_udp_cancel_discards_callback_already_waiting_on_shared_reply_so
     let packet = |data: &[u8]| OriginalDatagram {
         client,
         destination,
-        packet: data.to_vec(),
+        packet: data.to_vec().into(),
     };
     dispatch_udp_managed(
         packet(b"old"),
@@ -213,7 +213,7 @@ async fn managed_udp_kernel_incarnation_change_replaces_actor_before_idle_timeou
     let packet = |data: &[u8]| OriginalDatagram {
         client,
         destination,
-        packet: data.to_vec(),
+        packet: data.to_vec().into(),
     };
     dispatch_udp_managed(
         packet(b"old"),

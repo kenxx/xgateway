@@ -19,7 +19,7 @@ async fn shortened_udp_timeout_expires_existing_actor_and_new_session_selects_ne
     let packet = || OriginalDatagram {
         client: "10.88.0.12:2311".parse().unwrap(),
         destination,
-        packet: b"dynamic".to_vec(),
+        packet: b"dynamic".to_vec().into(),
     };
     dispatch_udp(
         packet(),
@@ -85,7 +85,7 @@ async fn expired_udp_tuple_cannot_reuse_node_while_actor_waits_for_reload_tick()
     let packet = || OriginalDatagram {
         client,
         destination,
-        packet: b"expiry".to_vec(),
+        packet: b"expiry".to_vec().into(),
     };
     dispatch_udp(
         packet(),
@@ -162,6 +162,7 @@ async fn downstream_udp_pushes_do_not_extend_client_inactivity_timeout() {
         }
     })]);
     let node = NodeConfig {
+        prepared: Default::default(),
         name: "udp-push".into(),
         node_type: "ss2022".into(),
         address: address.to_string(),
@@ -177,7 +178,7 @@ async fn downstream_udp_pushes_do_not_extend_client_inactivity_timeout() {
     let packet = OriginalDatagram {
         client: "10.88.0.12:2313".parse().unwrap(),
         destination: "8.8.8.8:123".parse().unwrap(),
-        packet: b"request".to_vec(),
+        packet: b"request".to_vec().into(),
     };
     dispatch_udp(
         packet,
@@ -239,7 +240,7 @@ async fn udp_sticky_through_group_reload_both_lb_strategies_and_cancellation() {
         let packet = |bytes: &[u8]| OriginalDatagram {
             client,
             destination,
-            packet: bytes.to_vec(),
+            packet: bytes.to_vec().into(),
         };
         let before = first.udp_count.load(Ordering::SeqCst);
         dispatch_udp(
@@ -287,7 +288,7 @@ async fn udp_sticky_through_group_reload_both_lb_strategies_and_cancellation() {
         let other = OriginalDatagram {
             client: "10.88.0.12:45679".parse().unwrap(),
             destination,
-            packet: b"new".to_vec(),
+            packet: b"new".to_vec().into(),
         };
         let before = second.udp_count.load(Ordering::SeqCst);
         dispatch_udp(
@@ -342,7 +343,7 @@ async fn udp_idle_expiry_allows_new_node_and_old_completion_cannot_remove_replac
     let packet = || OriginalDatagram {
         client: "10.88.0.12:3456".parse().unwrap(),
         destination,
-        packet: b"idle".to_vec(),
+        packet: b"idle".to_vec().into(),
     };
     let ss = SsClient::default();
     dispatch_udp(

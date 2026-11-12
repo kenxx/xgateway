@@ -4,9 +4,9 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
 use shadowsocks::{
-    config::{ServerConfig, ServerType},
+    config::ServerType,
     context::{Context, SharedContext},
-    net::{TcpStream, UdpSocket},
+    net::{ConnectOpts, TcpStream, UdpSocket},
     relay::{
         socks5::Address,
         tcprelay::ProxyClientStream,
@@ -45,6 +45,11 @@ impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> OutboundIo 
 pub(super) type OutboundStream = Box<dyn OutboundIo>;
 
 pub type SsStream = Budgeted<ProxyClientStream<TcpStream>>;
+static TCP_OPTIONS: std::sync::LazyLock<ConnectOpts> = std::sync::LazyLock::new(|| {
+    let mut options = ConnectOpts::default();
+    options.tcp.nodelay = super::tcp_copy::nodelay_enabled();
+    options
+});
 
 #[derive(Clone)]
 pub struct SsClient {
@@ -63,24 +68,6 @@ impl Default for SsClient {
             budget: resources::global().clone(),
         }
     }
-}
-
-fn server(node: &NodeConfig) -> Result<ServerConfig> {
-    if node.node_type != "ss2022" {
-        bail!("unsupported node protocol")
-    }
-    let method: shadowsocks::crypto::CipherKind = node
-        .method
-        .parse()
-        .map_err(|error| anyhow::anyhow!("Shadowsocks method: {error}"))?;
-    if !method.is_aead_2022() {
-        bail!("node requires a Shadowsocks 2022 cipher")
-    }
-    let address = node
-        .address
-        .parse::<shadowsocks::config::ServerAddr>()
-        .map_err(|error| anyhow::anyhow!("Shadowsocks node address: {error}"))?;
-    ServerConfig::new(address, node.password.clone(), method).context("Shadowsocks node key")
 }
 
 impl SsClient {
@@ -137,6 +124,11 @@ impl SsClient {
                 .await
                 .context(TransportStage::DirectConnect)?
                 .context(TransportStage::DirectConnect)?;
+                if super::tcp_copy::nodelay_enabled() {
+                    stream
+                        .set_nodelay(true)
+                        .context(TransportStage::DirectConnect)?;
+                }
                 Ok(Box::new(Budgeted::new(stream, permit)))
             }
         }
@@ -182,7 +174,9 @@ impl SsClient {
         destination: Address,
         permit: FdPermit,
     ) -> Result<SsStream> {
-        let server = server(node).context(TransportStage::NodeConfiguration)?;
+        let server = node
+            .prepared_server()
+            .context(TransportStage::NodeConfiguration)?;
         // A domain node may race one IPv4 and one IPv6 socket. Keep its
         // additional ticket until the connect future has dropped the loser.
         let dialing = if matches!(
@@ -195,9 +189,14 @@ impl SsClient {
         };
         timeout(self.timeout, async {
             let mut stream = Budgeted::new(
-                ProxyClientStream::connect(self.context.clone(), &server, destination)
-                    .await
-                    .context(TransportStage::NodeConnect)?,
+                ProxyClientStream::connect_with_opts(
+                    self.context.clone(),
+                    &server,
+                    destination,
+                    &TCP_OPTIONS,
+                )
+                .await
+                .context(TransportStage::NodeConnect)?,
                 permit,
             );
             drop(dialing);
@@ -219,7 +218,7 @@ impl SsClient {
     }
 
     pub async fn udp(&self, node: &NodeConfig, destination: Address) -> Result<SsUdpSession> {
-        let server = server(node)?;
+        let server = node.prepared_server()?;
         let permit = self.budget.try_acquire(self.fd_class, 1)?;
         let mut socket = timeout(
             self.timeout,
@@ -231,7 +230,10 @@ impl SsClient {
         let mut control = UdpSocketControlData::default();
         control.client_session_id = rand::random();
         Ok(SsUdpSession {
-            socket: Arc::new(Budgeted::new(socket, permit)),
+            socket: Arc::new(Budgeted::new(
+                super::udp_buffer::Buffered::new(socket),
+                permit,
+            )),
             destination,
             control,
             replay: HashMap::new(),
@@ -289,7 +291,7 @@ impl OutboundUdpReceiver {
 /// increasing packet ID is mandatory in SS2022; the crate's default control
 /// data alone would reuse nonces and session IDs across packets.
 pub struct SsUdpSession {
-    socket: Arc<Budgeted<ProxySocket<UdpSocket>>>,
+    socket: Arc<Budgeted<super::udp_buffer::Buffered<ProxySocket<UdpSocket>>>>,
     destination: Address,
     control: UdpSocketControlData,
     replay: HashMap<u64, ReplayWindow>,
@@ -333,7 +335,7 @@ impl SsUdpSession {
 }
 
 pub struct SsUdpReceiver {
-    socket: Arc<Budgeted<ProxySocket<UdpSocket>>>,
+    socket: Arc<Budgeted<super::udp_buffer::Buffered<ProxySocket<UdpSocket>>>>,
     destination: Address,
     client_session_id: u64,
 }
@@ -347,14 +349,22 @@ impl SsUdpReceiver {
                     error,
                 )) => return Err(error.into()),
                 Err(error) => {
+                    super::udp_diagnostics::INVALID_RESPONSE
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::debug!(%error, "discard invalid encrypted UDP response");
                     continue;
                 }
             };
-            let Some(control) = control else { continue };
+            let Some(control) = control else {
+                super::udp_diagnostics::UNEXPECTED_RESPONSE
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                continue;
+            };
             if destination != self.destination
                 || control.client_session_id != self.client_session_id
             {
+                super::udp_diagnostics::UNEXPECTED_RESPONSE
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             }
             return Ok((length, control));
@@ -381,12 +391,13 @@ impl ReplayWindow {
             let delta = packet - highest;
             let mut next = [0u64; 16];
             if delta < 1024 {
-                for age in 0..1024usize {
-                    if self.bits[age / 64] & (1 << (age % 64)) != 0 {
-                        let shifted = age + delta as usize;
-                        if shifted < 1024 {
-                            next[shifted / 64] |= 1 << (shifted % 64)
-                        }
+                // Shift whole words and carry instead of testing 1024 bits.
+                let words = delta as usize / 64;
+                let shift = delta as usize % 64;
+                for (index, value) in next.iter_mut().enumerate().skip(words) {
+                    *value = self.bits[index - words] << shift;
+                    if shift != 0 && index > words {
+                        *value |= self.bits[index - words - 1] >> (64 - shift);
                     }
                 }
             }
@@ -410,6 +421,26 @@ impl ReplayWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_matches_set_model_across_word_boundaries() {
+        let mut window = ReplayWindow::default();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut highest = 0u64;
+        let mut random = 17u64;
+        for index in 0..20_000u64 {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let packet = if index % 3 == 0 {
+                highest.saturating_sub(random % 1200)
+            } else {
+                highest.saturating_add([1, 63, 64, 65, 1023, 1024][(random % 6) as usize])
+            };
+            highest = highest.max(packet);
+            seen.retain(|old| highest - *old < 1024);
+            let expected = highest - packet < 1024 && seen.insert(packet);
+            assert_eq!(window.accept(packet), expected, "packet {packet}");
+        }
+    }
+
     #[test]
     fn replay_reordering_and_window_bounds() {
         let mut window = ReplayWindow::default();
