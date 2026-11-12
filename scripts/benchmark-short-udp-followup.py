@@ -38,6 +38,8 @@ for n in range(a.rounds):
             '--modes','aes128','aes256','chacha20','--cases','tcp-up-1','tcp-down-1','udp-up-64','udp-down-64',
             '--latency','--latency-count','1000','--latency-repeats','3'])
 for name in ['main','followup']:
+    run('direct-'+name, name, ['--only-latency','--latency-count','1000','--latency-repeats','3','--modes','direct'])
+for name in ['main','followup']:
     run('steady-'+name, name, ['--seconds','60','--repeats','1','--modes','aes128','--cases','tcp-down-20mbps'])
 for name in ['rounds34','followup']:
     run('legacy-'+name, name, ['--seconds','10','--repeats','2','--modes','chacha20',
