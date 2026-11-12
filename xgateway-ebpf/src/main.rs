@@ -47,6 +47,18 @@ static CONFIG: HashMap<u32, Config> = HashMap::with_max_entries(MAX_LANS * 2 + 1
 static LAN_PREFIXES: LpmTrie<u32, u32> = LpmTrie::with_max_entries(MAX_LANS * 2, 1);
 #[map]
 static FLOW_LOCK: Array<u64> = Array::with_max_entries(FLOW_LOCK_BUCKETS, 0);
+// Drop/retry-only diagnostics. Existing map layouts and pinned state stay intact.
+#[map]
+static FLOW_CONTENTION: PerCpuArray<u64> = PerCpuArray::with_max_entries(2, 0);
+
+#[inline(always)]
+fn record_contention(index: u32) {
+    if let Some(value) = FLOW_CONTENTION.get_ptr_mut(index) {
+        unsafe {
+            *value = (*value).wrapping_add(1);
+        }
+    }
+}
 #[map]
 static STATS: PerCpuHashMap<StatsKey, Stats> = PerCpuHashMap::with_max_entries(8_192, 0);
 #[map]
@@ -165,7 +177,10 @@ fn control() -> Result<i64, ()> {
     }
     let _critical = match FlowLock::acquire(command.key) {
         Ok(guard) => guard,
-        Err(()) => return Ok(6), // No mutation occurred; userspace retries briefly.
+        Err(()) => {
+            record_contention(1);
+            return Ok(6);
+        } // No mutation occurred.
     };
     let owner = *OWNER.get(0).ok_or(())?;
     if owner == 0 || owner != command.owner {
@@ -494,7 +509,13 @@ pub fn xgateway_ingress(ctx: TcContext) -> i32 {
 
 #[inline(always)]
 fn ingress(ctx: &TcContext, p: packet::Packet) -> Result<i32, ()> {
-    let _critical = FlowLock::acquire(p.key)?;
+    let _critical = match FlowLock::acquire(p.key) {
+        Ok(guard) => guard,
+        Err(()) => {
+            record_contention(0);
+            return Err(());
+        }
+    };
     let guard = if p.key.proto == packet::TCP {
         unsafe { TCP_GUARD.get(&p.key) }.copied()
     } else {
