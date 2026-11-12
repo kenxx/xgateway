@@ -130,7 +130,7 @@ impl FlowLock {
             if attempt % 8 == 0 && unsafe { bpf_ktime_get_ns() }.saturating_sub(started) >= 10_000 {
                 break;
             }
-            if atomic(pointer).load(Ordering::Relaxed) != 0 {
+            if unsafe { core::ptr::read_volatile(pointer) } != 0 {
                 continue;
             }
             if atomic(pointer)
