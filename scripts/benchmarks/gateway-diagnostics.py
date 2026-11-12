@@ -64,14 +64,16 @@ def sockets(processes):
             pass
     rows = {}
     for ns, (representative, root) in views.items():
-        try:
-            lines = (root / 'net/udp').read_text().splitlines()[1:]
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        for line in lines:
-            fields = line.split()
-            inode = fields[9]
-            rows[ns + '/' + inode] = {'namespace_process': representative, 'inode': inode,
-                'owners': sorted(owners.get(inode, [])), 'local_hex': fields[1], 'remote_hex': fields[2],
-                'rx_queue': int(fields[4].split(':')[1], 16), 'drops': int(fields[-1])}
+        for table in ['udp', 'udp6']:
+            try:
+                lines = (root / ('net/' + table)).read_text().splitlines()[1:]
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            for line in lines:
+                fields = line.split()
+                inode = fields[9]
+                rows[ns + '/' + inode] = {'namespace_process': representative, 'inode': inode,
+                    'owners': sorted(owners.get(inode, [])), 'table': table,
+                    'local_hex': fields[1], 'remote_hex': fields[2],
+                    'rx_queue': int(fields[4].split(':')[1], 16), 'drops': int(fields[-1])}
     return rows
