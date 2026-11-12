@@ -10,6 +10,10 @@ interface QueryOptions {
   enabled?: boolean;
   eventFamilies?: string[];
 }
+interface PollingQueryOptions extends QueryOptions {
+  prepareQuery?: (query: Query) => Query;
+  refreshIntervalMs?: number;
+}
 function queryKey(query?: Query): string {
   return JSON.stringify(
     Object.entries(query ?? {})
@@ -43,13 +47,14 @@ function useEventRefresh(
   );
 }
 
-export function useQuery<T>(path: string, query?: Query, options: QueryOptions = {}) {
+export function useQuery<T>(path: string, query?: Query, options: PollingQueryOptions = {}) {
   const { client, invalidations } = useGateway();
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const refreshRequest = useRef<() => void>(() => undefined);
-  const source = useRef<{ client: object; path: string; key: string } | null>(null);
+  const { prepareQuery, refreshIntervalMs } = options;
+  const source = useRef<{ client: object; path: string; key: string; prepareQuery: PollingQueryOptions['prepareQuery'] } | null>(null);
   const key = queryKey(query);
   const stableQuery = useMemo(() => Object.fromEntries(JSON.parse(key)) as Query, [key]);
   const enabled = options.enabled !== false;
@@ -61,19 +66,22 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
   useEffect(() => {
     setData(undefined);
     setError(null);
-  }, [client, path, key]);
+  }, [client, path, key, prepareQuery]);
   useEffect(() => {
     if (!client || !enabled) {
       setLoading(false);
       return;
     }
-    source.current = { client, path, key };
+    source.current = { client, path, key, prepareQuery };
     const controller = new AbortController();
     const queue = refreshQueue(async () => {
       setLoading(true);
       setError(null);
       try {
-        const value = await client.get<T>(path, stableQuery, { signal: controller.signal });
+        // Rolling time bounds are captured when a queued request starts. Timer
+        // ticks keep the same identity and cannot cancel a slow request.
+        const parameters = prepareQuery ? prepareQuery(stableQuery) : stableQuery;
+        const value = await client.get<T>(path, parameters, { signal: controller.signal });
         if (path === '/traffic') trafficValue(value);
         if (!controller.signal.aborted) setData(value);
       } catch (failure) {
@@ -84,17 +92,22 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
     });
     refreshRequest.current = () => { void queue.refresh(); };
     void queue.refresh();
+    const timer = refreshIntervalMs ? setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible')
+        void queue.refresh();
+    }, refreshIntervalMs) : undefined;
     return () => {
+      if (timer !== undefined) clearInterval(timer);
       queue.stop();
       controller.abort();
       refreshRequest.current = () => undefined;
     };
-  }, [client, enabled, path, key, stableQuery]);
+  }, [client, enabled, path, key, stableQuery, prepareQuery, refreshIntervalMs]);
   const current =
     source.current !== null &&
     source.current.client === client &&
     source.current.path === path &&
-    source.current.key === key;
+    source.current.key === key && source.current.prepareQuery === prepareQuery;
   return {
     data: enabled && current ? data : undefined,
     loading: !!client && enabled && (!current || loading),

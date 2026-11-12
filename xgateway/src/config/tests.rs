@@ -34,6 +34,122 @@ fn sample() -> String {
     ))
     .unwrap()
 }
+
+#[test]
+fn proxy_names_are_addressable_and_fit_traffic_identities() {
+    let original = Config::parse(&sample()).unwrap();
+    for name in [
+        "a/b",
+        "a\\b",
+        ".",
+        "..",
+        " leading",
+        "trailing ",
+        "a,b",
+        "a\n",
+        "DIRECT",
+        "REJECT",
+    ] {
+        let mut config = original.clone();
+        config.nodes[0].name = name.into();
+        let error = config.validate().unwrap_err().to_string();
+        assert!(
+            error.starts_with("node name must"),
+            "node {name:?}: {error}"
+        );
+        let mut config = original.clone();
+        config.groups[0].name = name.into();
+        let error = config.validate().unwrap_err().to_string();
+        assert!(
+            error.starts_with("group name must"),
+            "group {name:?}: {error}"
+        );
+    }
+    let mut config = original.clone();
+    config.nodes[0].name = "n".repeat(257);
+    assert!(
+        config
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .starts_with("node name must")
+    );
+    config.nodes[0].name = "港".repeat(86);
+    assert!(
+        config
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .starts_with("node name must"),
+        "name limit is bytes, not Unicode characters"
+    );
+    // Display names may contain Unicode and internal spaces; only URI/rule hazards are excluded.
+    let mut config = original;
+    let old = config.nodes[0].name.clone();
+    config.nodes[0].name = "香港 节点".into();
+    for group in &mut config.groups {
+        match &mut group.kind {
+            GroupKind::Select { members, default } => {
+                for member in members {
+                    if *member == old {
+                        *member = "香港 节点".into();
+                    }
+                }
+                if *default == old {
+                    *default = "香港 节点".into();
+                }
+            }
+            GroupKind::Auto { members, .. }
+            | GroupKind::Fallback { members, .. }
+            | GroupKind::Lb { members, .. } => {
+                for member in members {
+                    if *member == old {
+                        *member = "香港 节点".into();
+                    }
+                }
+            }
+        }
+    }
+    config.validate().unwrap();
+}
+
+#[test]
+fn dns_capacity_is_checked_before_runtime_initialization() {
+    let mut config = Config::parse(&sample()).unwrap();
+    config.dns.policy.clear();
+    let upstream = config.dns.upstreams[0].clone();
+    config.dns.upstreams = (0..1024)
+        .map(|index| DnsUpstream {
+            name: format!("up{index}"),
+            servers: vec!["1.1.1.1".into()],
+            via: "DIRECT".into(),
+            ..upstream.clone()
+        })
+        .collect();
+    config.dns.default_upstream = "up0".into();
+    config.validate().unwrap();
+    let mut extra = upstream;
+    extra.name = "overflow".into();
+    config.dns.upstreams.push(extra);
+    assert!(
+        config
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("capacity")
+    );
+    config.dns.upstreams.truncate(1);
+    config.dns.upstreams[0].servers = vec!["1.1.1.1".into(); 4096];
+    config.validate().unwrap();
+    config.dns.upstreams[0].servers.push("1.1.1.1".into());
+    assert!(
+        config
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("capacity")
+    );
+}
 const MULTI_LAN_NETWORKS: &str = r#"lans:
   - name: default
     interface: lan0

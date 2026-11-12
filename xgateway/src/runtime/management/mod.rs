@@ -8,9 +8,7 @@ use crate::api::{
     persistence::{ApiError, CommitIntent, ControlStore, NewIntent, SelectionMutation},
     views::{GroupSnapshot, NodeHealthSnapshot, ReadMeta, ReadView},
 };
-use crate::proxy::{
-    FlowControl, FlowIdentity, SessionProtocol, SessionRegistry, SessionState, node_definition_id,
-};
+use crate::proxy::{FlowControl, FlowIdentity, SessionProtocol, SessionState, node_definition_id};
 use anyhow::ensure;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};

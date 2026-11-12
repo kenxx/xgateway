@@ -1,5 +1,7 @@
 # 工程审查修复记录
 
+> 历史归档：记录当时的设计或验证结果，不作为当前实现与部署契约。现行说明见[代码结构与职责](../architecture.md)、[管理 API](../api-v0.2.md)和[部署说明](../deployment.md)。
+
 日期：2026-10-20。对应 [problem.md](problem.md) 的 E01–E20 及附录七项。
 实现分支：`fix/engineering-findings`，基于 `a66ddd1` 和审查文档提交 `d15cc7d`。
 
@@ -39,7 +41,7 @@
 - **冻结续页：** 认证后直接验证缓存 cursor，保留签名、过滤条件、过期和实例约束；不再读取实时 metadata。
 - **SSE 空闲：** 首帧 20 秒、已建立流空闲 45 秒 watchdog，超时进入现有重连；页面恢复可见时重新检查。
 - **DNS policy 锁：** 锁内只取 Arc，编译和匹配移到锁外。
-- **发布来源：** 新增 `python3 scripts/build-release.py TARGET`，构建全部输入后写入 source SHA、版本、架构和 payload hash；tar/deb 拒绝来源不符或陈旧产物。参见 [部署文档](deployment.md)。
+- **发布来源：** 新增 `python3 scripts/build-release.py TARGET`，构建全部输入后写入 source SHA、版本、架构和 payload hash；tar/deb 拒绝来源不符或陈旧产物。参见 [部署文档](../deployment.md)。
 
 ## 兼容性与运行边界
 

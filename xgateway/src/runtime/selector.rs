@@ -11,6 +11,38 @@ pub(super) struct Selector {
     pub(super) history: Mutex<BTreeMap<u32, Arc<Snapshot>>>,
 }
 impl Selector {
+    /// Private decision state; callers explicitly choose whether DNS hints are shared.
+    pub(super) fn isolated(
+        snapshot: &Snapshot,
+        config: &Config,
+        dns: Weak<DnsState>,
+    ) -> Result<Arc<Self>> {
+        let groups = Arc::new(
+            snapshot
+                .groups
+                .prepare_reload(&config.groups, &config.nodes)?,
+        );
+        let registry = snapshot
+            .registry
+            .prepare(&group_names(config), Instant::now())?;
+        Ok(Arc::new(Self {
+            snapshot: ArcSwap::from_pointee(Snapshot {
+                config: config.clone(),
+                rules: snapshot.rules.clone(),
+                providers: snapshot.providers.clone(),
+                groups,
+                registry,
+                retired: snapshot.retired.clone(),
+                generation: snapshot.generation,
+            }),
+            staging: ArcSwapOption::empty(),
+            dns: Mutex::new(dns),
+            sessions: crate::proxy::SessionRegistry::new(candidates::opaque_id("diag")),
+            flow_control: Arc::new(KernelFlowControl::default()),
+            history: Mutex::new(BTreeMap::new()),
+        }))
+    }
+
     pub(super) fn groups_for(&self, group: &str) -> Result<Arc<GroupManager>> {
         // Prepared groups already have listeners before a map can reference
         // them. A query using next DNS upstream policy can select them as well.

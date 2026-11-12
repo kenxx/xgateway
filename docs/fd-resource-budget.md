@@ -77,4 +77,4 @@ Prometheus 提供对应序列：
 
 强制把软限额临时降低到已打开 FD 数以下属于单独的故障注入：该期间新 socket 失败是预期结果，恢复限额后应能恢复服务。它不能与正常预算限流的控制面可用性断言混为一谈。
 
-本轮已完成的真实 VM 验证与限制见 [FD 过载恢复验证](fd-recovery-results.md)。
+本轮已完成的真实 VM 验证与限制见 [历史 FD 过载恢复验证](https://github.com/kenxx/xgateway/blob/main/docs/archive/fd-recovery-results.md)。

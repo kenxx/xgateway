@@ -229,6 +229,16 @@ pub struct BpfHostMetadata {
     pub programs: Vec<BpfProgramMetadata>,
     pub maps: Vec<BpfMapMetadata>,
 }
+impl BpfHostMetadata {
+    pub(crate) fn traffic_attachments_complete(&self) -> bool {
+        self.classifier_attached
+            && !self.interfaces.is_empty()
+            && self
+                .interfaces
+                .iter()
+                .all(|item| item.traffic_egress_attached)
+    }
+}
 #[derive(Debug)]
 pub struct BpfInterfaceMetadata {
     pub interface: String,
@@ -257,4 +267,44 @@ pub struct BpfMapMetadata {
     pub map_flags: u32,
     pub pinned: bool,
     pub logical_entries: Option<usize>,
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn traffic_health_requires_ingress_and_egress_on_every_lan() {
+        let interface = |name: &str, egress| BpfInterfaceMetadata {
+            interface: name.into(),
+            classifier_attached: true,
+            protection_attached: true,
+            traffic_egress_attached: egress,
+            traffic_egress_link_id: None,
+            classifier_link_id: None,
+            protection_link_id: None,
+            protection_pin: None,
+        };
+        let mut metadata = BpfHostMetadata {
+            classifier_attached: true,
+            protection_attached: true,
+            classifier_link_id: None,
+            protection_link_id: None,
+            protection_pin: None,
+            programs: vec![],
+            maps: vec![],
+            interfaces: vec![interface("lan0", true), interface("lan1", false)],
+        };
+        assert!(
+            !metadata.traffic_attachments_complete(),
+            "one missing LAN hook must degrade statistics"
+        );
+        metadata.interfaces[1].traffic_egress_attached = true;
+        assert!(metadata.traffic_attachments_complete());
+        metadata.classifier_attached = false;
+        assert!(!metadata.traffic_attachments_complete());
+        metadata.classifier_attached = true;
+        metadata.interfaces.clear();
+        assert!(!metadata.traffic_attachments_complete());
+    }
 }

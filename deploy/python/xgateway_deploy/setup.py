@@ -175,6 +175,19 @@ def run_configuration(args, config, encoded, old_config):
                 atomic_write(CONFIG, old_config)
             except OSError:
                 print("previous configuration file could not be restored; use the retained backup", file=sys.stderr)
+        elif published and (CONFIG.exists() or CONFIG.is_symlink()):
+            try:
+                # Only remove the bytes this first setup published. Preserve an
+                # administrator's concurrent replacement, even during recovery.
+                assert_unchanged(encoded)
+                CONFIG.unlink()
+                directory = os.open(CONFIG.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            except (DeploymentError, OSError):
+                print("initial configuration could not be rolled back; inspect the retained file before retrying", file=sys.stderr)
         if systemd and not enabled and not args.no_start:
             recovery_command(["systemctl", "disable", SERVICE])
         if active and stopped:

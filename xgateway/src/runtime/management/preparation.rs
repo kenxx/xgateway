@@ -63,30 +63,7 @@ pub(super) fn isolated_selector(
     snapshot: &Arc<Snapshot>,
     config: &Config,
 ) -> Result<Arc<Selector>> {
-    let groups = Arc::new(
-        snapshot
-            .groups
-            .prepare_reload(&config.groups, &config.nodes)?,
-    );
-    let registry = snapshot
-        .registry
-        .prepare(&group_names(config), Instant::now())?;
-    Ok(Arc::new(Selector {
-        snapshot: ArcSwap::from_pointee(Snapshot {
-            config: config.clone(),
-            rules: snapshot.rules.clone(),
-            providers: snapshot.providers.clone(),
-            groups,
-            registry,
-            retired: snapshot.retired.clone(),
-            generation: snapshot.generation,
-        }),
-        staging: ArcSwapOption::empty(),
-        dns: Mutex::new(Weak::new()),
-        sessions: SessionRegistry::new(candidates::opaque_id("diag")),
-        flow_control: Arc::new(KernelFlowControl::default()),
-        history: Mutex::new(BTreeMap::new()),
-    }))
+    Selector::isolated(snapshot, config, Weak::new())
 }
 
 pub(in crate::runtime) async fn prepare_frozen(
@@ -140,12 +117,7 @@ pub(in crate::runtime) async fn prepare_frozen(
         Arc::new(NullSink),
         Arc::new(crate::dns::DirectDnsTransport::default()),
     )?;
-    let private = isolated_selector(&previous, &inputs.config)?;
-    let manager = ProviderManager::new(
-        &inputs.root.path,
-        state_dir(&inputs.config),
-        Arc::new(ProxyDownloader::new(private)),
-    );
+    let manager = ProviderManager::new(state_dir(&inputs.config));
     let servers = if bind {
         new_listeners(&next, selector).await?
     } else {

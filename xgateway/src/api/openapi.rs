@@ -147,7 +147,7 @@ pub fn document() -> Value {
         ],
     );
     traffic["description"] = json!(
-        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained up to 48 hours/120000 rows, hours up to 31 days/50000 rows; database pressure may shorten history. status.history_complete=false identifies queries affected by capacity pruning. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts. New identities beyond lifetime quotas contribute to durable unattributed counters with status.attribution_limited=true."
+        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained up to 48 hours/120000 rows, hours up to 31 days/50000 rows; database pressure may shorten history. status.history_complete=false identifies queries affected by capacity pruning. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. from before the hour containing now minus 31 days is rejected with 400. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts. New identities beyond lifetime quotas contribute to durable unattributed counters with status.attribution_limited=true."
     );
     add(&mut paths, "/traffic", "get", traffic);
     for (path, schema) in [
@@ -496,7 +496,7 @@ fn list_schema(item: &str) -> Value {
     schema
 }
 fn error_codes() -> Value {
-    json!({"type":"string","enum":["invalid_argument","cursor_query_mismatch","unauthorized","forbidden","not_found","group_not_found","node_not_found","session_not_found","lease_not_found","member_not_found","generation_conflict","selection_conflict","lease_conflict","source_changed","idempotency_conflict","group_not_selectable","candidate_consumed","event_history_expired","event_epoch_mismatch","lease_static","operation_in_progress","candidate_expired","cursor_expired","session_instance_expired","config_invalid","restart_required","cannot_terminate_direct","cannot_terminate_observation","resource_limit","internal","feature_unavailable","not_ready","termination_guard_full","dependency_unavailable","interrupted"]})
+    json!({"type":"string","enum":["invalid_argument","request_timeout","cursor_query_mismatch","unauthorized","forbidden","not_found","group_not_found","node_not_found","session_not_found","lease_not_found","member_not_found","generation_conflict","selection_conflict","lease_conflict","source_changed","idempotency_conflict","group_not_selectable","candidate_consumed","event_history_expired","event_epoch_mismatch","lease_static","operation_in_progress","candidate_expired","cursor_expired","session_instance_expired","config_invalid","restart_required","cannot_terminate_direct","cannot_terminate_observation","resource_limit","internal","feature_unavailable","not_ready","termination_guard_full","dependency_unavailable","interrupted"]})
 }
 fn query(name: &str, schema: Value, required: bool) -> Value {
     json!({"name":name,"in":"query","required":required,"schema":schema})
@@ -564,6 +564,7 @@ fn write(body: Option<&str>, mut parameters: Vec<Value>) -> Value {
     for status in ["200", "202"] {
         responses.insert(status.into(),json!({"description":if status=="200"{"Terminal operation; inspect status, including failed"}else{"Accepted pending/running operation"},"headers":{"Location":{"schema":string()},"Retry-After":{"schema":{"type":"integer"}},"X-Request-ID":{"schema":string()}},"content":{"application/json":{"schema":reference("Operation")}}}));
     }
+    responses.insert("408".into(), json!({"description":"Request body exceeded the 10-second deadline before operation acceptance","content":{"application/json":{"schema":reference("Error")}}}));
     let mut operation = json!({"x-required-role":"admin","parameters":parameters,"responses":responses,"description":"Accepted writes survive client disconnect; maximum JSON body 256KiB; unknown fields and duplicate JSON keys rejected."});
     if let Some(body) = body {
         operation["requestBody"] =

@@ -1,8 +1,6 @@
-# xgateway 管理 API 设计 v0.2
+# xgateway 管理 API 契约
 
-> 状态：已实现管理 API v1；本文为实现契约。日期：2026-10-13。Author: Kenneth <kenneth@kenx.cc>。
->
-> 本文修订 [API v0.1](api-v0.1.md)，沿用其接口路径。仓库目前可核对的核心设计是 [v0.3](design-v0.3.md)；原稿提到的核心 v0.4 未包含在本次资料中。第 17 节列出的核心扩展已经落地；接口定义见 [OpenAPI 3.1](openapi.json)，操作用法与部署边界见 [README](../README.md)。未包含前端。
+> 当前管理 API 的实现契约，HTTP 路径版本为 `/api/v1`。文件名中的 v0.2 是文档修订号，与产品版本及路径版本分别管理。机器可读定义见 [OpenAPI 3.1](openapi.json)，架构见[代码结构](architecture.md)，Web 后台的连接与部署见[后台部署说明](web-deployment.md)。
 
 ## 1. 范围与使用方式
 
@@ -203,6 +201,7 @@ API、SIGHUP、文件监控、provider 定时更新统一使用准备/提交管�
 | HTTP | code | 含义 |
 |---|---|---|
 | 400 | invalid_argument / cursor_query_mismatch | 格式、未知参数、游标与查询不符 |
+| 408 | request_timeout | 请求体读取超过 10 秒，操作尚未接受 |
 | 401 / 403 | unauthorized / forbidden | 认证失败 / 权限不足 |
 | 404 | not_found / group_not_found / node_not_found / member_not_found | 资源不存在 |
 | 409 | generation_conflict / selection_conflict / lease_conflict | 条件版本变化 |
@@ -354,6 +353,8 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 `nodes` 仅统计配置中的 SS 节点；内置直连出口单列为 `direct`，避免 DIRECT 探测失败被误认为 SS 节点失败。两者提供 `target_count`、`unavailable_count`、`warning_count` 和最多 16 个 `affected_targets`（名称、可用性、连续失败数、安全错误摘要）。一次探测失败不等于立即不可用，仍遵循连续失败阈值。
 
 `storage` 提供 `database_bytes`、`wal_bytes`、`disk_bytes`、`live_bytes`、`reusable_bytes`、`target_bytes`、`pressure_bytes`、`trim_to_bytes`、`incremental_vacuum` 和 `maintenance_required`。默认容量目标为 200 MiB，160 MiB 开始压力清理、向 128 MiB 回收。这是历史数据容量策略，不能解释成共享数据库的绝对文件大小上限：待完成事务、恢复状态、DHCP 数据和暂时被读取占用的 WAL 受到保护；无法清理时限制新管理操作和可选流量采集，并显式报告压力。
+
+`statistics.traffic_attachments_complete` 为每个 LAN 的 classifier 与 egress 计量挂载是否齐备；false 或无法确认时，统计组件及整体健康降级。`GET /system/host` 使用同一判定报告挂载漂移。
 
 ~~~json
 {

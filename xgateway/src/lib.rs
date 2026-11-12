@@ -3,6 +3,7 @@ pub mod bpf;
 pub mod config;
 pub mod dhcp;
 pub mod dns;
+mod domain;
 pub mod group;
 pub mod lifecycle;
 pub mod metrics;
