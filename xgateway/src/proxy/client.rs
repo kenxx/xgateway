@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, bail};
 use shadowsocks::{
     config::ServerType,
     context::{Context, SharedContext},
-    net::{TcpStream, UdpSocket},
+    net::{ConnectOpts, TcpStream, UdpSocket},
     relay::{
         socks5::Address,
         tcprelay::ProxyClientStream,
@@ -45,6 +45,11 @@ impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> OutboundIo 
 pub(super) type OutboundStream = Box<dyn OutboundIo>;
 
 pub type SsStream = Budgeted<ProxyClientStream<TcpStream>>;
+static TCP_OPTIONS: std::sync::LazyLock<ConnectOpts> = std::sync::LazyLock::new(|| {
+    let mut options = ConnectOpts::default();
+    options.tcp.nodelay = super::tcp_copy::nodelay_enabled();
+    options
+});
 
 #[derive(Clone)]
 pub struct SsClient {
@@ -119,6 +124,11 @@ impl SsClient {
                 .await
                 .context(TransportStage::DirectConnect)?
                 .context(TransportStage::DirectConnect)?;
+                if super::tcp_copy::nodelay_enabled() {
+                    stream
+                        .set_nodelay(true)
+                        .context(TransportStage::DirectConnect)?;
+                }
                 Ok(Box::new(Budgeted::new(stream, permit)))
             }
         }
@@ -179,9 +189,14 @@ impl SsClient {
         };
         timeout(self.timeout, async {
             let mut stream = Budgeted::new(
-                ProxyClientStream::connect(self.context.clone(), &server, destination)
-                    .await
-                    .context(TransportStage::NodeConnect)?,
+                ProxyClientStream::connect_with_opts(
+                    self.context.clone(),
+                    &server,
+                    destination,
+                    &TCP_OPTIONS,
+                )
+                .await
+                .context(TransportStage::NodeConnect)?,
                 permit,
             );
             drop(dialing);

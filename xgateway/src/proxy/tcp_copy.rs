@@ -43,6 +43,7 @@ fn requested_sizes() -> (usize, usize) {
         static SIZE: std::sync::LazyLock<(usize, usize)> = std::sync::LazyLock::new(|| {
             match std::env::var("XGATEWAY_BENCH_TCP_BUFFER").as_deref() {
                 Ok("8192") => (BASE_SIZE, BASE_SIZE),
+                Ok("asymmetric") => DEFAULT_SIZES,
                 Ok("32768") => (32768, 32768),
                 Ok("65535") => (65535, 65535),
                 Ok("65536") => (65536, 65536),
@@ -57,6 +58,26 @@ fn requested_sizes() -> (usize, usize) {
         DEFAULT_SIZES
     }
 }
+// Small request/response records must not wait behind an unacknowledged
+// handshake record. Benchmark-only override allows an identical-binary A/B.
+pub(super) fn nodelay_enabled() -> bool {
+    #[cfg(feature = "benchmark-tcp")]
+    {
+        static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(
+            || match std::env::var("XGATEWAY_BENCH_NODELAY").as_deref() {
+                Ok("0") => false,
+                Ok("1") | Err(std::env::VarError::NotPresent) => true,
+                _ => panic!("benchmark NODELAY must be 0 or 1"),
+            },
+        );
+        *ENABLED
+    }
+    #[cfg(not(feature = "benchmark-tcp"))]
+    {
+        true
+    }
+}
+
 pub(super) async fn relay<A, B>(a: &mut A, b: &mut B) -> io::Result<(u64, u64)>
 where
     A: AsyncRead + AsyncWrite + Unpin + ?Sized,

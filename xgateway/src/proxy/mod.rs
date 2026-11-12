@@ -343,6 +343,9 @@ where
 {
     // Cancellation drops the downstream with linger zero, attempting an RST.
     // A normally completed relay restores the default close behavior.
+    if tcp_copy::nodelay_enabled() {
+        socket2::SockRef::from(&stream).set_tcp_nodelay(true)?;
+    }
     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
     let upstream_result = match outbound {
         Some(permit) => {
