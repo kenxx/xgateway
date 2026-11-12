@@ -114,22 +114,10 @@ impl FlowLock {
     #[inline(always)]
     fn acquire(key: FlowKey) -> Result<Self, ()> {
         let pointer = FLOW_LOCK.get_ptr_mut(flow_lock_index(key)).ok_or(())?;
-        // Keep the uncontended path to a single CAS. Only a contended bucket
-        // pays for clocks and polling. Short helper calls in the owner should
-        // not turn into a dropped TCP packet and a ~200ms loss probe.
-        if atomic(pointer)
-            .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            return Ok(Self(pointer));
-        }
-        let started = unsafe { bpf_ktime_get_ns() };
-        for attempt in 0..4096 {
-            // Both a time and instruction bound: a preempted owner cannot make
-            // ingress wait indefinitely. Do not repeatedly write its cache line.
-            if attempt % 8 == 0 && unsafe { bpf_ktime_get_ns() }.saturating_sub(started) >= 10_000 {
-                break;
-            }
+        for _ in 0..1024 {
+            // Poll without a locked write while another CPU owns the bucket.
+            // Repeated failed CAS otherwise bounces its cache line and delays
+            // the very owner we are waiting for. The uncontended path is one CAS.
             if unsafe { core::ptr::read_volatile(pointer) } != 0 {
                 continue;
             }
