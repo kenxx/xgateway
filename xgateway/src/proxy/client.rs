@@ -230,7 +230,10 @@ impl SsClient {
         let mut control = UdpSocketControlData::default();
         control.client_session_id = rand::random();
         Ok(SsUdpSession {
-            socket: Arc::new(Budgeted::new(socket, permit)),
+            socket: Arc::new(Budgeted::new(
+                super::udp_buffer::Buffered::new(socket),
+                permit,
+            )),
             destination,
             control,
             replay: HashMap::new(),
@@ -288,7 +291,7 @@ impl OutboundUdpReceiver {
 /// increasing packet ID is mandatory in SS2022; the crate's default control
 /// data alone would reuse nonces and session IDs across packets.
 pub struct SsUdpSession {
-    socket: Arc<Budgeted<ProxySocket<UdpSocket>>>,
+    socket: Arc<Budgeted<super::udp_buffer::Buffered<ProxySocket<UdpSocket>>>>,
     destination: Address,
     control: UdpSocketControlData,
     replay: HashMap<u64, ReplayWindow>,
@@ -332,7 +335,7 @@ impl SsUdpSession {
 }
 
 pub struct SsUdpReceiver {
-    socket: Arc<Budgeted<ProxySocket<UdpSocket>>>,
+    socket: Arc<Budgeted<super::udp_buffer::Buffered<ProxySocket<UdpSocket>>>>,
     destination: Address,
     client_session_id: u64,
 }
@@ -388,12 +391,13 @@ impl ReplayWindow {
             let delta = packet - highest;
             let mut next = [0u64; 16];
             if delta < 1024 {
-                for age in 0..1024usize {
-                    if self.bits[age / 64] & (1 << (age % 64)) != 0 {
-                        let shifted = age + delta as usize;
-                        if shifted < 1024 {
-                            next[shifted / 64] |= 1 << (shifted % 64)
-                        }
+                // Shift whole words and carry instead of testing 1024 bits.
+                let words = delta as usize / 64;
+                let shift = delta as usize % 64;
+                for (index, value) in next.iter_mut().enumerate().skip(words) {
+                    *value = self.bits[index - words] << shift;
+                    if shift != 0 && index > words {
+                        *value |= self.bits[index - words - 1] >> (64 - shift);
                     }
                 }
             }
@@ -417,6 +421,26 @@ impl ReplayWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_matches_set_model_across_word_boundaries() {
+        let mut window = ReplayWindow::default();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut highest = 0u64;
+        let mut random = 17u64;
+        for index in 0..20_000u64 {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let packet = if index % 3 == 0 {
+                highest.saturating_sub(random % 1200)
+            } else {
+                highest.saturating_add([1, 63, 64, 65, 1023, 1024][(random % 6) as usize])
+            };
+            highest = highest.max(packet);
+            seen.retain(|old| highest - *old < 1024);
+            let expected = highest - packet < 1024 && seen.insert(packet);
+            assert_eq!(window.accept(packet), expected, "packet {packet}");
+        }
+    }
+
     #[test]
     fn replay_reordering_and_window_bounds() {
         let mut window = ReplayWindow::default();

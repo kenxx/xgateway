@@ -8,6 +8,7 @@ mod tcp_copy;
 mod traffic;
 mod transparent;
 mod transport;
+mod udp_buffer;
 pub(crate) mod udp_diagnostics;
 
 pub use client::{RejectedTarget, SsClient, SsStream, SsUdpSession, is_rejected_target};
