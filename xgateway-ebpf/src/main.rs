@@ -107,13 +107,20 @@ impl AtomicWord {
 }
 
 /// No userspace read/delete gap and no packet can publish an old recovery after
-/// a control transition. A bounded attempt never spins behind a preempted CPU.
+/// a control transition. The bounded wait also tolerates the short map/socket
+/// helper calls made by the owner; it cannot wait indefinitely for a preempted CPU.
 struct FlowLock(*mut u64);
 impl FlowLock {
     #[inline(always)]
     fn acquire(key: FlowKey) -> Result<Self, ()> {
         let pointer = FLOW_LOCK.get_ptr_mut(flow_lock_index(key)).ok_or(())?;
-        for _ in 0..32 {
+        for _ in 0..1024 {
+            // Poll without a locked write while another CPU owns the bucket.
+            // Repeated failed CAS otherwise bounces its cache line and delays
+            // the very owner we are waiting for. The uncontended path is one CAS.
+            if unsafe { core::ptr::read_volatile(pointer) } != 0 {
+                continue;
+            }
             if atomic(pointer)
                 .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
                 .is_ok()
