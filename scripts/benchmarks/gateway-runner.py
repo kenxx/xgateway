@@ -27,12 +27,22 @@ P.add_argument('--repeats', type=int, default=3)
 P.add_argument('--idle', type=int, default=35)
 P.add_argument('--settle', type=int, default=35)
 P.add_argument('--latency', action='store_true')
+P.add_argument('--only-latency', action='store_true')
+P.add_argument('--latency-count', type=int, default=500)
+P.add_argument('--latency-repeats', type=int, default=3)
+P.add_argument('--diagnostics', action='store_true')
 P.add_argument('--cases', nargs='+', choices=['tcp-up-1', 'tcp-down-1', 'tcp-up-8', 'tcp-down-20mbps', 'udp-up-1200', 'udp-up-64', 'udp-down-1200', 'udp-down-64'])
 P.add_argument('--udp-small-rate', default='10M')
 P.add_argument('--steady', action='store_true', help='Add a sustained 20Mbps TCP download for --seconds')
 P.add_argument('--without-flowtable', action='store_true', help='Explicit kernel capability exception; changes effective nft rules')
 P.add_argument('--modes', nargs='+', choices=['linux', 'direct', 'aes128', 'aes256', 'chacha20'], default=['linux', 'direct', 'aes128', 'aes256', 'chacha20'])
 A = P.parse_args()
+if A.only_latency:
+    A.latency = True
+import importlib.util
+_spec = importlib.util.spec_from_file_location('gateway_diagnostics', Path(__file__).with_name('gateway-diagnostics.py'))
+DIAG = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(DIAG)
 OUT = Path(A.output)
 OUT.mkdir(parents=True, exist_ok=True)
 CHILDREN = []
@@ -100,6 +110,11 @@ def udp_counters():
 
 def measure(label, processes, command=None, duration=None):
     udp_before = udp_counters()
+    socket_peaks = {}
+    diagnostic_before = None
+    if A.diagnostics and 'gateway' in processes:
+        diagnostic_before = {'contention': DIAG.contention(run, processes['gateway'].pid),
+            'metrics': DIAG.metrics(run)}
     before = {name: snap(p.pid) for name, p in processes.items()}
     samples = {name: [] for name in processes}
     cg_before = cgroup()
@@ -127,11 +142,20 @@ def measure(label, processes, command=None, duration=None):
             client.kill()
             client.wait()
             raise RuntimeError(f'{label}: workload timed out')
+        if A.diagnostics and command and '-u' in command:
+            for key, row in DIAG.sockets(dict(processes, iperf_client=client)).items():
+                old = socket_peaks.get(key)
+                if old:
+                    row['drops'] = max(old['drops'], row['drops'])
+                    row['rx_queue'] = max(old['rx_queue'], row['rx_queue'])
+                socket_peaks[key] = row
         time.sleep(0.2)
     elapsed = time.monotonic() - t0
     after = {name: snap(p.pid) for name, p in processes.items()}
     cg_after = cgroup()
-    result = {'case': label, 'wall_seconds': elapsed, 'resources': {}, 'udp_before': udp_before, 'udp_after': udp_counters()}
+    result = {'case': label, 'wall_seconds': elapsed, 'resources': {}, 'udp_before': udp_before, 'udp_after': udp_counters(), 'socket_peaks': socket_peaks}
+    if diagnostic_before is not None:
+        result['diagnostics'] = {'before': diagnostic_before, 'after': {'contention': DIAG.contention(run, processes['gateway'].pid), 'metrics': DIAG.metrics(run)}}
     result['container'] = {'cpu_percent_one_core': (cg_after['cpu.stat']['usage_usec'] - cg_before['cpu.stat']['usage_usec']) / elapsed / 10000, 'user_cpu_percent_one_core': (cg_after['cpu.stat']['user_usec'] - cg_before['cpu.stat']['user_usec']) / elapsed / 10000, 'system_cpu_percent_one_core': (cg_after['cpu.stat']['system_usec'] - cg_before['cpu.stat']['system_usec']) / elapsed / 10000, 'peak_memory_mib': cg_memory_peak / 1048576, 'before': cg_before, 'after': cg_after}
     for name in processes:
         b, e = before[name], after[name]
@@ -175,6 +199,8 @@ def config(mode, directory):
         d['groups'] = [{'name': 'proxy', 'type': 'select', 'members': ['node'], 'default': 'node'}]
         d['rules'] = ['MATCH,proxy']
         (directory / 'ss.json').write_text(json.dumps({'server': '10.99.0.2', 'server_port': 8388, 'method': METHODS[mode], 'password': key, 'mode': 'tcp_and_udp'}))
+    if A.diagnostics:
+        d['api'] = {'unix-socket': str(directory / 'diagnostics.sock'), 'ui-directory': None, 'metrics-auth': False}
     # JSON is a YAML subset; avoids a non-stdlib YAML dependency.
     path = directory / 'config.yaml'
     path.write_text(json.dumps(d, indent=2))
@@ -213,9 +239,11 @@ def main():
         shim.mkdir()
         (shim / 'nft').symlink_to('/repo/scripts/benchmarks/nft-without-flowtable.py')
         os.environ['PATH'] = str(shim) + ':' + os.environ['PATH']
+        if A.diagnostics:
+            os.environ['XGATEWAY_BENCH_LOOPBACK_METRICS'] = '1'
     meta = {'kernel': run('uname', '-a').strip(), 'cpuinfo': Path('/proc/cpuinfo').read_text(),
         'iperf_version': run('iperf3', '--version'), 'ssserver_version': run(A.ss_server, '--version'),
-        'arguments': vars(A), 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, A.ss_server]},
+        'arguments': vars(A), 'diagnostic_loopback_fib_guard': 'unconditional LAN drop for 127.0.0.1:9090' if A.diagnostics and A.without_flowtable else None, 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, A.ss_server]},
         'offloads': {i: run('ethtool', '-k', i, ns='g') for i in ['xg-lan', 'xg-wan']},
         'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': A.gateway_cpus, 'client': '2', 'ss_and_iperf_server': '3'}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
     (OUT / 'environment.json').write_text(json.dumps(meta, indent=2))
@@ -244,7 +272,7 @@ def main():
                     time.sleep(1)
                     if ss.poll() is not None:
                         raise RuntimeError((directory / 'ss.log').read_text())
-                daemon = start([A.daemon, '-c', str(path), '--bpf-object', A.bpf_object], 'g', A.gateway_cpus, directory / 'daemon.log')
+                daemon = start([A.daemon, '-c', str(path), '--bpf-object', A.bpf_object] + (['--metrics-listen', '127.0.0.1:9090'] if A.diagnostics else []), 'g', A.gateway_cpus, directory / 'daemon.log')
                 deadline = time.monotonic() + 90
                 while True:
                     if daemon.poll() is not None:
@@ -270,6 +298,8 @@ def main():
                 cases = [(name, args) for name, args in cases if not name.startswith('udp-down')]
             if A.cases:
                 cases = [(name, args) for name, args in cases if name in A.cases]
+            if A.only_latency:
+                cases = []
             for trial in range(A.repeats):
                 for name, extra in cases:
                     measure(f'{mode}/{name}/{trial + 1}', processes, ['iperf3', '-c', '10.99.0.2', '-t', str(A.seconds), '-J', '--connect-timeout', '5000'] + extra)
@@ -278,8 +308,20 @@ def main():
                 measure(f'{mode}/steady-down-20mbps/1', processes, ['iperf3', '-c', '10.99.0.2', '-t', str(A.seconds), '-J', '--connect-timeout', '5000', '-R', '-b', '20M'])
             if A.latency:
                 samples = []
-                for _ in range(3):
-                    samples.append(json.loads(run('taskset', '-c', '2', 'python3', '/repo/scripts/benchmarks/gateway-latency.py', 'client', ns='c')))
+                diagnostic_samples = []
+                for _ in range(A.latency_repeats):
+                    network_before = DIAG.network(run) if A.diagnostics else None
+                    busy_before = DIAG.contention(run, daemon.pid) if A.diagnostics and daemon else None
+                    before = {name: snap(p.pid) for name, p in processes.items()}
+                    t0 = time.monotonic()
+                    sample = json.loads(run('taskset', '-c', '2', 'python3', '/repo/scripts/benchmarks/gateway-latency.py', 'client', '--count', str(A.latency_count), '--samples', ns='c'))
+                    samples.append(sample)
+                    elapsed = time.monotonic() - t0
+                    diagnostic_samples.append({'elapsed': elapsed, 'before': before,
+                        'after': {name: snap(p.pid) for name, p in processes.items()},
+                        'tcp_before': network_before, 'tcp_after': DIAG.network(run) if A.diagnostics else None,
+                        'contention_before': busy_before, 'contention_after': DIAG.contention(run, daemon.pid) if A.diagnostics and daemon else None})
+                (directory / 'latency-resources.json').write_text(json.dumps(diagnostic_samples, indent=2))
                 (directory / 'latency.json').write_text(json.dumps(samples, indent=2))
                 print(json.dumps({'case': f'{mode}/latency', 'trials': samples}), flush=True)
             # Let normal five-second statistics collector finish, then record durable footprint.

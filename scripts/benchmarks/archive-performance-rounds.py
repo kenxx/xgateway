@@ -14,13 +14,14 @@ import tarfile
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--root', type=Path, required=True)
 p.add_argument('--dest', type=Path, required=True)
+p.add_argument('--include', nargs='+', help='Completed evidence subdirectories to archive')
 a = p.parse_args()
 a.dest.mkdir(exist_ok=True, parents=True)
 roots = ['cache-matrix-clean', 'tcp-buffers', 'main-comparison', 'steady-60', 'rule-gateway', 'uplink-15s',
     'ip-candidates-pinned', 'rules-baseline-hwm', 'rules-candidate-hwm', 'metadata']
 checks = {}
 files = []
-for name in roots:
+for name in a.include or roots:
     root = a.root / name
     if not root.is_dir():
         raise RuntimeError(f'missing evidence directory: {root}')

@@ -9,6 +9,7 @@ import time
 p = argparse.ArgumentParser()
 p.add_argument('role', choices=['server', 'client'])
 p.add_argument('--count', type=int, default=500)
+p.add_argument('--samples', action='store_true')
 a = p.parse_args()
 MESSAGE = bytes(range(64))
 TARGET = ("10.99.0.2", 5202)
@@ -51,8 +52,8 @@ def exchange(sock):
 def distribution(values):
     values = sorted(values)
     if not values:
-        return {f'p{n}_ms': None for n in [50, 95, 99]}
-    return {f'p{n}_ms': values[min(len(values) - 1, (len(values) * n + 99) // 100 - 1)] for n in [50, 95, 99]}
+        return {**{f'p{n}_ms': None for n in [50, 95, 99]}, 'mean_ms': None, 'max_ms': None}
+    return {**{f'p{n}_ms': values[min(len(values) - 1, (len(values) * n + 99) // 100 - 1)] for n in [50, 95, 99]}, 'mean_ms': sum(values)/len(values), 'max_ms': values[-1]}
 
 
 def client():
@@ -60,6 +61,7 @@ def client():
     for workload in ['fresh', 'persistent']:
         values, errors, setup_errors = [], {}, {}
         sock = None
+        stages = {'connect': [], 'exchange': [], 'close': []}
         attempts = 0
         started = time.perf_counter()
         deadline = started + MAX_WORKLOAD_SECONDS
@@ -80,10 +82,12 @@ def client():
                         break
                     attempts += 1
                     t = time.perf_counter()
+                    successful = False
                     try:
                         if workload == 'fresh':
                             sock = socket.create_connection(TARGET, timeout=5)
                             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        connected = time.perf_counter()
                         exchange(sock)
                     except OSError as error:
                         name = type(error).__name__
@@ -91,11 +95,18 @@ def client():
                         if workload == 'persistent':
                             break  # Preserve one persistent connection; never silently reconnect.
                     else:
-                        values.append((time.perf_counter() - t) * 1000)
+                        replied = time.perf_counter()
+                        values.append((replied - t) * 1000)
+                        stages['connect'].append((connected - t) * 1000)
+                        stages['exchange'].append((replied - connected) * 1000)
+                        successful = True
                     finally:
                         if workload == 'fresh' and sock:
+                            closing = time.perf_counter()
                             sock.close()
                             sock = None
+                            if successful:
+                                stages['close'].append((time.perf_counter() - closing) * 1000)
         finally:
             if sock:
                 sock.close()
@@ -105,7 +116,10 @@ def client():
             'setup_errors': setup_errors, 'skipped': a.count - attempts,
             'success_fraction': len(values) / a.count if a.count else 0,
             'elapsed_seconds': elapsed, 'requests_per_second': len(values) / elapsed,
+            'stages': {name: distribution(times) for name, times in stages.items()},
             **distribution(values)}
+        if a.samples:
+            result[workload]['samples_ms'] = values
     print(json.dumps(result))
 
 
