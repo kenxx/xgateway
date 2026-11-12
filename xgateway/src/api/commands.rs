@@ -69,6 +69,7 @@ pub enum ControlCommand {
     },
     UpdateProviders {
         name: Option<String>,
+        names: Option<std::collections::BTreeSet<String>>,
         expected_generation: u32,
     },
     Mutation(CommandRoute),
@@ -99,6 +100,7 @@ impl ControlCommand {
             },
             CommandRoute::UpdateProviders(name) => Self::UpdateProviders {
                 name,
+                names: None,
                 expected_generation: body["expected_generation"]
                     .as_u64()
                     .expect("validated generation") as u32,

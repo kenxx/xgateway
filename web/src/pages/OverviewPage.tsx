@@ -273,6 +273,23 @@ export default function OverviewPage() {
           </dl>
         </Card>
       </div>
+      {data?.config_memory && (
+        <Card
+          title="配置内存估算"
+          description="共享规则按对象计费，此估算值用于热更新准入。"
+          action={<Badge tone={data.config_memory.over_budget ? 'danger' : 'neutral'}>{data.config_memory.over_budget ? '超出预算' : '预算内'}</Badge>}
+        >
+          <div className="grid gap-3 text-xs sm:grid-cols-4">
+            {[
+              ['估算占用', formatBytes(data.config_memory.used_estimated_bytes)],
+              ['预算上限', formatBytes(data.config_memory.budget_bytes)],
+              ['准备预留', formatBytes(data.config_memory.reserved_bytes)],
+              ['可用额度', formatBytes(data.config_memory.available_estimated_bytes)],
+            ].map(([label, value]) => <div key={label}><p className="text-slate-500">{label}</p><p className="mt-1 font-mono font-semibold">{value}</p></div>)}
+          </div>
+          {data.config_memory.reference_scan_pending && <p className="mt-3 text-xs text-amber-700">正在确认连接引用，旧版本暂缓回收。</p>}
+        </Card>
+      )}
       <div className="grid items-start gap-3 xl:grid-cols-2">
         <Card
           title={

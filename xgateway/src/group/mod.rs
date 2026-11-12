@@ -271,6 +271,30 @@ pub struct GroupManager {
 }
 
 impl GroupManager {
+    pub(crate) fn memory_usage(&self) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::size_of::<Self>()
+            + std::mem::size_of::<Inner>()
+            + inner.nodes.capacity() * (std::mem::size_of::<(String, Arc<NodeConfig>)>() + 1)
+            + inner.groups.capacity() * (std::mem::size_of::<(String, GroupConfig)>() + 1)
+            + inner.group_states.capacity() * (std::mem::size_of::<(String, GroupState)>() + 1)
+            + inner.health.capacity() * (std::mem::size_of::<(String, HealthState)>() + 1)
+            + inner.schedules.capacity() * (std::mem::size_of::<(String, ProbeSchedule)>() + 1)
+            + inner
+                .nodes
+                .iter()
+                .map(|(name, node)| {
+                    name.capacity() + serde_json::to_vec(node.as_ref()).map_or(0, |v| v.len()) * 2
+                })
+                .sum::<usize>()
+            + inner
+                .groups
+                .iter()
+                .map(|(name, group)| {
+                    name.capacity() + serde_json::to_vec(group).map_or(0, |v| v.len()) * 2
+                })
+                .sum::<usize>()
+    }
     /// A diagnostic owns its own RR, selection and health state. Immutable
     /// node definitions may be shared, but no write reaches the live manager.
     pub fn diagnostic_clone(&self) -> Self {

@@ -34,7 +34,7 @@ struct Observations {
     selections: BTreeMap<String, crate::api::persistence::SelectionState>,
     choices: HashMap<String, crate::group::SelectionObservation>,
     health: HashMap<String, (crate::group::NodeHealth, SystemTime)>,
-    history: BTreeMap<u32, Arc<Snapshot>>,
+    history: BTreeMap<u32, Arc<HistoricalSnapshot>>,
     attributed: Vec<AttributedSessionCountersSnapshot>,
     flow_sample: Option<FlowSample>,
     stats_sample: Option<StatsSample>,
@@ -55,6 +55,7 @@ impl GatewayApi {
         let (snapshot, metadata, selections, choices, health, pending) = {
             let _capture = self.commit_gate.lock().await;
             let snapshot = self.current();
+            self.resources.track_initial(&snapshot, Instant::now());
             let metadata = self.control.metadata().await?;
             let names = snapshot
                 .config
@@ -91,9 +92,13 @@ impl GatewayApi {
             .lock()
             .map_err(|_| anyhow!("history lock poisoned"))?
             .clone();
-        history.insert(snapshot.generation, snapshot.clone());
+        history
+            .entry(snapshot.generation)
+            .or_insert_with(|| snapshot.historical());
         if let Some(staging) = self.selector.staging.load_full() {
-            history.entry(staging.generation).or_insert(staging);
+            history
+                .entry(staging.generation)
+                .or_insert_with(|| staging.historical());
         }
         view.historical_rules = history
             .iter()

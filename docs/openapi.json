@@ -3392,6 +3392,45 @@
           "config": {
             "type": "object"
           },
+          "config_memory": {
+            "properties": {
+              "accounting": {
+                "enum": [
+                  "estimated_unique_objects"
+                ]
+              },
+              "available_estimated_bytes": {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              "budget_bytes": {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              "over_budget": {
+                "type": "boolean"
+              },
+              "preparations_available": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reference_scan_pending": {
+                "type": "boolean"
+              },
+              "reserved_bytes": {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              "retained_generations": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "retired_grace_ms": {
+                "$ref": "#/components/schemas/Decimal"
+              },
+              "used_estimated_bytes": {
+                "$ref": "#/components/schemas/Decimal"
+              }
+            },
+            "type": "object"
+          },
           "events": {
             "properties": {
               "epoch": {

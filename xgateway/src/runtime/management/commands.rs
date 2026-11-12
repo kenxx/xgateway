@@ -25,9 +25,10 @@ impl GatewayApi {
             }
             ControlCommand::UpdateProviders {
                 name,
+                names,
                 expected_generation,
             } => {
-                self.update_providers(command, name, expected_generation)
+                self.update_providers(command, name, names, expected_generation)
                     .await
             }
             ControlCommand::Mutation(route) => match route {

@@ -51,12 +51,15 @@ fn parse_inner(bytes: &[u8]) -> Result<RuleSet> {
         let IpAddr::V4(address) = ip_net.network() else {
             continue;
         };
-        let matcher = Matcher::IpCidr(Ipv4Net::new(address, ip_net.prefix())?.trunc());
-        set.rules.push(matcher.clone());
+        let matcher = std::sync::Arc::new(Matcher::IpCidr(
+            Ipv4Net::new(address, ip_net.prefix())?.trunc(),
+        ));
+        crate::rules::model::charge_matcher(&matcher)?;
+        set.rules.try_push_shared(matcher.clone())?;
         set.categories
             .entry(code.to_ascii_lowercase())
             .or_default()
-            .push(matcher);
+            .try_push_shared(matcher)?;
     }
     ensure!(
         !set.categories.is_empty(),

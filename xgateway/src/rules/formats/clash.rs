@@ -85,7 +85,7 @@ pub fn parse_clash(text: &str, behavior: &str) -> Result<RuleSet> {
             _ => unreachable!(),
         };
         if let Some(matcher) = matcher {
-            set.rules.push(matcher);
+            set.rules.try_push(matcher)?;
         }
     }
     Ok(set)

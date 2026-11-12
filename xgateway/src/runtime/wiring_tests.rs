@@ -46,7 +46,7 @@ fn selector_with_groups(
         dns: Mutex::new(Weak::new()),
         sessions: crate::proxy::SessionRegistry::new("inst_wiring"),
         flow_control: Arc::new(KernelFlowControl::default()),
-        history: Mutex::new(BTreeMap::from([(generation, snapshot)])),
+        history: Mutex::new(BTreeMap::from([(generation, snapshot.historical())])),
     })
 }
 async fn freeze(path: &Path) -> Inputs {

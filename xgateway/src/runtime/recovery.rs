@@ -256,6 +256,7 @@ pub(super) fn restore_staged(
         providers: Arc::new(providers),
         provider_bytes,
         provider_errors: BTreeMap::new(),
+        checked_providers: Default::default(),
         verify_root: false,
         digest: intent.after["candidate_digest"]
             .as_str()

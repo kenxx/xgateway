@@ -2,17 +2,17 @@
 //!
 //! History accounting is an estimate, rather than an RSS measurement. Both
 //! in-flight reservations and retained generations count against the budget.
-use super::Snapshot;
+use super::{HistoricalSnapshot, Snapshot};
 use crate::{
     api::persistence::{ApiError, ControlStore},
-    rules::{Matcher, RuleSet},
+    rules::RuleSet,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -28,6 +28,8 @@ const STAGING_REMOVE_LIMIT: usize = 16;
 pub(super) struct ResourceLimits {
     shared: Arc<Mutex<State>>,
     budget: usize,
+    grace: Duration,
+    prepare_gate: Arc<tokio::sync::Semaphore>,
 }
 #[derive(Default)]
 struct State {
@@ -35,6 +37,137 @@ struct State {
     pending_commits: usize,
     reserved_bytes: usize,
     history: BTreeMap<u32, HistoryEntry>,
+    tracked: Vec<Tracked>,
+    scan_pending: bool,
+    last_archive_sync: Option<Instant>,
+}
+enum Tracked {
+    Snapshot(u64, Weak<Snapshot>),
+    History(u64, Weak<HistoricalSnapshot>),
+    Provider(Weak<crate::rules::model::RuleSetData>),
+    Rules(Weak<crate::rules::Rules>),
+    Metadata(Weak<crate::rules::RuleMetadata>),
+    Group(Weak<crate::group::GroupManager>),
+    Bytes(u64, Weak<Vec<u8>>),
+}
+impl State {
+    fn track_metadata(&mut self, metadata: &Arc<crate::rules::RuleMetadata>) {
+        let weak = Arc::downgrade(metadata);
+        if !self
+            .tracked
+            .iter()
+            .any(|entry| matches!(entry, Tracked::Metadata(existing) if existing.ptr_eq(&weak)))
+        {
+            self.tracked.push(Tracked::Metadata(weak));
+        }
+    }
+    fn track_group(&mut self, group: &Arc<crate::group::GroupManager>) {
+        let weak = Arc::downgrade(group);
+        if !self
+            .tracked
+            .iter()
+            .any(|entry| matches!(entry, Tracked::Group(existing) if existing.ptr_eq(&weak)))
+        {
+            self.tracked.push(Tracked::Group(weak));
+        }
+    }
+    fn track_components(&mut self, snapshot: &Snapshot) {
+        let weak = Arc::downgrade(&snapshot.rules);
+        if !self
+            .tracked
+            .iter()
+            .any(|entry| matches!(entry, Tracked::Rules(existing) if existing.ptr_eq(&weak)))
+        {
+            self.tracked.push(Tracked::Rules(weak));
+        }
+        self.track_metadata(&snapshot.rules.metadata());
+        for group in std::iter::once(&snapshot.groups).chain(snapshot.retired.values()) {
+            self.track_group(group);
+        }
+        for set in snapshot.providers.values() {
+            let weak = Arc::downgrade(&set.0);
+            if !self
+                .tracked
+                .iter()
+                .any(|entry| matches!(entry, Tracked::Provider(existing) if existing.ptr_eq(&weak)))
+            {
+                self.tracked.push(Tracked::Provider(weak));
+            }
+        }
+    }
+    fn used(&mut self) -> usize {
+        // Weak owners pin allocation identities even after the value is freed.
+        // Content IDs are monotonic; temporary pointer keys below are used only
+        // while all sampled owners remain strongly pinned in this invocation.
+        enum Live {
+            Snapshot(u64, Arc<Snapshot>),
+            History(u64, Arc<HistoricalSnapshot>),
+            Provider(RuleSet),
+            Rules(Arc<crate::rules::Rules>),
+            Metadata(Arc<crate::rules::RuleMetadata>),
+            Group(Arc<crate::group::GroupManager>),
+            Bytes(u64, Arc<Vec<u8>>),
+        }
+        let mut live = Vec::new();
+        self.tracked.retain(|entry| {
+            let value = match entry {
+                Tracked::Snapshot(id, weak) => weak.upgrade().map(|v| Live::Snapshot(*id, v)),
+                Tracked::History(id, weak) => weak.upgrade().map(|v| Live::History(*id, v)),
+                Tracked::Provider(weak) => weak.upgrade().map(|v| Live::Provider(RuleSet(v))),
+                Tracked::Bytes(id, weak) => weak.upgrade().map(|v| Live::Bytes(*id, v)),
+                Tracked::Rules(weak) => weak.upgrade().map(Live::Rules),
+                Tracked::Metadata(weak) => weak.upgrade().map(Live::Metadata),
+                Tracked::Group(weak) => weak.upgrade().map(Live::Group),
+            };
+            if let Some(value) = value {
+                live.push(value);
+                true
+            } else {
+                false
+            }
+        });
+        let mut objects = BTreeMap::<(u8, u64), usize>::new();
+        for owner in &live {
+            match owner {
+                Live::Snapshot(id, snapshot) => {
+                    objects.insert((0, *id), metadata_bytes(&snapshot.config));
+                }
+                Live::History(id, snapshot) => {
+                    objects.insert((0, *id), snapshot.metadata_bytes());
+                }
+                Live::Rules(rules) => {
+                    objects.insert((1, rules.content_id()), rules.memory_usage());
+                }
+                Live::Metadata(metadata) => {
+                    objects.insert((2, metadata.content_id()), metadata.memory_usage());
+                }
+                Live::Group(group) => {
+                    objects.insert(
+                        (5, Arc::as_ptr(group) as usize as u64),
+                        group.memory_usage(),
+                    );
+                }
+                Live::Provider(set) => {
+                    objects.insert((3, set.content_id()), set.memory_usage());
+                }
+                Live::Bytes(id, bytes) => {
+                    objects.insert(
+                        (4, *id),
+                        bytes.capacity() + std::mem::size_of::<Vec<u8>>() + 16,
+                    );
+                }
+            }
+        }
+        objects
+            .values()
+            .fold(self.reserved_bytes, |sum, bytes| sum.saturating_add(*bytes))
+            .saturating_add(
+                self.history
+                    .values()
+                    .map(|entry| entry.estimated_bytes)
+                    .sum::<usize>(),
+            )
+    }
 }
 struct HistoryEntry {
     estimated_bytes: usize,
@@ -48,27 +181,180 @@ impl Default for ResourceLimits {
         Self {
             shared: Arc::new(Mutex::new(State::default())),
             budget: HISTORY_BUDGET,
+            grace: Duration::from_secs(30),
+            prepare_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         }
     }
 }
 impl ResourceLimits {
-    pub(super) fn track_initial(&self, snapshot: &Snapshot, now: Instant) {
+    pub(super) fn new(config: &crate::config::RuntimeConfig) -> Self {
+        Self {
+            budget: config.config_memory_limit_mib * 1024 * 1024,
+            grace: config.retired_grace,
+            prepare_gate: Arc::new(tokio::sync::Semaphore::new(config.preparation_concurrency)),
+            ..Self::default()
+        }
+    }
+    pub(super) async fn prepare(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        self.prepare_gate
+            .clone()
+            .acquire_owned()
+            .await
+            .context("configuration preparation stopped")
+    }
+    pub(super) fn track_initial(&self, snapshot: &Arc<Snapshot>, now: Instant) {
         let mut state = self.shared.lock().expect("resource accounting poisoned");
+        let weak = Arc::downgrade(snapshot);
+        if !state
+            .tracked
+            .iter()
+            .any(|entry| matches!(entry, Tracked::Snapshot(_, existing) if existing.ptr_eq(&weak)))
+        {
+            state.track_components(snapshot);
+            state.tracked.push(Tracked::Snapshot(
+                crate::rules::model::next_content_id(),
+                weak,
+            ));
+        }
         state
             .history
             .entry(snapshot.generation)
-            .or_insert_with(|| HistoryEntry {
-                estimated_bytes: estimate_snapshot(snapshot),
+            .or_insert(HistoryEntry {
+                estimated_bytes: 0,
                 inserted_at: now,
                 unreferenced_since: None,
             });
     }
+    pub(super) fn track_history(&self, snapshot: &Arc<HistoricalSnapshot>) {
+        let mut state = self.shared.lock().expect("resource accounting poisoned");
+        let weak = Arc::downgrade(snapshot);
+        if !state
+            .tracked
+            .iter()
+            .any(|entry| matches!(entry, Tracked::History(_, existing) if existing.ptr_eq(&weak)))
+        {
+            state.track_metadata(&snapshot.rules);
+            if let Some(group) = snapshot.groups() {
+                state.track_group(&group);
+            }
+            state.tracked.push(Tracked::History(
+                crate::rules::model::next_content_id(),
+                weak,
+            ));
+        }
+    }
+    pub(super) fn track_inputs(&self, inputs: &crate::api::candidates::Inputs) -> Result<()> {
+        let mut state = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("resource accounting poisoned"))?;
+        let before = state.used();
+        for set in inputs.providers.values() {
+            let weak = Arc::downgrade(&set.0);
+            if !state
+                .tracked
+                .iter()
+                .any(|entry| matches!(entry, Tracked::Provider(existing) if existing.ptr_eq(&weak)))
+            {
+                state.tracked.push(Tracked::Provider(weak));
+            }
+        }
+        for bytes in std::iter::once(&inputs.root.bytes)
+            .chain(inputs.local.iter().map(|input| &input.bytes))
+            .chain(inputs.provider_bytes.values())
+        {
+            let weak = Arc::downgrade(bytes);
+            if !state
+                .tracked
+                .iter()
+                .any(|entry| matches!(entry, Tracked::Bytes(_, existing) if existing.ptr_eq(&weak)))
+            {
+                state
+                    .tracked
+                    .push(Tracked::Bytes(crate::rules::model::next_content_id(), weak));
+            }
+        }
+        let used = state.used();
+        if used > self.budget && used > before {
+            return Err(memory_error(self.budget, used, 0).into());
+        }
+        Ok(())
+    }
+    pub(super) fn track_prepared(&self, snapshot: &Arc<Snapshot>) -> Result<()> {
+        let mut state = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("resource accounting poisoned"))?;
+        let before = state.used();
+        let weak = Arc::downgrade(snapshot);
+        if !state
+            .tracked
+            .iter()
+            .any(|entry| matches!(entry, Tracked::Snapshot(_, existing) if existing.ptr_eq(&weak)))
+        {
+            state.track_components(snapshot);
+            state.tracked.push(Tracked::Snapshot(
+                crate::rules::model::next_content_id(),
+                weak,
+            ));
+        }
+        let used = state.used();
+        if used > self.budget {
+            return Err(memory_error(self.budget, before, used.saturating_sub(before)).into());
+        }
+        Ok(())
+    }
+    pub(super) fn available(&self) -> usize {
+        self.budget
+            .saturating_sub(self.shared.lock().unwrap_or_else(|p| p.into_inner()).used())
+    }
+    pub(super) fn reserve_compilation(&self) -> Result<CompilationReservation> {
+        let mut state = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("resource accounting poisoned"))?;
+        let used = state.used();
+        let available = self.budget.saturating_sub(used);
+        if available < 4096 {
+            return Err(memory_error(self.budget, used, 4096).into());
+        }
+        state.reserved_bytes = state.reserved_bytes.saturating_add(available);
+        Ok(CompilationReservation {
+            shared: self.shared.clone(),
+            budget: self.budget,
+            bytes: Some(available),
+        })
+    }
+    pub(super) fn note_reference_scan(&self, complete: bool) {
+        self.shared
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .scan_pending = !complete;
+    }
+    pub(super) fn should_sync_archive(&self) -> bool {
+        let mut state = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+        if state
+            .last_archive_sync
+            .is_none_or(|time| time.elapsed() >= Duration::from_secs(60))
+        {
+            state.last_archive_sync = Some(Instant::now());
+            true
+        } else {
+            false
+        }
+    }
+    pub(super) fn summary(&self) -> serde_json::Value {
+        let mut state = self.shared.lock().expect("resource accounting poisoned");
+        let used = state.used();
+        serde_json::json!({"accounting":"estimated_unique_objects","budget_bytes":self.budget.to_string(),"used_estimated_bytes":used.to_string(),"reserved_bytes":state.reserved_bytes.to_string(),"available_estimated_bytes":self.budget.saturating_sub(used).to_string(),"over_budget":used>self.budget,"reference_scan_pending":state.scan_pending,"retained_generations":state.history.len(),"retired_grace_ms":self.grace.as_millis().to_string(),"preparations_available":self.prepare_gate.available_permits()})
+    }
     pub(super) fn reserve_commit(
         &self,
-        snapshot: &Snapshot,
+        snapshot: &Arc<Snapshot>,
         now: Instant,
     ) -> Result<CommitReservation> {
-        self.reserve_estimate(estimate_snapshot(snapshot), now)
+        self.track_prepared(snapshot)?;
+        self.reserve_estimate(0, now)
     }
     /// Compute the estimate during preparation, then use this cheap admission
     /// check inside the short commit gate.
@@ -96,16 +382,9 @@ impl ResourceLimits {
                 .with_details(serde_json::json!({"resource":"configuration_commit_rate","limit":COMMITS_PER_WINDOW,"window_seconds":60,
                     "retry_after_seconds":retry.as_secs().saturating_add(u64::from(retry.subsec_nanos()!=0)).max(1)})).into());
         }
-        let used = state
-            .history
-            .values()
-            .fold(state.reserved_bytes, |sum, entry| {
-                sum.saturating_add(entry.estimated_bytes)
-            });
-        if estimated_bytes > self.budget.saturating_sub(used) {
-            return Err(ApiError::new("resource_limit", "historical configuration budget exhausted", 429)
-                .with_details(serde_json::json!({"resource":"configuration_history","budget_bytes":self.budget.to_string(),
-                    "retained_and_reserved_bytes":used.to_string(),"requested_estimated_bytes":estimated_bytes.to_string()})).into());
+        let used = state.used();
+        if used > self.budget || estimated_bytes > self.budget.saturating_sub(used) {
+            return Err(memory_error(self.budget, used, estimated_bytes).into());
         }
         state.pending_commits += 1;
         state.reserved_bytes = state.reserved_bytes.saturating_add(estimated_bytes);
@@ -122,7 +401,7 @@ impl ResourceLimits {
     /// session or publication locks itself.
     pub(super) fn gc_history(
         &self,
-        history: &mut BTreeMap<u32, Arc<Snapshot>>,
+        history: &mut BTreeMap<u32, Arc<HistoricalSnapshot>>,
         current: u32,
         references: &BTreeSet<u32>,
         references_complete: bool,
@@ -130,11 +409,20 @@ impl ResourceLimits {
     ) -> usize {
         let mut state = self.shared.lock().expect("resource accounting poisoned");
         for (generation, snapshot) in history.iter() {
+            let weak = Arc::downgrade(snapshot);
+            if !state.tracked.iter().any(
+                |entry| matches!(entry, Tracked::History(_, existing) if existing.ptr_eq(&weak)),
+            ) {
+                state.tracked.push(Tracked::History(
+                    crate::rules::model::next_content_id(),
+                    weak,
+                ));
+            }
             state
                 .history
                 .entry(*generation)
                 .or_insert_with(|| HistoryEntry {
-                    estimated_bytes: estimate_snapshot(snapshot),
+                    estimated_bytes: 0,
                     inserted_at: now,
                     unreferenced_since: None,
                 });
@@ -148,6 +436,11 @@ impl ResourceLimits {
             if !references_complete || *generation == current || references.contains(generation) {
                 entry.unreferenced_since = None;
             } else if let Some(since) = entry.unreferenced_since {
+                if now.saturating_duration_since(since) >= self.grace
+                    && let Some(snapshot) = history.get(generation)
+                {
+                    snapshot.release_runtime();
+                }
                 if now.saturating_duration_since(since) >= HISTORY_RETENTION
                     && now.saturating_duration_since(entry.inserted_at) >= HISTORY_RETENTION
                 {
@@ -163,6 +456,48 @@ impl ResourceLimits {
         }
         collect.len()
     }
+}
+
+pub(super) struct CompilationReservation {
+    shared: Arc<Mutex<State>>,
+    budget: usize,
+    bytes: Option<usize>,
+}
+impl CompilationReservation {
+    pub(super) fn limit(&self) -> usize {
+        self.bytes.unwrap_or(0)
+    }
+    pub(super) fn finish(mut self, snapshot: &Arc<Snapshot>) -> Result<()> {
+        let mut state = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("resource accounting poisoned"))?;
+        state.reserved_bytes = state
+            .reserved_bytes
+            .saturating_sub(self.bytes.take().unwrap_or(0));
+        state.track_components(snapshot);
+        state.tracked.push(Tracked::Snapshot(
+            crate::rules::model::next_content_id(),
+            Arc::downgrade(snapshot),
+        ));
+        let used = state.used();
+        if used > self.budget {
+            return Err(memory_error(self.budget, used, 0).into());
+        }
+        Ok(())
+    }
+}
+impl Drop for CompilationReservation {
+    fn drop(&mut self) {
+        if let Some(bytes) = self.bytes.take() {
+            let mut state = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            state.reserved_bytes = state.reserved_bytes.saturating_sub(bytes);
+        }
+    }
+}
+
+fn memory_error(budget: usize, used: usize, requested: usize) -> ApiError {
+    ApiError::new("resource_limit", "configuration memory budget exhausted", 429).with_details(serde_json::json!({"resource":"configuration_history","accounting":"estimated_unique_objects","budget_bytes":budget.to_string(),"retained_and_reserved_bytes":used.to_string(),"requested_estimated_bytes":requested.to_string()}))
 }
 
 /// Before a candidate is visible to packets, transfer its reserved bytes into
@@ -207,53 +542,29 @@ impl Drop for CommitReservation {
     }
 }
 
-/// Includes owned configuration/provider strings and an explicit compiled-index
-/// allowance. The constants are conservative accounting weights, not a claim
-/// to measure every allocator or regex automaton byte.
+/// Per-object capacities. Compiled indexes expose their own storage accounting;
+/// shared providers and metadata are deduplicated by stable content identity.
+#[cfg(test)]
 pub(super) fn estimate_snapshot(snapshot: &Snapshot) -> usize {
-    let config = serde_json::to_vec(&snapshot.config).map_or(0, |bytes| bytes.len());
-    let providers = snapshot.providers.values().fold(0usize, |sum, set| {
-        sum.saturating_add(estimate_provider(set))
-    });
-    let cidrs = snapshot.rules.cidrs().len().saturating_mul(32 * 32);
-    // Rules retain labels separately; domain indexes, group state and registry
-    // nodes are charged above their source representation.
-    config
-        .saturating_mul(8)
-        .saturating_add(providers.saturating_mul(4))
-        .saturating_add(cidrs)
-        .saturating_add(64 * 1024)
+    metadata_bytes(&snapshot.config)
+        + snapshot.groups.memory_usage()
+        + snapshot.rules.memory_usage()
+        + snapshot.rules.metadata().memory_usage()
+        + snapshot
+            .providers
+            .values()
+            .map(RuleSet::memory_usage)
+            .sum::<usize>()
 }
-fn estimate_matcher(matcher: &Matcher) -> usize {
-    match matcher {
-        Matcher::Domain(value)
-        | Matcher::DomainSuffix(value)
-        | Matcher::DomainKeyword(value)
-        | Matcher::DomainRegex(value) => value.len().saturating_mul(4).saturating_add(256),
-        Matcher::IpCidr(_) => 64,
-        Matcher::IpNotCidrs(values) => values.len().saturating_mul(32).saturating_add(64),
-    }
+fn metadata_bytes(config: &crate::config::Config) -> usize {
+    serde_json::to_vec(config)
+        .map_or(0, |value| value.len())
+        .saturating_mul(2)
+        .saturating_add(4096)
 }
-fn estimate_provider(set: &RuleSet) -> usize {
-    let mut bytes = set.rules.iter().fold(0usize, |sum, matcher| {
-        sum.saturating_add(estimate_matcher(matcher))
-    });
-    for (name, matchers) in &set.categories {
-        bytes = bytes.saturating_add(name.len()).saturating_add(128);
-        for matcher in matchers {
-            bytes = bytes.saturating_add(estimate_matcher(matcher));
-        }
-    }
-    for (name, entries) in &set.geosite_entries {
-        bytes = bytes.saturating_add(name.len()).saturating_add(128);
-        for entry in entries {
-            bytes = bytes.saturating_add(estimate_matcher(&entry.matcher));
-            for attribute in &entry.attributes {
-                bytes = bytes.saturating_add(attribute.len()).saturating_add(64);
-            }
-        }
-    }
-    bytes
+#[cfg(test)]
+fn estimate_provider(provider: &RuleSet) -> usize {
+    provider.memory_usage()
 }
 
 /// Retain a stage before attempting to persist an intent. An ambiguous database

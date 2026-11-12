@@ -621,3 +621,12 @@ rules:
   - IP-CIDR,192.168.0.0/16,DIRECT
   - IP-CIDR,127.0.0.0/8,DIRECT
   - MATCH,proxy
+
+# 热更新配置对象的估算额度；不等于整个进程的 RSS。
+# 当前版本、候选和仍有读者的旧对象按共享身份去重计费。
+# 下列参数修改后需要重启，避免预算本身的热更新绕过准入。
+runtime:
+  config-memory-limit-mib: 512
+  preparation-concurrency: 1
+  retired-grace: 30s
+  provider-retry-max: 30m

@@ -133,7 +133,7 @@ pub(super) fn measured_rule_counters(dataplane_complete: bool) -> Value {
     "proxy_payload_from_client_total":"0","proxy_payload_to_client_total":"0"})
 }
 pub(super) fn collect_rule_counters(
-    history: &BTreeMap<u32, Arc<Snapshot>>,
+    history: &BTreeMap<u32, Arc<HistoricalSnapshot>>,
     samples: &[(StatsKey, Stats)],
     complete: bool,
     attributed: &[AttributedSessionCountersSnapshot],
@@ -255,7 +255,7 @@ pub(super) fn attach_dns_rule_counters(
 }
 pub(super) fn dataplane_totals(
     samples: &[(StatsKey, Stats)],
-    _history: &BTreeMap<u32, Arc<Snapshot>>,
+    _history: &BTreeMap<u32, Arc<HistoricalSnapshot>>,
     complete: bool,
     lost: &Stats,
 ) -> Value {

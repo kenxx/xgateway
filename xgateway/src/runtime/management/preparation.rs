@@ -4,6 +4,9 @@ use super::*;
 
 pub(in crate::runtime) fn restart_fields(old: &Config, next: &Config) -> Vec<String> {
     let mut changed = Vec::new();
+    if old.runtime != next.runtime {
+        changed.push("runtime".into());
+    }
     let before = old
         .lans
         .iter()
@@ -66,10 +69,19 @@ pub(super) fn isolated_selector(
     Selector::isolated(snapshot, config, Weak::new())
 }
 
+#[cfg(test)]
 pub(in crate::runtime) async fn prepare_frozen(
     inputs: &Inputs,
     selector: Arc<Selector>,
     bind: bool,
+) -> Result<PreparedReload> {
+    prepare_frozen_limited(inputs, selector, bind, usize::MAX).await
+}
+async fn prepare_frozen_limited(
+    inputs: &Inputs,
+    selector: Arc<Selector>,
+    bind: bool,
+    maximum: usize,
 ) -> Result<PreparedReload> {
     let previous = selector.snapshot.load_full();
     let config = inputs.config.clone();
@@ -81,11 +93,25 @@ pub(in crate::runtime) async fn prepare_frozen(
             .groups
             .prepare_reload(&config.groups, &config.nodes)?,
     );
-    let rules = Arc::new(Rules::compile(
-        &config.rules,
-        &registry.target_map(),
-        &inputs.providers,
-    )?);
+    let reusable = config.rules == previous.config.rules
+        && registry.target_map() == previous.registry.target_map()
+        && inputs.providers.len() == previous.providers.len()
+        && inputs.providers.iter().all(|(name, set)| {
+            previous
+                .providers
+                .get(name)
+                .is_some_and(|old| old.content_id() == set.content_id())
+        });
+    let rules = if reusable {
+        previous.rules.clone()
+    } else {
+        Arc::new(Rules::compile_limited(
+            &config.rules,
+            &registry.target_map(),
+            &inputs.providers,
+            maximum,
+        )?)
+    };
     let generation = previous
         .generation
         .checked_add(1)
@@ -133,8 +159,24 @@ pub(in crate::runtime) async fn prepare_frozen(
 }
 
 impl GatewayApi {
+    pub(in crate::runtime) async fn prepare_candidate(
+        &self,
+        inputs: &Inputs,
+        bind: bool,
+    ) -> Result<PreparedReload> {
+        self.resources
+            .track_initial(&self.current(), Instant::now());
+        self.resources.track_inputs(inputs)?;
+        let reservation = self.resources.reserve_compilation()?;
+        let result =
+            prepare_frozen_limited(inputs, self.selector.clone(), bind, reservation.limit())
+                .await?;
+        reservation.finish(&result.next)?;
+        Ok(result)
+    }
     pub(super) async fn prepare_inputs(&self, source: Source, fetch: Fetch) -> Result<Inputs> {
         let current = self.current();
+        self.resources.track_initial(&current, Instant::now());
         let source = match source {
             Source::Disk(path) => {
                 let root = candidates::FileInput::read(&path)?;
@@ -156,30 +198,43 @@ impl GatewayApi {
             source,
             &self.config_path,
             &state_dir(&current.config).join("providers"),
-            Arc::new(ProxyDownloader::new(private)),
+            Arc::new(crate::providers::MemoryLimitedDownloader {
+                inner: Arc::new(ProxyDownloader::new(private)),
+                maximum: self.resources.available(),
+            }),
             fetch,
             &self.digest_key,
         )
         .await
     }
     pub(super) async fn validate(&self, command: &Command) -> Result<Value> {
+        let _preparing = self.resources.prepare().await?;
         let inputs=self.prepare_inputs(Source::Disk(self.config_path.clone()),Fetch::Validate).await
-            .map_err(|error|if error.to_string().contains("source_changed"){error}else{ApiError::new("config_invalid","configuration validation failed",422)
+            .map_err(|error|if error.to_string().contains("source_changed") || error.downcast_ref::<ApiError>().is_some_and(|error|error.code=="resource_limit"){error}else{ApiError::new("config_invalid","configuration validation failed",422)
                 .with_details(json!({"diagnostics":[{"phase":"prepare","code":"config_invalid","source":"config.yaml","line":null,"column":null,
                     "path":null,"severity":"error","message":"configuration or dependency is invalid"}]})).into()})?;
+        self.resources.track_inputs(&inputs)?;
         let _tokens = candidates::token_set(&inputs)
             .map_err(|_| ApiError::new("config_invalid", "API token inputs are invalid", 422))?;
         let current = self.current();
         let structural = restart_fields(&current.config, &inputs.config);
-        let prepared = prepare_frozen(&inputs, self.selector.clone(), false)
+        let prepared = self
+            .prepare_candidate(&inputs, false)
             .await
-            .map_err(|_| {
-                ApiError::new(
-                    "config_invalid",
-                    "configuration rules or resources are invalid",
-                    422,
-                )
+            .map_err(|error| {
+                if error.downcast_ref::<ApiError>().is_some()
+                    || error.to_string().contains("resource_limit")
+                {
+                    api::map_error(error)
+                } else {
+                    ApiError::new(
+                        "config_invalid",
+                        "configuration rules or resources are invalid",
+                        422,
+                    )
+                }
             })?;
+        self.resources.track_prepared(&prepared.next)?;
         let digest = inputs.digest.clone();
         let source_sha = inputs.root.sha256.clone();
         let mut difference = config_diff(&current.config, &inputs.config);
@@ -224,13 +279,25 @@ impl GatewayApi {
             );
         }
         candidate.inputs.verify_sources()?;
-        let staging_inputs = candidate.inputs.clone();
-        let stage_parent = state_dir(&self.current().config).join("control-staging");
-        let operation_id = command.operation.id.clone();
-        let staged =
-            tokio::task::spawn_blocking(move || staging_inputs.stage(&stage_parent, &operation_id))
-                .await??;
-        let stage_guard = crate::runtime::resources::StagedInputsGuard::new(staged.clone());
+        let changed = candidate.inputs.changed_from(
+            &*self
+                .effective
+                .lock()
+                .map_err(|_| anyhow!("input lock poisoned"))?,
+        );
+        let (staged, stage_guard) = if changed {
+            let staging_inputs = candidate.inputs.clone();
+            let stage_parent = state_dir(&self.current().config).join("control-staging");
+            let operation_id = command.operation.id.clone();
+            let staged = tokio::task::spawn_blocking(move || {
+                staging_inputs.stage(&stage_parent, &operation_id)
+            })
+            .await??;
+            let guard = crate::runtime::resources::StagedInputsGuard::new(staged.clone());
+            (staged, Some(guard))
+        } else {
+            (PathBuf::new(), None)
+        };
         let resource = self.resource_gate.clone().lock_owned().await;
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");
         let current = self.current();
@@ -245,8 +312,7 @@ impl GatewayApi {
             .is_some_and(|prepared| !Arc::ptr_eq(&prepared.previous, &current))
         {
             candidate.prepared.take();
-            candidate.prepared =
-                Some(prepare_frozen(&candidate.inputs, self.selector.clone(), true).await?);
+            candidate.prepared = Some(self.prepare_candidate(&candidate.inputs, true).await?);
         }
         if let Some(prepared) = &mut candidate.prepared
             && prepared.servers.is_empty()

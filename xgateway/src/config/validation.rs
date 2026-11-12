@@ -42,6 +42,16 @@ impl DnsConfig {
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        if !(16..=65536).contains(&self.runtime.config_memory_limit_mib)
+            || !(1..=4).contains(&self.runtime.preparation_concurrency)
+            || self.runtime.retired_grace < std::time::Duration::from_secs(1)
+            || self.runtime.retired_grace > std::time::Duration::from_secs(86400)
+            || self.runtime.provider_retry_max < std::time::Duration::from_secs(5)
+            || self.runtime.provider_retry_max > std::time::Duration::from_secs(86400)
+        {
+            bail!("invalid runtime configuration memory, concurrency, grace or retry limit");
+        }
+
         self.validate_network()?;
         self.validate_nodes_and_groups()?;
         self.validate_services()?;

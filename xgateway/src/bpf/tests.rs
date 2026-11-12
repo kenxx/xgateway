@@ -20,6 +20,7 @@ fn bpf_kernel_verifier() {
     let object = std::env::var("XGATEWAY_EBPF_OBJECT")
         .expect("set XGATEWAY_EBPF_OBJECT to the compiled object");
     let mut bpf = Bpf::load(object).expect("create real BPF maps");
+    verify_history_generation_scan(&mut bpf);
     bpf.set_config(Config {
         dns_port: 53,
         fwmark: 1,
@@ -989,5 +990,66 @@ fn bpf_object_schema() {
             helpers.contains(&helper),
             "compiled program must call {name}"
         );
+    }
+}
+
+fn verify_history_generation_scan(bpf: &mut Bpf) {
+    let key = |index: u16| FlowKey {
+        saddr: xgateway_common::ipv4_key([198, 18, 0, 1]),
+        daddr: xgateway_common::ipv4_key([198, 18, 0, 2]),
+        sport: 20000 + index,
+        dport: 443,
+        proto: 6,
+        _pad: [0; 3],
+    };
+    {
+        let mut flow =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap()).unwrap();
+        for index in 0..12001u16 {
+            let mut entry = FlowEntry::new(2, 0, 100 + u32::from(index % 3), 1);
+            entry.cookie = u64::from(index) + 1;
+            flow.insert(key(index), entry, 0).unwrap();
+        }
+    }
+    let mut proof = FlowEntry::new(2, 0, 211, 1);
+    proof.cookie = 999999;
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("SESSION_META").unwrap())
+        .unwrap()
+        .insert(key(15000), proof, 0)
+        .unwrap();
+    assert!(
+        !bpf.generation_references(1).unwrap().1,
+        "large history scan must remain partial"
+    );
+    let mut complete = false;
+    for _ in 0..1000 {
+        let (generations, done) = bpf.generation_references(2).unwrap();
+        if done {
+            for generation in [100, 101, 102, 211] {
+                assert!(generations.contains(&generation));
+            }
+            complete = true;
+            break;
+        }
+    }
+    assert!(
+        complete,
+        "bucket cursors must finish beyond the public 10,000-row sample limit"
+    );
+    {
+        let mut flow =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap()).unwrap();
+        for index in 0..12001u16 {
+            flow.remove(&key(index)).unwrap();
+        }
+    }
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("SESSION_META").unwrap())
+        .unwrap()
+        .remove(&key(15000))
+        .unwrap();
+    let (generations, complete) = bpf.generation_references(3).unwrap();
+    assert!(complete);
+    for old in [100, 101, 102, 211] {
+        assert!(!generations.contains(&old));
     }
 }

@@ -61,7 +61,6 @@ export default function ActivityPage() {
   const live = events
     .filter((event) => !['operation.completed', 'snapshot_required'].includes(event.type))
     .reverse();
-  const selected = page?.items.find((item) => item.id === expanded);
 
   return (
     <div className="space-y-3">
@@ -272,7 +271,10 @@ export default function ActivityPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => setExpanded(expanded === row.id ? null : row.id)}
+                      aria-expanded={expanded === row.id}
+                      aria-controls={expanded === row.id ? `audit-detail-${row.id}` : undefined}
+                      aria-label={`${expanded === row.id ? '收起' : '查看'}变更 #${row.id} 详情`}
+                      onClick={() => setExpanded((current) => current === row.id ? null : row.id)}
                     >
                       {expanded === row.id ? '收起' : '查看'}
                     </Button>
@@ -285,34 +287,48 @@ export default function ActivityPage() {
                   description="新的变更会在刷新后进入查询结果。"
                 />
               }
-            />
-            {selected && (
-              <div className="mt-3 rounded-none border border-cyan-100 bg-cyan-50/40 p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-800">
-                    变更 #{selected.id} · {selected.action}
-                  </h3>
-                  <Button size="sm" variant="ghost" onClick={() => setExpanded(null)}>
-                    关闭详情
-                  </Button>
-                </div>
-                <div className="grid gap-3 lg:grid-cols-2">
-                  <DetailJson title="变更前" value={selected.before} />
-                  <DetailJson title="变更后" value={selected.after} />
-                </div>
-                <div className="mt-3">
+              renderExpandedRow={(row) => row.id === expanded ? (
+                <div
+                  id={`audit-detail-${row.id}`}
+                  role="region"
+                  aria-label={`变更 #${row.id} 详情`}
+                  className="max-w-5xl space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-800">
+                      变更 #{row.id} · {row.action}
+                    </h3>
+                    <Button size="sm" variant="ghost" onClick={() => setExpanded(null)}>
+                      关闭详情
+                    </Button>
+                  </div>
+                  {row.error ? (
+                    <div className="space-y-2 border border-rose-200 bg-rose-50 p-3 text-rose-800">
+                      <Badge tone="danger">{row.error.code}</Badge>
+                      <p className="whitespace-pre-wrap break-all leading-5">{row.error.message}</p>
+                      {row.error.details != null && (
+                        <DetailJson title="查看错误细节" value={row.error.details} />
+                      )}
+                    </div>
+                  ) : row.outcome === 'failed' && (
+                    <p className="text-amber-800">此记录未包含错误信息。</p>
+                  )}
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    <DetailJson title="变更前" value={row.before} />
+                    <DetailJson title="变更后" value={row.after} />
+                  </div>
                   <DetailJson
                     title="目标、操作与错误详情"
                     value={{
-                      target: selected.target,
-                      operation_id: selected.operation_id,
-                      request_id: selected.request_id,
-                      error: selected.error,
+                      target: row.target,
+                      operation_id: row.operation_id,
+                      request_id: row.request_id,
+                      error: row.error,
                     }}
                   />
                 </div>
-              </div>
-            )}
+              ) : null}
+            />
             <Pagination
               pageIndex={query.pageIndex}
               hasNext={!!page?.next_cursor}

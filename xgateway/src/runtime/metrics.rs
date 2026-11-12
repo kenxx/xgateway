@@ -4,6 +4,7 @@ use super::*;
 use crate::dhcp::DhcpClock;
 
 pub(super) struct GatewayMetrics {
+    pub(super) resources: resources::ResourceLimits,
     pub(super) selector: Arc<Selector>,
     pub(super) bpf: Arc<Mutex<Bpf>>,
     pub(super) telemetry: Arc<super::telemetry::Telemetry>,
@@ -14,7 +15,27 @@ impl MetricsSource for GatewayMetrics {
     fn render(&self) -> MetricsFuture<'_> {
         Box::pin(async move {
             let snapshot = self.selector.snapshot.load_full();
+            self.resources.track_initial(&snapshot, Instant::now());
             let mut text = String::new();
+            let memory = self.resources.summary();
+            for (field, metric) in [
+                (
+                    "used_estimated_bytes",
+                    "xgateway_configuration_estimated_bytes",
+                ),
+                ("reserved_bytes", "xgateway_configuration_reserved_bytes"),
+                ("budget_bytes", "xgateway_configuration_budget_bytes"),
+            ] {
+                if let Some(value) = memory[field].as_str().and_then(|v| v.parse::<u64>().ok()) {
+                    sample(&mut text, metric, &[], value);
+                }
+            }
+            sample(
+                &mut text,
+                "xgateway_configuration_reference_scan_pending",
+                &[],
+                u64::from(memory["reference_scan_pending"] == true),
+            );
             render_fd_resources(&mut text);
             text.push_str(
                 &self

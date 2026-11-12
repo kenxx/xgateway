@@ -26,6 +26,29 @@ impl SessionRegistry {
         }
     }
 
+    /// Read only live generation identities; avoid the public row projection's
+    /// 10,000-row cap and per-session string/counter snapshots during GC.
+    pub fn generation_references(&self) -> (std::collections::BTreeSet<u32>, bool) {
+        let rows = self.rows.lock().unwrap();
+        let started = Instant::now();
+        let mut generations = std::collections::BTreeSet::new();
+        let mut complete = true;
+        for entry in rows.entries.values() {
+            if started.elapsed() >= Duration::from_millis(20) {
+                return (generations, false);
+            }
+            if entry.lifecycle.lock().unwrap().state == SessionState::Closed {
+                continue;
+            }
+            if let Some(generation) = entry.attribution.config_generation {
+                generations.insert(generation);
+            } else {
+                complete = false;
+            }
+        }
+        (generations, complete)
+    }
+
     pub fn bounded_snapshot(&self, include_closed: bool, limit: usize) -> SessionScan {
         self.bounded_snapshot_state(None, include_closed, limit)
     }

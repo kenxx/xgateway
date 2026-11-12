@@ -38,6 +38,7 @@ pub(super) async fn observe_runtime(
         .collect();
     let mut drift: Option<Option<bool>> = None;
     let mut next_host = Instant::now() + Duration::from_secs(60);
+    let mut next_history = Instant::now();
     let mut next_prune = Instant::now() + Duration::from_secs(60);
     loop {
         tokio::select! {
@@ -140,6 +141,12 @@ pub(super) async fn observe_runtime(
             }
             drift = Some(observation.in_sync);
         }
+        if Instant::now() >= next_history {
+            next_history = Instant::now() + Duration::from_secs(1);
+            if let Err(error) = collect_runtime_history(&api).await {
+                tracing::warn!(%error, "historical metadata cleanup deferred");
+            }
+        }
         if Instant::now() >= next_prune {
             next_prune = Instant::now() + Duration::from_secs(60);
             if let Err(error) = api.control.prune(api::now()).await {
@@ -147,9 +154,6 @@ pub(super) async fn observe_runtime(
             }
             if let Err(error) = api.store.maintain_capacity(api::now()).await {
                 tracing::warn!(%error, "database capacity maintenance deferred; will retry");
-            }
-            if let Err(error) = collect_runtime_history(&api).await {
-                tracing::warn!(%error,"historical metadata cleanup deferred");
             }
             if let Err(error) = resources::gc_staging(
                 &api.control,
@@ -175,30 +179,20 @@ pub(super) fn archive_targets(snapshot: &Snapshot) -> BTreeMap<u16, String> {
 }
 
 pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
+    let commit = api.commit_gate.lock().await;
     let snapshot = api.selector.snapshot.load_full();
-    let flows = api
+    let (mut referenced, flows_complete) = api
         .bpf
         .lock()
         .map_err(|_| anyhow!("BPF map lock poisoned"))?
-        .bounded_flows(10_000)?;
-    let sessions = api.selector.sessions.bounded_snapshot(false, 10_000);
-    let mut referenced: BTreeSet<u32> = flows
-        .items
-        .iter()
-        .map(|(_, flow)| flow.generation)
-        .collect();
-    referenced.extend(
-        sessions
-            .items
-            .iter()
-            .filter_map(|session| session.attribution.config_generation),
-    );
-    let complete = flows.complete
-        && sessions.complete
-        && sessions
-            .items
-            .iter()
-            .all(|session| session.attribution.config_generation.is_some());
+        .generation_references(snapshot.generation)?;
+    let (sessions, sessions_complete) = api.selector.sessions.generation_references();
+    referenced.extend(sessions);
+    let complete = flows_complete && sessions_complete;
+    api.resources.note_reference_scan(complete);
+    if !complete {
+        return Ok(());
+    }
     {
         let mut history = api
             .selector
@@ -213,9 +207,12 @@ pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
             Instant::now(),
         );
     }
-    api.control
-        .sync_archived_references(snapshot.generation, referenced, complete, api::now())
-        .await?;
+    drop(commit);
+    if api.resources.should_sync_archive() {
+        api.control
+            .sync_archived_references(snapshot.generation, referenced, complete, api::now())
+            .await?;
+    }
     Ok(())
 }
 

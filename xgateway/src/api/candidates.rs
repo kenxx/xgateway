@@ -1,7 +1,7 @@
 //! Immutable, private inputs. Publication is performed by the runtime owner.
 use crate::{
     config::Config,
-    providers::{ProviderDownloader, parse_provider},
+    providers::{ProviderDownloader, parse_provider_limited},
     rules::RuleSet,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -86,6 +86,7 @@ pub struct Inputs {
     pub providers: Arc<BTreeMap<String, RuleSet>>,
     pub provider_bytes: BTreeMap<String, Arc<Vec<u8>>>,
     pub provider_errors: BTreeMap<String, String>,
+    pub checked_providers: BTreeSet<String>,
     pub verify_root: bool,
     pub digest: String,
     pub bytes: usize,
@@ -248,7 +249,9 @@ pub async fn prepare(
     let mut providers = BTreeMap::new();
     let mut provider_bytes = BTreeMap::new();
     let mut provider_errors = BTreeMap::new();
+    let mut parse_remaining = downloader.memory_limit();
     for (name, spec) in &config.rule_providers {
+        let mut parsed = None;
         let bytes = if let Some(path) = &spec.path {
             let input = FileInput::read(&base.join(path))?;
             let bytes = input.bytes.clone();
@@ -263,10 +266,28 @@ pub async fn prepare(
             if should_fetch {
                 let url = spec.url.as_deref().context("provider URL missing")?;
                 match downloader.download(url, &spec.via).await.and_then(|bytes| {
-                    parse_provider(spec, &bytes)?;
-                    Ok(bytes)
+                    ensure!(
+                        bytes.len() as u64 <= MAX_FILE,
+                        "provider exceeds byte limit"
+                    );
+                    let content = parse_provider_limited(
+                        spec,
+                        &bytes,
+                        parse_remaining.saturating_sub(bytes.len()),
+                    )?;
+                    Ok((bytes, content))
                 }) {
-                    Ok(bytes) => Arc::new(bytes),
+                    Ok((bytes, content)) => {
+                        parsed = Some(content);
+                        Arc::new(bytes)
+                    }
+                    Err(error)
+                        if error
+                            .downcast_ref::<super::persistence::ApiError>()
+                            .is_some_and(|error| error.code == "resource_limit") =>
+                    {
+                        return Err(error);
+                    }
                     Err(error) if matches!(fetch, Fetch::Validate) => {
                         provider_errors.insert(name.clone(), format!("{error:#}"));
                         Arc::new(
@@ -284,7 +305,24 @@ pub async fn prepare(
             bytes.len() as u64 <= MAX_FILE,
             "provider exceeds byte limit"
         );
-        providers.insert(name.clone(), parse_provider(spec, &bytes)?);
+        let content = match parsed {
+            Some(content) => content,
+            None => {
+                parse_provider_limited(spec, &bytes, parse_remaining.saturating_sub(bytes.len()))?
+            }
+        };
+        let charge = bytes
+            .len()
+            .saturating_add(if Arc::strong_count(&content.0) == 1 {
+                content.memory_usage()
+            } else {
+                0
+            });
+        if parse_remaining != usize::MAX {
+            ensure!(charge <= parse_remaining, "provider parsing resource_limit");
+            parse_remaining -= charge;
+        }
+        providers.insert(name.clone(), content);
         provider_bytes.insert(name.clone(), bytes);
     }
     if let Some(api) = &config.api {
@@ -322,6 +360,12 @@ pub async fn prepare(
     }
     let digest = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     let inputs = Inputs {
+        checked_providers: config
+            .rule_providers
+            .iter()
+            .filter(|(name, spec)| spec.url.is_some() && !provider_errors.contains_key(*name))
+            .map(|(name, _)| name.clone())
+            .collect(),
         config,
         root,
         local,
@@ -372,9 +416,11 @@ pub async fn update_effective(
     downloader: Arc<dyn ProviderDownloader>,
     key: &[u8; 32],
 ) -> Result<Inputs> {
+    let mut parse_remaining = downloader.memory_limit();
     let mut next = previous.clone();
     next.verify_root = false;
     next.verify_sources()?;
+    next.checked_providers = names.clone();
     let mut parsed = next.providers.as_ref().clone();
     for name in names {
         let spec = next
@@ -383,17 +429,70 @@ pub async fn update_effective(
             .get(name)
             .context("provider not found")?;
         let url = spec.url.as_deref().context("remote provider required")?;
-        let bytes = downloader
-            .download(url, &spec.via)
-            .await
-            .context("provider download failed")?;
+        let bytes = downloader.download(url, &spec.via).await.map_err(|error| {
+            if error
+                .downcast_ref::<super::persistence::ApiError>()
+                .is_some_and(|error| error.code == "resource_limit")
+            {
+                return error;
+            }
+            super::persistence::ApiError::new(
+                "dependency_unavailable",
+                "provider download failed; effective versions retained",
+                503,
+            )
+            .with_details(serde_json::json!({"provider":name,"phase":"download"}))
+            .into()
+        })?;
         ensure!(bytes.len() as u64 <= MAX_FILE, "provider resource_limit");
-        let rules = parse_provider(spec, &bytes)?;
+        next.provider_errors.remove(name);
+        if previous
+            .provider_bytes
+            .get(name)
+            .is_some_and(|old| old.as_slice() == bytes.as_slice())
+        {
+            continue;
+        }
+        let rules =
+            parse_provider_limited(spec, &bytes, parse_remaining.saturating_sub(bytes.len()))
+                .map_err(|error| {
+                    if error
+                        .downcast_ref::<super::persistence::ApiError>()
+                        .is_some_and(|error| error.code == "resource_limit")
+                    {
+                        return error;
+                    }
+                    super::persistence::ApiError::new(
+                        "dependency_unavailable",
+                        "provider content is invalid; effective versions retained",
+                        503,
+                    )
+                    .with_details(serde_json::json!({"provider":name,"phase":"parse"}))
+                    .into()
+                })?;
+        let charge = bytes
+            .len()
+            .saturating_add(if Arc::strong_count(&rules.0) == 1 {
+                rules.memory_usage()
+            } else {
+                0
+            });
+        if parse_remaining != usize::MAX {
+            ensure!(charge <= parse_remaining, "provider parsing resource_limit");
+            parse_remaining -= charge;
+        }
         parsed.insert(name.clone(), rules);
         next.provider_bytes.insert(name.clone(), Arc::new(bytes));
         next.provider_errors.remove(name);
     }
-    next.providers = Arc::new(parsed);
+    if parsed.iter().any(|(name, set)| {
+        previous
+            .providers
+            .get(name)
+            .is_none_or(|old| old.content_id() != set.content_id())
+    }) {
+        next.providers = Arc::new(parsed);
+    }
     next.bytes = next.root.bytes.len()
         + next.local.iter().map(|i| i.bytes.len()).sum::<usize>()
         + next.provider_bytes.values().map(|b| b.len()).sum::<usize>();
@@ -528,6 +627,7 @@ impl<T> Candidates<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::parse_provider;
     struct Download(Vec<u8>);
     impl ProviderDownloader for Download {
         fn download<'a>(&'a self, _: &'a str, _: &'a str) -> crate::providers::DownloadFuture<'a> {
@@ -551,6 +651,7 @@ mod tests {
             providers: Arc::new(BTreeMap::new()),
             provider_bytes: BTreeMap::new(),
             provider_errors: BTreeMap::new(),
+            checked_providers: Default::default(),
             verify_root: true,
             digest: "test".into(),
         }
@@ -579,6 +680,7 @@ mod tests {
             providers: Arc::new(BTreeMap::new()),
             provider_bytes: BTreeMap::new(),
             provider_errors: BTreeMap::new(),
+            checked_providers: Default::default(),
             verify_root: true,
             digest: "test".into(),
             bytes: bytes.len(),

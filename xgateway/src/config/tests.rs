@@ -785,3 +785,22 @@ fn builtin_dns_udp_still_requires_numeric_bootstrap_and_via_reject_remains_inval
         "bare REJECT is not a DNS via group"
     );
 }
+
+#[test]
+fn configuration_memory_settings_default_and_validate() {
+    let config = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    assert_eq!(config.runtime.config_memory_limit_mib, 512);
+    assert_eq!(
+        config.runtime.retired_grace,
+        std::time::Duration::from_secs(30)
+    );
+    for limit in [0, 15, 65537] {
+        let mut invalid = config.clone();
+        invalid.runtime.config_memory_limit_mib = limit;
+        assert!(invalid.validate().is_err());
+    }
+    let parsed: RuntimeConfig =
+        serde_json::from_value(serde_json::json!({"config-memory-limit-mib":256})).unwrap();
+    assert_eq!(parsed.preparation_concurrency, 1);
+    assert_eq!(parsed.config_memory_limit_mib, 256);
+}

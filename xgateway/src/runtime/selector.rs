@@ -8,7 +8,7 @@ pub(super) struct Selector {
     pub(super) dns: Mutex<Weak<DnsState>>,
     pub(super) sessions: Arc<crate::proxy::SessionRegistry>,
     pub(super) flow_control: Arc<KernelFlowControl>,
-    pub(super) history: Mutex<BTreeMap<u32, Arc<Snapshot>>>,
+    pub(super) history: Mutex<BTreeMap<u32, Arc<HistoricalSnapshot>>>,
 }
 impl Selector {
     /// Private decision state; callers explicitly choose whether DNS hints are shared.
@@ -121,7 +121,12 @@ impl NodeSelector for Selector {
             .history
             .lock()
             .map_err(|_| anyhow!("history lock poisoned"))?;
-        let historical = evidence.and_then(|flow| history.get(&flow.generation).cloned());
+        let historical = evidence.and_then(|flow| {
+            history
+                .get(&flow.generation)
+                .filter(|snapshot| snapshot.generation == flow.generation)
+                .cloned()
+        });
         drop(history);
         let groups = historical
             .as_ref()
@@ -132,7 +137,11 @@ impl NodeSelector for Selector {
             })
             .map_or_else(
                 || self.groups_for(group),
-                |snapshot| Ok(snapshot.groups.clone()),
+                |snapshot| {
+                    snapshot
+                        .groups()
+                        .context("historical proxy definition is no longer retained")
+                },
             )?;
         let (SocketAddr::V4(client_v4), SocketAddr::V4(destination_v4)) = (client, destination)
         else {

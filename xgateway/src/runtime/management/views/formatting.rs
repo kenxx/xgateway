@@ -20,7 +20,7 @@ pub(super) fn unknown_target(target: u16) -> Value {
 pub(super) fn target_at(
     target: u16,
     generation: u32,
-    history: &BTreeMap<u32, Arc<Snapshot>>,
+    history: &BTreeMap<u32, Arc<HistoricalSnapshot>>,
 ) -> Value {
     if target < 2 {
         return unknown_target(target);
@@ -42,7 +42,7 @@ pub(super) fn target_at(
 pub(super) fn rule_json(
     generation: u32,
     index: u16,
-    history: &BTreeMap<u32, Arc<Snapshot>>,
+    history: &BTreeMap<u32, Arc<HistoricalSnapshot>>,
 ) -> Value {
     if generation == 0 {
         return Value::Null;

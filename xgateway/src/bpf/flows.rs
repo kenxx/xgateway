@@ -181,6 +181,19 @@ impl Bpf {
 
     /// Dynamic map scans always stop. The collected rows are samples, not an
     /// atomic map image; deleted GET_NEXT_KEY cursors may restart iteration.
+    pub fn generation_references(
+        &mut self,
+        generation: u32,
+    ) -> Result<(std::collections::BTreeSet<u32>, bool)> {
+        let flow = map_data(self.ebpf.map("FLOW").context("FLOW map missing")?)?;
+        let sessions = map_data(
+            self.ebpf
+                .map("SESSION_META")
+                .context("SESSION_META map missing")?,
+        )?;
+        self.history_scan.progress(generation, flow, sessions)
+    }
+
     pub fn bounded_flows(&self, limit: usize) -> Result<MapSample<(FlowKey, FlowEntry)>> {
         bounded_sample(self.flow_batches()?, limit, |(_, value)| value.cookie != 0)
     }
