@@ -45,7 +45,7 @@ pub struct PacketBuffer {
 impl PacketBuffer {
     /// Only queue entries beyond the original 128-packet allowance consume
     /// this process-wide byte budget. Capacity includes retained allocation.
-    pub(in crate::proxy) fn reserve_extra_queue(&mut self) -> bool {
+    pub(crate) fn reserve_extra_queue(&mut self) -> bool {
         self.reserve_queue_from(EXTRA_QUEUE.clone())
     }
     fn reserve_queue_from(&mut self, budget: Arc<tokio::sync::Semaphore>) -> bool {
