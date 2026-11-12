@@ -113,6 +113,8 @@ mod tests {
         assert!(excess.reserve_queue_from(budget.clone()));
         drop(excess);
         assert_eq!(budget.available_permits(), 1024);
+        // Exercise the production pool too in the standalone kernel fixture.
+        assert!(PacketBuffer::copy_from_slice(&[0; 64]).reserve_extra_queue());
     }
 
     #[test]

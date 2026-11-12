@@ -17,7 +17,7 @@ out.mkdir(parents=True, exist_ok=False)
 pairs = {
     'main': ('21794ff', 'target/udp-ebpf-comparison/baseline'),
     'rounds34': ('a108965', 'target/rounds-three-four/final'),
-    'followup': ('613dca3', 'target/short-udp-followup/final'),
+    'followup': ('e2b7384', 'target/short-udp-followup/final'),
 }
 (out / 'manifest.json').write_text(json.dumps({
     'pairs': {name: {'source': source, 'files': {f: hashlib.sha256((repo/root/f).read_bytes()).hexdigest() for f in ['xgatewayd','xgateway-ebpf']}} for name,(source,root) in pairs.items()},
