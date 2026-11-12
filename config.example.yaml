@@ -16,8 +16,8 @@
 #   - 节点密钥属于敏感配置，建议本文件 root:root、0600；API token 单独存文件。
 #
 # 校验：sudo xgatewayd --check -c /etc/xgateway/config.yaml
-#   校验会解析配置、读取本地规则集，并可能按 via 下载远程规则集。
-#   配置了 API token 时还会检查 token 文件，因此通常需要 sudo。
+#   仅检查本地 YAML 的语法、字段类型和静态配置约束，不发起网络连接。
+#   不读取 provider、缓存或 token 文件；完整依赖校验在启动或重新加载时执行。
 #   --check 不修改宿主网络；它不能代替网卡、内核能力和真实代理连通性检查。
 #
 # 热更新：配置及本地依赖变更会触发重新加载，也可以向 daemon 发送 SIGHUP，

@@ -93,7 +93,7 @@ sudo cat /etc/xgateway/tokens/web-admin
 [config.example.yaml](config.example.yaml) 是可解析的完整示例，包含可选 API 的注释配置。里面的 SS 地址和全零密钥只展示格式，部署前必须替换，并调整接口和网段。
 
 ```bash
-# 校验配置、规则、provider 和已配置的 token 文件。
+# 仅校验本地 YAML 的语法、字段类型和静态配置约束。
 target/release/xgatewayd --check -c config.example.yaml
 
 # 在目标网关上运行；事先挂载 bpffs。
@@ -102,7 +102,7 @@ sudo target/release/xgatewayd -c /etc/xgateway/config.yaml \
   --bpf-object target/bpfel-unknown-none/release/xgateway-ebpf
 ```
 
-`--check` 读取本地 provider，或按配置的 `via` 下载远程 provider；下载失败可读取上一有效缓存。校验只使用内存输入，不创建或更新 provider 缓存、SQLite、staging 或宿主网络。配置含受保护 token 文件时，调用者需要相应读取权限。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
+`--check` 只读取指定的 YAML 文件，检查语法、字段类型和静态配置约束，不发起网络连接，不读取 provider、缓存或 token 文件，也不创建或更新 SQLite、staging 或宿主网络。provider 内容、完整规则编译和 token 文件校验在启动或重新加载时执行。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
 
 [deploy/xgateway.service](deploy/xgateway.service) 与 `xgateway-bpffs.service` 配套使用，由后者复用或自动挂载 bpffs。Deb 包会完整安装这两个单元和前置检查工具；tar 的手工安装步骤见包内 `INSTALL.md`。daemon 单元保持 `ProtectSystem=strict`，只允许写配置目录、state/runtime 目录与 bpffs。
 
