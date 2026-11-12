@@ -111,6 +111,7 @@ def udp_counters():
 def measure(label, processes, command=None, duration=None):
     udp_before = udp_counters()
     socket_peaks = {}
+    socket_before = DIAG.sockets(processes) if A.diagnostics else {}
     diagnostic_before = None
     if A.diagnostics and 'gateway' in processes:
         diagnostic_before = {'contention': DIAG.contention(run, processes['gateway'].pid),
@@ -153,7 +154,7 @@ def measure(label, processes, command=None, duration=None):
     elapsed = time.monotonic() - t0
     after = {name: snap(p.pid) for name, p in processes.items()}
     cg_after = cgroup()
-    result = {'case': label, 'wall_seconds': elapsed, 'resources': {}, 'udp_before': udp_before, 'udp_after': udp_counters(), 'socket_peaks': socket_peaks}
+    result = {'case': label, 'wall_seconds': elapsed, 'resources': {}, 'udp_before': udp_before, 'udp_after': udp_counters(), 'socket_peaks': socket_peaks, 'socket_before': socket_before}
     if diagnostic_before is not None:
         result['diagnostics'] = {'before': diagnostic_before, 'after': {'contention': DIAG.contention(run, processes['gateway'].pid), 'metrics': DIAG.metrics(run)}}
     result['container'] = {'cpu_percent_one_core': (cg_after['cpu.stat']['usage_usec'] - cg_before['cpu.stat']['usage_usec']) / elapsed / 10000, 'user_cpu_percent_one_core': (cg_after['cpu.stat']['user_usec'] - cg_before['cpu.stat']['user_usec']) / elapsed / 10000, 'system_cpu_percent_one_core': (cg_after['cpu.stat']['system_usec'] - cg_before['cpu.stat']['system_usec']) / elapsed / 10000, 'peak_memory_mib': cg_memory_peak / 1048576, 'before': cg_before, 'after': cg_after}
