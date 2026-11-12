@@ -50,6 +50,7 @@ impl GatewayApi {
                 "capabilities":{"terminate_tcp":tcp,"terminate_udp":udp,"generation_scoped_stats":true,"candidate_commit":true,"sse_replay":true},
                 "termination_guards":guards,"events":{"epoch":metadata.event_epoch,"published_frontier":metadata.published_frontier.to_string(),"pruned_through":metadata.pruned_through.to_string()}});
                 view.system["config"]["generation"] = json!(snapshot.generation);
+                view.system["config_memory"] = self.resources.summary();
             }
         }
         Ok(())

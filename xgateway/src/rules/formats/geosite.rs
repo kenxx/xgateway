@@ -52,25 +52,35 @@ pub fn parse_geosite_dat(bytes: &[u8]) -> Result<RuleSet> {
                 "invalid GeoSite attribute key"
             );
             all_attributes.extend(attributes.iter().cloned());
+            crate::rules::model::charge_matcher(&matcher)?;
+            crate::rules::model::charge_parse(
+                std::mem::size_of::<GeositeEntry>()
+                    + attributes
+                        .iter()
+                        .map(|attribute| attribute.capacity() + 64)
+                        .sum::<usize>(),
+            )?;
             entries.push(GeositeEntry {
-                matcher,
+                matcher: std::sync::Arc::new(matcher),
                 attributes,
             });
         }
-        let rules = entries
-            .iter()
-            .map(|entry| entry.matcher.clone())
-            .collect::<Vec<_>>();
-        set.rules.extend(rules.iter().cloned());
+        let rules = crate::rules::model::MatcherList::try_from_shared(
+            entries.iter().map(|entry| entry.matcher.clone()),
+        )?;
+        for matcher in rules.shared() {
+            set.rules.try_push_shared(matcher.clone())?;
+        }
         set.categories.insert(code.clone(), rules);
         for attr in all_attributes {
             set.categories.insert(
                 format!("{code}@{attr}"),
-                entries
-                    .iter()
-                    .filter(|entry| entry.attributes.contains(&attr))
-                    .map(|entry| entry.matcher.clone())
-                    .collect(),
+                crate::rules::model::MatcherList::try_from_shared(
+                    entries
+                        .iter()
+                        .filter(|entry| entry.attributes.contains(&attr))
+                        .map(|entry| entry.matcher.clone()),
+                )?,
             );
         }
         set.geosite_entries.insert(code, entries);

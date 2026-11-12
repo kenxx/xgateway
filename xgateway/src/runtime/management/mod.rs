@@ -23,7 +23,7 @@ pub(super) struct ApiReload {
     pub command: Command,
     pub staged: PathBuf,
     pub _resource: tokio::sync::OwnedMutexGuard<()>,
-    pub _staged: super::resources::StagedInputsGuard,
+    pub _staged: Option<super::resources::StagedInputsGuard>,
     pub result: oneshot::Sender<ApiResult<Value>>,
 }
 pub(super) struct GatewayApi {
@@ -157,7 +157,9 @@ pub(super) use flow_control::{KernelFlowControl, flow_key};
 #[cfg(test)]
 use host::{combine_host_sync, include_attachment_plan};
 use preparation::isolated_selector;
-pub(super) use preparation::{prepare_frozen, restart_fields};
+#[cfg(test)]
+pub(super) use preparation::prepare_frozen;
+pub(super) use preparation::restart_fields;
 use sessions::session_matches;
 
 #[cfg(test)]

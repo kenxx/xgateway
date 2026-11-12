@@ -97,7 +97,7 @@ pub async fn run(
         .history
         .lock()
         .map_err(|_| anyhow!("history lock poisoned"))?
-        .insert(snapshot.generation, snapshot);
+        .insert(snapshot.generation, snapshot.historical());
     let mut manager = ProviderManager::new(state_dir(&config));
     // Load/verify the object before changing routing/firewall state.
     let bpf = Arc::new(Mutex::new(Bpf::load(object)?));
@@ -224,7 +224,7 @@ pub(super) async fn run_initialized(
         candidates: Default::default(),
         digest_key,
         sender: reload_tx,
-        resources: resources::ResourceLimits::default(),
+        resources: resources::ResourceLimits::new(&snapshot.config.runtime),
         commit_gate: Arc::new(tokio::sync::Mutex::new(())),
         resource_gate: Arc::new(tokio::sync::Mutex::new(())),
         host: Mutex::new(host),
@@ -247,6 +247,18 @@ pub(super) async fn run_initialized(
         )
         .await?;
     api.resources.track_initial(&snapshot, Instant::now());
+    if let Err(error) = api.resources.track_inputs(&bootstrap.inputs) {
+        tracing::warn!(%error, "initial configuration exceeds memory budget; hot updates are restricted");
+    }
+    for old in api
+        .selector
+        .history
+        .lock()
+        .map_err(|_| anyhow!("history lock poisoned"))?
+        .values()
+    {
+        api.resources.track_history(old);
+    }
     {
         let mut maps = bpf.lock().map_err(|_| anyhow!("BPF map lock poisoned"))?;
         maps.set_local_tcp_endpoints(&local_management_endpoints(&snapshot.config, metrics_addr)?)?;
@@ -370,6 +382,7 @@ pub(super) async fn run_initialized(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reload_actor: Option<String> = None;
         let mut retry_at = Instant::now();
+        let mut automatic_providers = BTreeSet::new();
         let mut endpoint_refresh = Instant::now() + Duration::from_secs(10);
         loop {
             tokio::select! {
@@ -403,17 +416,25 @@ pub(super) async fn run_initialized(
                 },
                 prepared=next_automatic(&mut automatic),if automatic.is_some()=>{
                     automatic.take();
-                    if let Err(error)=prepared {tracing::error!(%error,"automatic update rejected");retry_at=Instant::now()+Duration::from_secs(5);}
+                    if let Err(error)=prepared {
+                        let resource_blocked=error.downcast_ref::<ApiError>().is_some_and(|error| error.code=="resource_limit");
+                        let wait=manager.record_failure(&automatic_providers, selector.snapshot.load().config.runtime.provider_retry_max, resource_blocked);
+                        if let Ok(mut observations)=api.provider_observations.lock() { for name in &automatic_providers { let entry=observations.entry(name.clone()).or_insert_with(||json!({})); entry["status"]=json!("stale"); entry["last_error"]=json!(error.downcast_ref::<ApiError>().map(|e|e.message.as_str()).unwrap_or("provider update failed")); entry["next_update_at"]=json!((chrono::Utc::now()+chrono::Duration::from_std(wait).unwrap_or_default()).to_rfc3339()); } }
+                        tracing::error!(%error,retry_seconds=wait.as_secs(),"automatic update rejected");retry_at=Instant::now()+Duration::from_secs(5);
+                    }
+                    automatic_providers.clear();
                 },
                 _=tick.tick()=>{
                     if let Err(error)=api.runner.check() {break Err(error);}
                     let current=selector.snapshot.load_full();
                     if automatic.is_none() && Instant::now()>=retry_at {
-                        let providers=reload_actor.is_none() && manager.due(&current.config.rule_providers);
+                        let selected=if reload_actor.is_none(){manager.due_names(&current.config.rule_providers)}else{BTreeSet::new()};
+                        let providers=!selected.is_empty();
                         if reload_actor.is_some() || providers {
                             let actor=reload_actor.take().unwrap_or_else(||"scheduler:providers".into());
                             let api=api.clone();
-                            automatic=Some(AbortTask::new(tokio::spawn(automatic_reload(api,actor,providers))));
+                            automatic_providers=selected.clone();
+                            automatic=Some(AbortTask::new(tokio::spawn(automatic_reload(api,actor,providers,selected))));
                         }
                     }
                     // Maintenance shares the resource gate with prepared API

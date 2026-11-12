@@ -78,6 +78,7 @@ impl Bpf {
             guard_links: BTreeMap::new(),
             attached_interfaces: BTreeSet::new(),
             owner: 0,
+            history_scan: Default::default(),
             flow_cleanup_cursor: Default::default(),
             guard_reclaim_cursor: Default::default(),
             session_reclaim_cursor: Default::default(),

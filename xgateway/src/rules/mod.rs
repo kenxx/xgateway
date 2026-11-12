@@ -12,17 +12,38 @@ use anyhow::{Context, Result, bail};
 
 use compile::{IpMatcher, complement};
 use domain::{DomainMatcher, earlier};
-pub use model::{Decision, GeositeEntry, Matcher, RuleSet};
+pub use model::{Decision, GeositeEntry, Matcher, MatcherList, RuleSet};
 
 pub const DIRECT: u16 = 0;
 pub const REJECT: u16 = 1;
 
 #[derive(Debug)]
 pub struct Rules {
+    id: u64,
+    measured_bytes: usize,
     domain: DomainMatcher,
     ip: IpMatcher,
     default: Decision,
+    metadata: std::sync::Arc<RuleMetadata>,
+}
+
+/// Rule identities without the domain/IP matching machinery.
+#[derive(Debug)]
+pub struct RuleMetadata {
+    id: u64,
+    measured_bytes: usize,
     labels: Vec<String>,
+}
+impl RuleMetadata {
+    pub fn rule_labels(&self) -> &[String] {
+        &self.labels
+    }
+    pub(crate) fn content_id(&self) -> u64 {
+        self.id
+    }
+    pub fn memory_usage(&self) -> usize {
+        self.measured_bytes
+    }
 }
 
 impl Rules {
@@ -30,6 +51,14 @@ impl Rules {
         lines: &[String],
         group_targets: &BTreeMap<String, u16>,
         providers: &BTreeMap<String, RuleSet>,
+    ) -> Result<Self> {
+        Self::compile_limited(lines, group_targets, providers, usize::MAX)
+    }
+    pub fn compile_limited(
+        lines: &[String],
+        group_targets: &BTreeMap<String, u16>,
+        providers: &BTreeMap<String, RuleSet>,
+        maximum: usize,
     ) -> Result<Self> {
         if lines.is_empty() || lines.len() > u16::MAX as usize + 1 {
             bail!("rules must contain 1..=65536 entries and end with MATCH");
@@ -70,15 +99,16 @@ impl Rules {
                 continue;
             }
             let argument = argument.context("non-MATCH rule requires an argument")?;
-            let matchers = match kind {
-                "DOMAIN" => vec![Matcher::Domain(argument.into())],
-                "DOMAIN-SUFFIX" => vec![Matcher::DomainSuffix(argument.into())],
-                "DOMAIN-KEYWORD" => vec![Matcher::DomainKeyword(argument.into())],
-                "DOMAIN-REGEX" => vec![Matcher::DomainRegex(argument.into())],
+            let matchers: MatcherList = match kind {
+                "DOMAIN" => vec![Matcher::Domain(argument.into())].into(),
+                "DOMAIN-SUFFIX" => vec![Matcher::DomainSuffix(argument.into())].into(),
+                "DOMAIN-KEYWORD" => vec![Matcher::DomainKeyword(argument.into())].into(),
+                "DOMAIN-REGEX" => vec![Matcher::DomainRegex(argument.into())].into(),
                 "IP-CIDR" => {
                     vec![Matcher::IpCidr(argument.parse().with_context(|| {
                         format!("invalid IPv4 CIDR {argument:?}")
                     })?)]
+                    .into()
                 }
                 "GEOSITE" => category_from_providers(providers, argument, false)?,
                 "GEOIP" => category_from_providers(providers, argument, true)?,
@@ -89,33 +119,61 @@ impl Rules {
                     .clone(),
                 _ => bail!("unsupported rule type {kind:?}"),
             };
-            for matcher in matchers {
-                match matcher {
-                    Matcher::IpCidr(net) => ip_rules.push((net, decision)),
-                    Matcher::IpNotCidrs(networks) => ip_rules
-                        .extend(complement(&networks).into_iter().map(|net| (net, decision))),
-                    other => domain_rules.push((other, decision)),
+            for matcher in matchers.shared() {
+                if domain_rules
+                    .len()
+                    .saturating_mul(24)
+                    .saturating_add(ip_rules.len().saturating_mul(16))
+                    > maximum
+                {
+                    bail!("configuration compilation resource_limit");
+                }
+                match matcher.as_ref() {
+                    Matcher::IpCidr(net) => ip_rules.push((*net, decision)),
+                    Matcher::IpNotCidrs(networks) => {
+                        ip_rules.extend(complement(networks).into_iter().map(|net| (net, decision)))
+                    }
+                    _ => domain_rules.push((matcher.clone(), decision)),
                 }
             }
         }
         let default = default.context("last rule must be MATCH")?;
-        let domain = DomainMatcher::compile(
+        let domain = DomainMatcher::compile_limited(
             domain_rules
                 .iter()
-                .map(|(matcher, decision)| (matcher, *decision)),
+                .map(|(matcher, decision)| (matcher.as_ref(), *decision)),
+            maximum,
         )?;
-        let ip = IpMatcher::compile(ip_rules);
+        let ip =
+            IpMatcher::compile_limited(ip_rules, maximum.saturating_sub(domain.memory_usage()))?;
         if ip.cidrs().len() > 131072 {
             bail!("compiled CIDR rules exceed the kernel map's 131072-entry capacity");
         }
         Ok(Self {
+            id: model::next_content_id(),
+            measured_bytes: std::mem::size_of::<Self>() + domain.memory_usage() + ip.memory_usage(),
             domain,
             ip,
             default,
-            labels: lines.to_vec(),
+            metadata: std::sync::Arc::new(RuleMetadata {
+                measured_bytes: std::mem::size_of::<RuleMetadata>()
+                    + std::mem::size_of_val(lines)
+                    + lines.iter().map(String::len).sum::<usize>(),
+                id: model::next_content_id(),
+                labels: lines.to_vec(),
+            }),
         })
     }
 
+    pub(crate) fn content_id(&self) -> u64 {
+        self.id
+    }
+    pub fn memory_usage(&self) -> usize {
+        self.measured_bytes
+    }
+    pub fn metadata(&self) -> std::sync::Arc<RuleMetadata> {
+        self.metadata.clone()
+    }
     pub fn decide(&self, domain: Option<&str>, ip: Ipv4Addr) -> Decision {
         let ip = self.ip.decide(ip);
         let domain = domain.and_then(|name| self.domain.decide(name));
@@ -145,7 +203,7 @@ impl Rules {
     }
 
     pub fn rule_labels(&self) -> &[String] {
-        &self.labels
+        &self.metadata.labels
     }
 }
 
@@ -166,7 +224,7 @@ pub struct DomainSelector(DomainMatcher);
 
 impl DomainSelector {
     pub fn compile(pattern: &str, providers: &BTreeMap<String, RuleSet>) -> Result<Self> {
-        let rules = if let Some(category) = pattern.strip_prefix("geosite:") {
+        let rules: MatcherList = if let Some(category) = pattern.strip_prefix("geosite:") {
             category_from_providers(providers, category, false)?
         } else if let Some(name) = pattern
             .strip_prefix("rule-set:")
@@ -188,6 +246,7 @@ impl DomainSelector {
                 "DOMAIN-REGEX" | "domain-regex" => Matcher::DomainRegex(value.into()),
                 _ => bail!("unsupported DNS policy selector {pattern:?}"),
             }]
+            .into()
         } else {
             vec![Matcher::DomainSuffix(
                 pattern
@@ -195,6 +254,7 @@ impl DomainSelector {
                     .trim_start_matches('.')
                     .into(),
             )]
+            .into()
         };
         Ok(Self(DomainMatcher::compile(rules.iter().map(|matcher| {
             (
@@ -236,7 +296,7 @@ fn category_from_providers(
     providers: &BTreeMap<String, RuleSet>,
     selector: &str,
     ip: bool,
-) -> Result<Vec<Matcher>> {
+) -> Result<MatcherList> {
     if ip && selector.contains('@') {
         bail!("attribute filters apply to geosite categories, not geoip");
     }
@@ -301,6 +361,39 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn bounded_compilation_rejects_insufficient_memory_without_changing_rules() {
+        let provider = RuleSet::clash("+.budget-a.example\n+.budget-b.example", "domain").unwrap();
+        let providers = BTreeMap::from([("domains".into(), provider)]);
+        let lines = vec!["RULE-SET,domains,REJECT".into(), "MATCH,DIRECT".into()];
+        assert!(
+            Rules::compile_limited(&lines, &BTreeMap::new(), &providers, 1)
+                .unwrap_err()
+                .to_string()
+                .contains("resource_limit")
+        );
+        let compiled = Rules::compile(&lines, &BTreeMap::new(), &providers).unwrap();
+        assert_eq!(
+            compiled
+                .domain_decision("www.budget-a.example")
+                .unwrap()
+                .target,
+            REJECT
+        );
+        assert!(
+            IpMatcher::compile_limited(
+                [(
+                    "1.2.3.4/32".parse().unwrap(),
+                    Decision {
+                        target: 1,
+                        rule_id: 0
+                    }
+                )],
+                1
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn unicode_reject_rules_match_dns_and_api_ascii_names() {
         for (rule, domain) in [
@@ -394,13 +487,14 @@ mod tests {
 
     #[test]
     fn provider_expansion_preserves_enclosing_rule_id() {
-        let provider = RuleSet {
-            rules: vec![
+        let provider = RuleSet::from_parts(
+            vec![
                 Matcher::DomainSuffix("example.com".into()),
                 Matcher::IpCidr("192.0.2.0/24".parse().unwrap()),
             ],
-            ..RuleSet::default()
-        };
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
         let compiled = Rules::compile(
             &["RULE-SET,mixed,REJECT".into(), "MATCH,DIRECT".into()],
             &BTreeMap::new(),
@@ -434,16 +528,17 @@ mod tests {
 
     #[test]
     fn inverse_geoip_compiles_to_correct_lpm() {
-        let provider = RuleSet {
-            categories: BTreeMap::from([(
+        let provider = RuleSet::from_parts(
+            vec![],
+            BTreeMap::from([(
                 "outside".into(),
                 vec![Matcher::IpNotCidrs(vec![
                     "10.0.0.0/8".parse().unwrap(),
                     "192.168.0.0/16".parse().unwrap(),
                 ])],
             )]),
-            ..RuleSet::default()
-        };
+            BTreeMap::new(),
+        );
         let compiled = Rules::compile(
             &["GEOIP,outside,REJECT".into(), "MATCH,DIRECT".into()],
             &BTreeMap::new(),
@@ -467,23 +562,23 @@ mod tests {
     #[test]
     fn geosite_filters_are_per_entry_and_conjunctive() {
         let matcher = Matcher::Domain("example.com".into());
-        let provider = RuleSet {
-            categories: BTreeMap::from([("cn".into(), vec![matcher.clone(), matcher.clone()])]),
-            geosite_entries: BTreeMap::from([(
+        let provider = RuleSet::from_parts(
+            vec![],
+            BTreeMap::from([("cn".into(), vec![matcher.clone(), matcher.clone()])]),
+            BTreeMap::from([(
                 "cn".into(),
                 vec![
                     GeositeEntry {
-                        matcher: matcher.clone(),
+                        matcher: matcher.clone().into(),
                         attributes: BTreeSet::from(["ads".into(), "!mobile".into()]),
                     },
                     GeositeEntry {
-                        matcher,
+                        matcher: matcher.into(),
                         attributes: BTreeSet::from(["mobile".into()]),
                     },
                 ],
             )]),
-            ..RuleSet::default()
-        };
+        );
         assert!(provider.category("cn@ads@mobile").unwrap().is_empty());
         assert_eq!(provider.category("cn@ads@!mobile").unwrap().len(), 1);
         assert!(provider.category("cn@!unknown").unwrap().is_empty());
@@ -496,13 +591,11 @@ mod tests {
     fn dns_policy_can_use_domain_suffix_or_geosite() {
         let providers = BTreeMap::from([(
             "geosite".into(),
-            RuleSet {
-                categories: BTreeMap::from([(
-                    "private".into(),
-                    vec![Matcher::DomainSuffix("lan".into())],
-                )]),
-                ..RuleSet::default()
-            },
+            RuleSet::from_parts(
+                vec![],
+                BTreeMap::from([("private".into(), vec![Matcher::DomainSuffix("lan".into())])]),
+                BTreeMap::new(),
+            ),
         )]);
         assert!(domain_matches("geosite:private", "router.lan", &providers).unwrap());
         assert!(domain_matches("example.com", "api.example.com", &providers).unwrap());

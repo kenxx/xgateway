@@ -14,7 +14,43 @@ use std::{
 
 pub type DownloadFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
 pub trait ProviderDownloader: Send + Sync {
+    fn memory_limit(&self) -> usize {
+        usize::MAX
+    }
     fn download<'a>(&'a self, url: &'a str, via: &'a str) -> DownloadFuture<'a>;
+}
+pub struct MemoryLimitedDownloader {
+    pub inner: Arc<dyn ProviderDownloader>,
+    pub maximum: usize,
+}
+impl ProviderDownloader for MemoryLimitedDownloader {
+    fn memory_limit(&self) -> usize {
+        self.maximum
+    }
+    fn download<'a>(&'a self, url: &'a str, via: &'a str) -> DownloadFuture<'a> {
+        Box::pin(async move {
+            let bytes = self.inner.download(url, via).await?;
+            if bytes.len() > self.maximum {
+                return Err(crate::api::persistence::ApiError::new(
+                    "resource_limit",
+                    "provider download exceeds configuration memory headroom",
+                    429,
+                )
+                .with_details(
+                    serde_json::json!({"resource":"configuration_preparation","phase":"download"}),
+                )
+                .into());
+            }
+            Ok(bytes)
+        })
+    }
+}
+pub fn parse_provider_limited(
+    spec: &ProviderConfig,
+    bytes: &[u8],
+    maximum: usize,
+) -> Result<RuleSet> {
+    crate::rules::model::with_parse_limit(maximum, || parse_provider(spec, bytes))
 }
 #[derive(Default)]
 pub struct DirectDownloader {
@@ -31,6 +67,38 @@ impl ProviderDownloader for DirectDownloader {
     }
 }
 pub fn parse_provider(spec: &ProviderConfig, bytes: &[u8]) -> Result<RuleSet> {
+    use std::sync::{Mutex, OnceLock, Weak};
+    type Key = (String, Option<String>, String);
+    type Cache = BTreeMap<Key, Weak<crate::rules::model::RuleSetData>>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let key = (
+        spec.provider_type.clone(),
+        spec.behavior.clone(),
+        crate::api::candidates::sha256(bytes),
+    );
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(content) = cache
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+        .and_then(Weak::upgrade)
+    {
+        return Ok(RuleSet(content));
+    }
+    let content = parse_uncached(spec, bytes)?;
+    let mut entries = cache.lock().unwrap_or_else(|p| p.into_inner());
+    entries.retain(|_, weak| weak.strong_count() > 0);
+    if entries.len() >= 128 {
+        entries.pop_first();
+    }
+    // Another preparation may have parsed the same content concurrently.
+    if let Some(existing) = entries.get(&key).and_then(Weak::upgrade) {
+        return Ok(RuleSet(existing));
+    }
+    entries.insert(key, Arc::downgrade(&content.0));
+    Ok(content)
+}
+fn parse_uncached(spec: &ProviderConfig, bytes: &[u8]) -> Result<RuleSet> {
     match spec.provider_type.as_str() {
         "geoip-dat" => RuleSet::geoip_dat(bytes),
         "geosite-dat" => RuleSet::geosite_dat(bytes),
@@ -45,12 +113,14 @@ pub fn parse_provider(spec: &ProviderConfig, bytes: &[u8]) -> Result<RuleSet> {
 pub struct ProviderManager {
     cache: PathBuf,
     last: BTreeMap<String, Instant>,
+    failures: BTreeMap<String, (usize, Instant)>,
 }
 impl ProviderManager {
     pub fn new(data_dir: &Path) -> Self {
         Self {
             cache: data_dir.join("providers"),
             last: BTreeMap::new(),
+            failures: BTreeMap::new(),
         }
     }
     fn cache_path(&self, name: &str) -> Result<PathBuf> {
@@ -91,17 +161,105 @@ impl ProviderManager {
                     .await?;
             }
             self.last.insert(name.clone(), Instant::now());
+            self.failures.remove(name);
         }
         Ok(())
     }
-    pub fn due(&self, specs: &BTreeMap<String, ProviderConfig>) -> bool {
-        specs.iter().any(|(name, spec)| {
-            spec.url.is_some()
-                && self
-                    .last
-                    .get(name)
-                    .is_none_or(|t| t.elapsed() >= spec.interval)
-        })
+    pub fn inherit_schedule(
+        &mut self,
+        previous: &Self,
+        before: &BTreeMap<String, ProviderConfig>,
+        after: &BTreeMap<String, ProviderConfig>,
+    ) {
+        for (name, spec) in after {
+            if before.get(name).is_some_and(|old| {
+                old.provider_type == spec.provider_type
+                    && old.behavior == spec.behavior
+                    && old.url == spec.url
+                    && old.path == spec.path
+                    && old.via == spec.via
+            }) {
+                if let Some(time) = previous.last.get(name) {
+                    self.last.insert(name.clone(), *time);
+                }
+                if let Some(failure) = previous.failures.get(name) {
+                    self.failures.insert(name.clone(), *failure);
+                }
+            }
+        }
+    }
+    pub async fn publish_selected(
+        &mut self,
+        specs: &BTreeMap<String, ProviderConfig>,
+        bytes: &BTreeMap<String, Arc<Vec<u8>>>,
+        checked: &std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        for (name, spec) in specs {
+            if spec.url.is_some() {
+                self.save(name, bytes.get(name).context("prepared provider missing")?)
+                    .await?;
+            }
+        }
+        self.mark_checked(checked);
+        Ok(())
+    }
+    pub fn mark_checked(&mut self, names: &std::collections::BTreeSet<String>) {
+        for name in names {
+            self.last.insert(name.clone(), Instant::now());
+            self.failures.remove(name);
+        }
+    }
+    pub fn record_failure(
+        &mut self,
+        names: &std::collections::BTreeSet<String>,
+        maximum: std::time::Duration,
+        resource_blocked: bool,
+    ) -> std::time::Duration {
+        let mut delay = std::time::Duration::from_secs(5);
+        for name in names {
+            let failures = self.failures.get(name).map_or(0, |(count, _)| *count);
+            let base = if resource_blocked {
+                maximum
+            } else {
+                std::time::Duration::from_secs(
+                    [5, 30, 120, 600]
+                        .get(failures)
+                        .copied()
+                        .unwrap_or(maximum.as_secs()),
+                )
+                .min(maximum)
+            };
+            let jitter = std::time::Duration::from_millis(
+                rand::random::<u64>() % ((base.as_millis() / 10).max(1) as u64),
+            );
+            let wait = (base + jitter).min(maximum);
+            self.failures.insert(
+                name.clone(),
+                (failures.saturating_add(1), Instant::now() + wait),
+            );
+            delay = delay.max(wait);
+        }
+        delay
+    }
+    pub fn due_names(
+        &self,
+        specs: &BTreeMap<String, ProviderConfig>,
+    ) -> std::collections::BTreeSet<String> {
+        specs
+            .iter()
+            .filter(|(name, spec)| {
+                spec.url.is_some()
+                    && self
+                        .last
+                        .get(*name)
+                        .is_none_or(|time| time.elapsed() >= spec.interval)
+                    && self
+                        .failures
+                        .get(*name)
+                        .is_none_or(|(_, next)| Instant::now() >= *next)
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 }
 
@@ -155,6 +313,82 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+    #[test]
+    fn parse_limits_stop_new_content_and_do_not_leak_into_next_parse() {
+        let spec = spec(None);
+        let error = parse_provider_limited(&spec, b"parse-limited-unique.example", 1).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<crate::api::persistence::ApiError>()
+                .unwrap()
+                .code,
+            "resource_limit"
+        );
+        let parsed = parse_provider(&spec, b"parse-limited-unique.example").unwrap();
+        let shared = parse_provider_limited(&spec, b"parse-limited-unique.example", 1).unwrap();
+        assert_eq!(parsed.content_id(), shared.content_id());
+        assert_eq!(parsed.rules.len(), 1);
+    }
+    #[tokio::test]
+    async fn unchanged_checks_share_content_and_recover_stale_status() {
+        let temp = tempfile::tempdir().unwrap();
+        let specs = BTreeMap::from([("domains".into(), spec(None))]);
+        let path = write_config(temp.path(), &specs);
+        let download = Arc::new(Download(Mutex::new(Some(b"unchanged.example".to_vec()))));
+        let mut original = prepare(&path, download.clone()).await;
+        original
+            .provider_errors
+            .insert("domains".into(), "previous failure".into());
+        for _ in 0..100 {
+            let checked = candidates::update_effective(
+                &original,
+                &BTreeSet::from(["domains".into()]),
+                download.clone(),
+                &[7; 32],
+            )
+            .await
+            .unwrap();
+            assert!(!checked.changed_from(&original));
+            assert!(Arc::ptr_eq(&checked.providers, &original.providers));
+            assert!(Arc::ptr_eq(
+                &checked.provider_bytes["domains"],
+                &original.provider_bytes["domains"]
+            ));
+            assert!(checked.provider_errors.is_empty());
+        }
+    }
+    #[test]
+    fn parse_cache_shares_content_and_separates_parsing_parameters() {
+        let spec = spec(None);
+        let first = parse_provider(&spec, b"cache-sharing.example").unwrap();
+        let second = parse_provider(&spec, b"cache-sharing.example").unwrap();
+        assert_eq!(first.content_id(), second.content_id());
+        let weak = Arc::downgrade(&first.0);
+        drop((first, second));
+        assert!(weak.upgrade().is_none());
+        let mut different = spec;
+        different.behavior = Some("ipcidr".into());
+        assert!(parse_provider(&different, b"cache-sharing.example").is_err());
+    }
+    #[test]
+    fn due_selection_and_retry_state_survive_other_provider_updates() {
+        let temp = tempfile::tempdir().unwrap();
+        let specs = BTreeMap::from([("a".into(), spec(None)), ("b".into(), spec(None))]);
+        let mut old = ProviderManager::new(temp.path());
+        old.mark_checked(&BTreeSet::from(["a".into()]));
+        assert_eq!(old.due_names(&specs), BTreeSet::from(["b".into()]));
+        let maximum = Duration::from_secs(1800);
+        assert_eq!(
+            old.record_failure(&BTreeSet::from(["b".into()]), maximum, true),
+            maximum
+        );
+        assert!(old.due_names(&specs).is_empty());
+        let mut new = ProviderManager::new(temp.path());
+        new.inherit_schedule(&old, &specs, &specs);
+        new.mark_checked(&BTreeSet::from(["a".into()]));
+        assert!(new.due_names(&specs).is_empty());
+        assert!(new.failures.contains_key("b"));
     }
     #[tokio::test]
     async fn preparation_uses_published_cache_when_network_fails_without_writing_it() {

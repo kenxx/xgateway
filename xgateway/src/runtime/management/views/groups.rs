@@ -126,7 +126,7 @@ pub(super) fn populate(view: &mut ReadView, observations: &Observations) {
 pub(super) fn add_draining(
     view: &mut ReadView,
     current: &Snapshot,
-    history: &BTreeMap<u32, Arc<Snapshot>>,
+    history: &BTreeMap<u32, Arc<HistoricalSnapshot>>,
     attributed: &[AttributedSessionCountersSnapshot],
     flows: Option<&crate::bpf::MapSample<(FlowKey, FlowEntry)>>,
 ) {
@@ -156,6 +156,10 @@ pub(super) fn add_draining(
         let Some(group) = old.config.groups.iter().find(|group| group.name == name) else {
             continue;
         };
+        let mut historical_config = view.config.as_ref().clone();
+        historical_config.nodes = old.config.nodes.clone();
+        historical_config.groups = old.config.groups.clone();
+        historical_config.proxy = old.config.proxy.clone();
         let mut captured = ReadView::new(
             ReadMeta {
                 instance_id: view.meta.instance_id.clone(),
@@ -164,11 +168,18 @@ pub(super) fn add_draining(
                 observed_at: view.meta.observed_at.clone(),
                 updating: view.meta.updating,
             },
-            Arc::new(old.config.clone()),
-            old.rules.clone(),
-            target_names(old),
+            Arc::new(historical_config),
+            view.rules.clone(),
+            old.registry
+                .all_entries()
+                .into_iter()
+                .map(|entry| (entry.target, entry.name))
+                .collect(),
         );
-        let observations = old.groups.observation_snapshot();
+        let Some(runtime) = old.groups() else {
+            continue;
+        };
+        let observations = runtime.observation_snapshot();
         let choices = observations.selections;
         for definition in &old.config.groups {
             let choice = choices.get(&definition.name);
@@ -253,7 +264,8 @@ pub(super) fn add_draining(
             continue;
         };
         let Some(node) = old.config.nodes.iter().find(|node| {
-            node.name == entry.node && node_definition_id(node) == entry.node_definition_id
+            node.name == entry.node
+                && old.node_definition_ids.get(&node.name) == Some(&entry.node_definition_id)
         }) else {
             continue;
         };
@@ -273,7 +285,7 @@ pub(super) fn add_draining(
             to = to.saturating_add(counter.counters.payload_to_client_total);
         }
         view.draining_nodes.push(json!({"name":node.name,"config_generation":generation,"status":"draining","definition_id":entry.node_definition_id,
-            "type":node.node_type,"server":server,"port":port,"cipher":node.method,"health":old.groups.health(&node.name).map(|health|json!({"up":health.last_checked_at.map(|_|health.available),"latency_ms":health.latency.map(|value|value.as_millis().min(u128::from(u64::MAX)) as u64),"consecutive_failures":health.consecutive_failures,"last_checked_at":health.last_checked_at.map(system_time),"error":health.last_error,"next_check_at":Value::Null})),
+            "type":node.node_type,"server":server,"port":port,"cipher":node.method,"health":old.groups().and_then(|groups| groups.health(&node.name)).map(|health|json!({"up":health.last_checked_at.map(|_|health.available),"latency_ms":health.latency.map(|value|value.as_millis().min(u128::from(u64::MAX)) as u64),"consecutive_failures":health.consecutive_failures,"last_checked_at":health.last_checked_at.map(system_time),"error":health.last_error,"next_check_at":Value::Null})),
             "used_by":attributed.iter().filter(|counter|counter.node_definition_id==entry.node_definition_id&&counter.counters.open>0).map(|counter|counter.group.clone()).collect::<BTreeSet<_>>(),
             "proxy_sessions_open":open,"payload_from_client_total":from.to_string(),"payload_to_client_total":to.to_string()}));
     }

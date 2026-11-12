@@ -118,7 +118,7 @@ pub(super) async fn commit_reload(
         inputs: frozen_inputs,
         previous,
         next,
-        manager: next_manager,
+        manager: mut next_manager,
         servers,
     } = prepared;
     if let Some(inputs) = &frozen_inputs {
@@ -164,7 +164,7 @@ pub(super) async fn commit_reload(
         .history
         .lock()
         .map_err(|_| anyhow!("history lock poisoned"))?
-        .insert(next.generation, next.clone());
+        .insert(next.generation, next.historical());
     selector.staging.store(Some(next.clone()));
     let staging = StagingGuard(selector.clone());
     // Both protocols are already bound and serving before an eBPF map can
@@ -233,6 +233,11 @@ pub(super) async fn commit_reload(
     }
     selector.snapshot.store(next.clone());
     drop(staging);
+    next_manager.inherit_schedule(
+        manager,
+        &previous.config.rule_providers,
+        &next.config.rule_providers,
+    );
     *manager = next_manager;
     tracing::info!(
         generation = next.generation,

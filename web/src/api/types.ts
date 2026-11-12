@@ -39,6 +39,18 @@ export interface GatewayEvent {
 }
 export type EventStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'stopped';
 export interface System {
+  config_memory?: {
+    accounting: 'estimated_unique_objects';
+    budget_bytes: Decimal;
+    used_estimated_bytes: Decimal;
+    reserved_bytes: Decimal;
+    available_estimated_bytes: Decimal;
+    over_budget: boolean;
+    retained_generations: number;
+    retired_grace_ms: Decimal;
+    preparations_available: number;
+    reference_scan_pending: boolean;
+  };
   version: string;
   git_commit: string;
   api_version: string;

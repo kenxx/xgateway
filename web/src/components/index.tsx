@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -228,11 +229,13 @@ export function DataTable<T>({
   rowKey,
   columns,
   empty,
+  renderExpandedRow,
 }: {
   rows: T[];
   rowKey: (row: T) => string;
   columns: Column<T>[];
   empty?: ReactNode;
+  renderExpandedRow?: (row: T) => ReactNode;
 }) {
   if (!rows.length) return empty ?? <EmptyState title="暂无记录" />;
   return (
@@ -252,18 +255,30 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody className="divide-y divide-[#e1e7eb]">
-          {rows.map((row) => (
-            <tr key={rowKey(row)} className="transition-colors hover:bg-[#f2f7f8]">
-              {columns.map((column) => (
-                <td
-                  key={column.key}
-                  className={`px-2.5 py-2 align-top text-[11px] leading-4 text-[#354e61] ${column.className ?? ''}`}
-                >
-                  {column.render(row)}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {rows.map((row) => {
+            const details = renderExpandedRow?.(row);
+            return (
+              <Fragment key={rowKey(row)}>
+                <tr className="transition-colors hover:bg-[#f2f7f8]">
+                  {columns.map((column) => (
+                    <td
+                      key={column.key}
+                      className={`px-2.5 py-2 align-top text-[11px] leading-4 text-[#354e61] ${column.className ?? ''}`}
+                    >
+                      {column.render(row)}
+                    </td>
+                  ))}
+                </tr>
+                {details != null && (
+                  <tr className="bg-cyan-50/40">
+                    <td colSpan={columns.length} className="px-2.5 py-3 text-xs text-[#354e61]">
+                      {details}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>

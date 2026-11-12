@@ -115,13 +115,14 @@ impl ReadView {
                 validate_query(query, &["generation", "target"])?;
                 let generation = parse_generation(query)?.unwrap_or(self.meta.config_generation);
                 let rules = if generation == self.meta.config_generation {
-                    Some(&self.rules)
+                    Some(self.rules.rule_labels())
                 } else {
-                    self.historical_rules.get(&generation)
+                    self.historical_rules
+                        .get(&generation)
+                        .map(|rules| rules.rule_labels())
                 };
                 let items = if let Some(rules) = rules {
                     rules
-                        .rule_labels()
                         .iter()
                         .enumerate()
                         .map(|(index, text)| {

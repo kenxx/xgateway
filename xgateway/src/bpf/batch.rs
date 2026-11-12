@@ -117,3 +117,64 @@ pub(super) fn scan_budget<V: aya::Pod + Default>(
         .take(budget)
         .collect()
 }
+
+/// Independent bucket scans accumulate generation identities, not full rows.
+/// A configuration switch restarts the round; partial rounds never prove absence.
+#[derive(Default)]
+pub(super) struct GenerationScan {
+    generation: Option<u32>,
+    flow: BatchCursor<xgateway_common::FlowEntry>,
+    sessions: BatchCursor<xgateway_common::FlowEntry>,
+    flow_done: bool,
+    session_done: bool,
+    seen: std::collections::BTreeSet<u32>,
+    unknown: bool,
+}
+impl GenerationScan {
+    pub(super) fn progress(
+        &mut self,
+        generation: u32,
+        flow: &MapData,
+        sessions: &MapData,
+    ) -> Result<(std::collections::BTreeSet<u32>, bool)> {
+        if self.generation != Some(generation) || (self.flow_done && self.session_done) {
+            *self = Self {
+                generation: Some(generation),
+                ..Self::default()
+            };
+        }
+        let start = std::time::Instant::now();
+        for (cursor, map, done) in [
+            (&mut self.flow, flow, &mut self.flow_done),
+            (&mut self.sessions, sessions, &mut self.session_done),
+        ] {
+            if *done {
+                continue;
+            }
+            for _ in 0..2048 {
+                if start.elapsed() > std::time::Duration::from_millis(20) {
+                    break;
+                }
+                match cursor.next(map) {
+                    Some(Ok((_, entry))) if entry.cookie != 0 => {
+                        self.unknown |= entry.generation == 0;
+                        self.seen.insert(entry.generation);
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => {
+                        self.generation = None;
+                        return Err(error);
+                    }
+                    None => {
+                        *done = true;
+                        break;
+                    }
+                }
+            }
+        }
+        Ok((
+            self.seen.clone(),
+            self.flow_done && self.session_done && !self.unknown,
+        ))
+    }
+}
