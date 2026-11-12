@@ -1,12 +1,14 @@
 //! Owned UDP payloads return their capacity when sent, dropped or cancelled.
 use std::{
     ops::Deref,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 const SIZES: [usize; 4] = [256, 2048, 16_384, 65_535];
 const MAX_RETAINED_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PER_CLASS: usize = 128;
+static EXTRA_QUEUE: LazyLock<Arc<tokio::sync::Semaphore>> =
+    LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2 * 1024 * 1024)));
 static POOL: LazyLock<Mutex<Pool>> = LazyLock::new(Mutex::default);
 
 #[derive(Default)]
@@ -38,15 +40,31 @@ impl Pool {
 #[derive(Debug)]
 pub struct PacketBuffer {
     data: Vec<u8>,
+    extra_queue: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 impl PacketBuffer {
+    /// Only queue entries beyond the original 128-packet allowance consume
+    /// this process-wide byte budget. Capacity includes retained allocation.
+    pub(in crate::proxy) fn reserve_extra_queue(&mut self) -> bool {
+        self.reserve_queue_from(EXTRA_QUEUE.clone())
+    }
+    fn reserve_queue_from(&mut self, budget: Arc<tokio::sync::Semaphore>) -> bool {
+        let Ok(bytes) = u32::try_from(self.data.capacity().saturating_add(64)) else {
+            return false;
+        };
+        self.extra_queue = budget.try_acquire_many_owned(bytes).ok();
+        self.extra_queue.is_some()
+    }
     pub fn copy_from_slice(bytes: &[u8]) -> Self {
         let class = SIZES.iter().position(|&size| bytes.len() <= size);
         let mut data = class
             .and_then(|class| POOL.lock().unwrap().take(class))
             .unwrap_or_else(|| Vec::with_capacity(class.map_or(bytes.len(), |i| SIZES[i])));
         data.extend_from_slice(bytes);
-        Self { data }
+        Self {
+            data,
+            extra_queue: None,
+        }
     }
 }
 impl Deref for PacketBuffer {
@@ -62,7 +80,10 @@ impl AsRef<[u8]> for PacketBuffer {
 }
 impl From<Vec<u8>> for PacketBuffer {
     fn from(data: Vec<u8>) -> Self {
-        Self { data }
+        Self {
+            data,
+            extra_queue: None,
+        }
     }
 }
 impl Drop for PacketBuffer {
@@ -74,6 +95,25 @@ impl Drop for PacketBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_queue_capacity_is_bounded_and_returns_on_cancellation() {
+        let budget = Arc::new(tokio::sync::Semaphore::new(1024));
+        let mut packets: Vec<_> = (0..3)
+            .map(|_| PacketBuffer::copy_from_slice(&[0; 64]))
+            .collect();
+        for packet in &mut packets {
+            assert!(packet.reserve_queue_from(budget.clone()));
+        }
+        assert_eq!(budget.available_permits(), 64);
+        let mut excess = PacketBuffer::copy_from_slice(&[0; 64]);
+        assert!(!excess.reserve_queue_from(budget.clone()));
+        drop(packets);
+        assert_eq!(budget.available_permits(), 1024);
+        assert!(excess.reserve_queue_from(budget.clone()));
+        drop(excess);
+        assert_eq!(budget.available_permits(), 1024);
+    }
 
     #[test]
     fn payload_capacity_and_reuse_preserve_empty_small_and_large_datagrams() {

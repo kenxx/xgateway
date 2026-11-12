@@ -487,7 +487,7 @@ fn dispatch_udp_managed(
     };
     let handle = owner.as_ref().map(|owner| owner.handle());
     let traffic = Traffic::selected(group, selected.node.name());
-    let (sender, receiver) = mpsc::channel(128);
+    let (sender, receiver) = mpsc::channel(512);
     udp_diagnostics::enqueue(&sender, packet.packet);
     let last_client = Arc::new(Mutex::new(Instant::now()));
     let actor_activity = last_client.clone();
