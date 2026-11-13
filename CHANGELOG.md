@@ -1,5 +1,17 @@
 # xgateway
 
+## 0.1.2
+
+### Patch Changes
+
+- bc6e580: 共享不可变规则和 Geosite 分类内容，提前结束无变化的规则集更新；历史归属不再保留完整规则库和编译索引。按存活对象去重计算配置额度，为候选编译预留限额，支持配置预算、准备并发、回收宽限期和失败退避。自动刷新仅更新到期规则集，分批扫描内核引用并保留旧连接定义；后台审计详情在对应记录下展开并直接显示错误。
+- b71e192: Fix event-stream reconnection cursors, provider refresh scheduling, traffic-counter retirement after capacity-triggered commits, and lifecycle collection beyond management sampling limits.
+  
+  Reduce repeated rule parsing, provider and group copies, DNS eviction scans, and event subscriber database polling. Preserve traffic reports during rolling refreshes, share mutation lifecycle handling across management pages, and run backend contract checks when the shared schema changes.
+- 04632e6: Make xgatewayd --check validate only the local YAML syntax, schema and static configuration constraints, without network access or reading provider, cache or token files. Full dependency validation remains part of startup and reload.
+- d463c0d: 统一域名规则与 DNS/API 的 IDNA 规范化，提前校验节点/组名及 DNS 容量，拒绝超出保留期的流量历史查询；修复初次配置失败后的重试、流量挂载健康报告和后台慢查询刷新。补齐请求体超时契约与共享契约 CI 检查，精简旧测试接口、历史文档及发行包内容。
+- 0fc2b33: 优化代理转发与流量统计热路径，复用 UDP 载荷和 SS 节点配置，修复 SS2022 UDP 密码缓存键，改善 TCP 下载与短连接性能，并为 UDP 突发缓冲设置共享内存预算。新增丢包诊断及可复现的 benchmark；远端 shadowsocks-rust 服务的缓存缺陷需在对应服务端同步修复。
+
 ## 0.1.1
 
 ### Patch Changes
