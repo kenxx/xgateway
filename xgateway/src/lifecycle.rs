@@ -153,6 +153,20 @@ impl GroupRegistry {
             .collect()
     }
 
+    /// Borrow one active allocation without constructing the compiler's map.
+    pub fn active_target(&self, name: &str) -> Option<Target> {
+        self.entries
+            .get(name)
+            .filter(|entry| entry.status == GroupStatus::Active)
+            .map(|entry| entry.target)
+    }
+
+    pub fn has_draining(&self) -> bool {
+        self.entries
+            .values()
+            .any(|entry| matches!(entry.status, GroupStatus::Draining { .. }))
+    }
+
     /// Includes draining groups so the caller can retain their listeners and
     /// `GROUP_PORT` map entries. Entries are returned in numeric ID order.
     pub fn all_entries(&self) -> Vec<GroupEntry> {
@@ -303,6 +317,9 @@ mod tests {
         let first = Registry::from_names(&names(&["proxy"]), now).unwrap();
         let removed = first.prepare(&[], now).unwrap();
         assert!(removed.target_map().is_empty());
+        assert_eq!(removed.active_target("proxy"), None);
+        assert_eq!(first.active_target("proxy"), Some(2));
+        assert_eq!(first.active_target("missing"), None);
         assert_eq!(removed.removed.len(), 1);
         let mut restored = removed
             .prepare(&names(&["proxy"]), now + maximum())

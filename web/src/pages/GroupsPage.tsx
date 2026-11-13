@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Activity, Check, ChevronRight, Layers3, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Group, Query } from '../api/types';
+import type { Mutation } from '../api/client';
 import {
   Badge,
   Button,
@@ -15,6 +16,8 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import { useServiceMutation } from '../hooks/useServiceMutation';
+import { MutationStatus } from './ServiceUi';
 import { useCollection } from '../hooks/useQuery';
 import HealthcheckResults from './HealthcheckResults';
 import { trafficTime, type HealthcheckResult } from './trafficUtils';
@@ -39,7 +42,8 @@ function memberLabel(member: string): string {
 }
 
 export default function GroupsPage() {
-  const { connection, execute } = useGateway();
+  const { connection } = useGateway();
+  const mutation = useServiceMutation();
   const [status, setStatus] = useState('active');
   const [type, setType] = useState('');
   const [name, setName] = useState('');
@@ -52,7 +56,7 @@ export default function GroupsPage() {
     eventFamilies: ['selection', 'config', 'health', 'node'],
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<string | null>(null);
+  const busy = mutation.busyKey;
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState('');
   const [checks, setChecks] = useState<HealthcheckResult | null>(null);
@@ -64,28 +68,42 @@ export default function GroupsPage() {
     if (!data || busy || !isAdmin || data.meta.updating || group.status !== 'active') return;
     if (group.config_generation !== data.meta.config_generation) return;
     if (action !== 'check' && group.selection_revision == null) return;
-    setBusy(`${group.name}:${action}`);
     setError(null);
     setNotice('');
-    try {
-      const path = `/groups/${encodeURIComponent(group.name)}`;
+    const path = `/groups/${encodeURIComponent(group.name)}`;
+    const member = drafts[`${group.config_generation}:${group.name}`] ?? group.selected ?? group.default;
+    if (action === 'select' && (!member || !group.members.includes(member))) {
+      setError(new Error('请选择当前策略组中的有效成员。'));
+      return;
+    }
+    let request: Mutation;
+    if (action === 'check') {
+      request = {
+        method: 'POST', path: `${path}/healthcheck`,
+        body: { expected_generation: data.meta.config_generation },
+      };
+    } else if (action === 'reset') {
+      request = {
+        method: 'DELETE', path: `${path}/selection`,
+        query: {
+          expected_generation: data.meta.config_generation,
+          expected_selection_revision: group.selection_revision,
+        },
+      };
+    } else {
+      request = {
+        method: 'PUT', path: `${path}/selection`,
+        body: {
+          member, expected_generation: data.meta.config_generation,
+          expected_selection_revision: group.selection_revision,
+        },
+      };
+    }
+    await mutation.run<HealthcheckResult>(request, (operation) => {
       if (action === 'check') {
-        const operation = await execute<HealthcheckResult>({
-          method: 'POST',
-          path: `${path}/healthcheck`,
-          body: { expected_generation: data.meta.config_generation },
-        });
         setChecks(operation.result);
         setCheckedGroup(group.name);
       } else if (action === 'reset') {
-        await execute({
-          method: 'DELETE',
-          path: `${path}/selection`,
-          query: {
-            expected_generation: data.meta.config_generation,
-            expected_selection_revision: group.selection_revision,
-          },
-        });
         setNotice(`已恢复「${group.name}」的配置默认选择。`);
         setDrafts((current) => {
           const next = { ...current };
@@ -93,27 +111,10 @@ export default function GroupsPage() {
           return next;
         });
       } else {
-        const member =
-          drafts[`${group.config_generation}:${group.name}`] ?? group.selected ?? group.default;
-        if (!member || !group.members.includes(member))
-          throw new Error('请选择当前策略组中的有效成员。');
-        await execute({
-          method: 'PUT',
-          path: `${path}/selection`,
-          body: {
-            member,
-            expected_generation: data.meta.config_generation,
-            expected_selection_revision: group.selection_revision,
-          },
-        });
         setNotice(`「${group.name}」已选择「${member}」，新连接将使用该选择。`);
       }
-      await collection.refresh();
-    } catch (reason) {
-      setError(reason);
-    } finally {
-      setBusy(null);
-    }
+      collection.refresh();
+    }, `${group.name}:${action}`);
   }
 
   return (
@@ -192,6 +193,7 @@ export default function GroupsPage() {
           }}
         />
       )}
+      <MutationStatus mutation={mutation} showSuccess={false} />
       {collection.error != null && (
         <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
       )}

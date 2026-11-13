@@ -1,0 +1,3680 @@
+{
+  "metadata": {
+    "arguments": {
+      "output": "/workspace/xgateway/target/engineering-review-bench/gateway-general",
+      "baseline_binaries": "/workspace/xgateway/target/engineering-review-bench/baseline",
+      "candidate_binaries": "/workspace/xgateway/target/engineering-review-bench/candidate",
+      "baseline_ref": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "candidate_ref": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "rounds": 3,
+      "seconds": 5,
+      "steady_seconds": 60,
+      "image": "xgateway-review-bench:20261112",
+      "ss_server": "/workspace/xgateway/target/engineering-review-bench/ss-fixed/ssserver",
+      "ss_single_threaded_implicit": true,
+      "gateway_cpus": "0,1",
+      "client_cpus": "2",
+      "server_cpus": "3",
+      "diagnostics": false,
+      "no_latency": false,
+      "latency_count": 500,
+      "latency_repeats": 3,
+      "cases": null,
+      "without_flowtable": true,
+      "modes": [
+        "direct",
+        "aes128",
+        "aes256",
+        "chacha20"
+      ]
+    },
+    "variants": {
+      "main": {
+        "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+        "files": {
+          "xgatewayd": {
+            "path": "target/engineering-review-bench/baseline/xgatewayd",
+            "sha256": "30f3958744163145c21a8cca30c585bfb401568d1994a1bd7230233e683bd817"
+          },
+          "xgateway-ebpf": {
+            "path": "target/engineering-review-bench/baseline/xgateway-ebpf",
+            "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+          }
+        }
+      },
+      "candidate": {
+        "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+        "files": {
+          "xgatewayd": {
+            "path": "target/engineering-review-bench/candidate/xgatewayd",
+            "sha256": "c925d02b31c88d246775a309bf0c6cef4eacd5fff1c1ce072a1094caa5533606"
+          },
+          "xgateway-ebpf": {
+            "path": "target/engineering-review-bench/candidate/xgateway-ebpf",
+            "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+          }
+        }
+      }
+    },
+    "peer": {
+      "path": "target/engineering-review-bench/ss-fixed/ssserver",
+      "sha256": "84937c5b9da71cf749c93be0ba0d6c6dbbaf79e657f3dc49c2bc711813c9d2e6"
+    }
+  },
+  "validation": {
+    "resource_windows": 204,
+    "business_samples": 148,
+    "echo_trials": 72,
+    "database_checks": 28,
+    "identical_image_kernel_peer_harness": true,
+    "identical_cpu_memory_limits_affinity_offloads": true,
+    "identical_workload_parameters": true,
+    "echo_validation": "passed",
+    "all_echo_requests_succeeded": true,
+    "echo_successes": 72000,
+    "echo_failures": 0,
+    "echo_skipped": 0,
+    "echo_setup_error_trials": 0
+  },
+  "summary": [
+    {
+      "case": "aes128/idle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 2.2541026843728673,
+        "gateway_cpu_percent": 0.6880025774918263,
+        "gateway_rss_mib": 18.87109375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.7531417099623532,
+        "gateway_cpu_percent": 0.393396525643625,
+        "gateway_rss_mib": 19.244140625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": -42.82048665024097,
+      "paired_rounds": []
+    },
+    {
+      "case": "aes128/settle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.7492844916008925,
+        "gateway_cpu_percent": 0.6921917463193528,
+        "gateway_rss_mib": 24.71484375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 2.513335565092584,
+        "gateway_cpu_percent": 0.5894226593085686,
+        "gateway_rss_mib": 24.712890625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": -14.846910203313824,
+      "paired_rounds": []
+    },
+    {
+      "case": "aes128/steady-down-20mbps",
+      "main": {
+        "mbps": 20.02744644661635,
+        "test_cpu_percent": 4.556634084810563,
+        "gateway_cpu_percent": 1.648221819324008,
+        "gateway_rss_mib": 20.59765625,
+        "gateway_write_kib_s": 6.5928872772960325,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 1,
+        "test_cpu_percent_per_gbps": 227.51947418540766,
+        "gateway_cpu_seconds_per_gbit": 0.8238547759530432,
+        "n": 1,
+        "mbps_range": [
+          20.02744644661635,
+          20.02744644661635
+        ]
+      },
+      "candidate": {
+        "mbps": 20.02744978446545,
+        "test_cpu_percent": 4.83149926303131,
+        "gateway_cpu_percent": 1.6979128582489893,
+        "gateway_rss_mib": 21.046875,
+        "gateway_write_kib_s": 6.258972889231568,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 1,
+        "test_cpu_percent_per_gbps": 241.24385855551736,
+        "gateway_cpu_seconds_per_gbit": 0.8488200721940445,
+        "n": 1,
+        "mbps_range": [
+          20.02744978446545,
+          20.02744978446545
+        ]
+      },
+      "mbps_change_percent": 1.6666373858775785e-05,
+      "gateway_cpu_percent_change_percent": 3.0148271514425895,
+      "gateway_cpu_seconds_per_gbit_change_percent": 3.0303030303030276,
+      "test_cpu_percent_per_gbps_change_percent": 6.032180066892012,
+      "paired_rounds": []
+    },
+    {
+      "case": "aes128/tcp-down-1",
+      "main": {
+        "mbps": 3501.7857228978414,
+        "test_cpu_percent": 201.87707087153154,
+        "gateway_cpu_percent": 80.41880189765908,
+        "gateway_rss_mib": 20.2578125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 11,
+        "test_cpu_percent_per_gbps": 57.6497498266318,
+        "gateway_cpu_seconds_per_gbit": 0.2544146269612524,
+        "n": 3,
+        "mbps_range": [
+          1719.58588296656,
+          3678.1664419529875
+        ]
+      },
+      "candidate": {
+        "mbps": 3601.090807439854,
+        "test_cpu_percent": 198.36822700701842,
+        "gateway_cpu_percent": 79.08169232884504,
+        "gateway_rss_mib": 20.484375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 9,
+        "test_cpu_percent_per_gbps": 57.751577456517374,
+        "gateway_cpu_seconds_per_gbit": 0.24429258047477628,
+        "n": 3,
+        "mbps_range": [
+          2147.453401657693,
+          3642.34345702918
+        ]
+      },
+      "mbps_change_percent": 2.835841265005623,
+      "gateway_cpu_percent_change_percent": -1.6626827772386443,
+      "gateway_cpu_seconds_per_gbit_change_percent": -3.978563106757893,
+      "test_cpu_percent_per_gbps_change_percent": 0.17663152085098943,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 3678.1664419529875,
+            "test_cpu_percent": 205.52741983660522,
+            "gateway_cpu_percent": 88.47520123140053,
+            "gateway_rss_mib": 20.2109375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 10,
+            "test_cpu_percent_per_gbps": 55.87768337298972,
+            "gateway_cpu_seconds_per_gbit": 0.2544146269612524
+          },
+          "candidate": {
+            "mbps": 2147.453401657693,
+            "test_cpu_percent": 180.41467779931264,
+            "gateway_cpu_percent": 71.32044977939186,
+            "gateway_rss_mib": 20.57421875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 15,
+            "test_cpu_percent_per_gbps": 84.0133144030247,
+            "gateway_cpu_seconds_per_gbit": 0.34172864100868355
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1719.58588296656,
+            "test_cpu_percent": 170.1499604054675,
+            "gateway_cpu_percent": 68.22479386029659,
+            "gateway_rss_mib": 20.3828125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 25,
+            "test_cpu_percent_per_gbps": 98.94821892346063,
+            "gateway_cpu_seconds_per_gbit": 0.4151972328744284
+          },
+          "candidate": {
+            "mbps": 3601.090807439854,
+            "test_cpu_percent": 198.36822700701842,
+            "gateway_cpu_percent": 79.08169232884504,
+            "gateway_rss_mib": 20.3125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 9,
+            "test_cpu_percent_per_gbps": 55.08559423083407,
+            "gateway_cpu_seconds_per_gbit": 0.22710497549354075
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 3501.7857228978414,
+            "test_cpu_percent": 201.87707087153154,
+            "gateway_cpu_percent": 80.41880189765908,
+            "gateway_rss_mib": 20.2578125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 11,
+            "test_cpu_percent_per_gbps": 57.6497498266318,
+            "gateway_cpu_seconds_per_gbit": 0.23582055602669216
+          },
+          "candidate": {
+            "mbps": 3642.34345702918,
+            "test_cpu_percent": 210.35108028185996,
+            "gateway_cpu_percent": 86.5641184960113,
+            "gateway_rss_mib": 20.484375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 7,
+            "test_cpu_percent_per_gbps": 57.751577456517374,
+            "gateway_cpu_seconds_per_gbit": 0.24429258047477628
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes128/tcp-down-20mbps",
+      "main": {
+        "mbps": 20.336147471644182,
+        "test_cpu_percent": 4.590917327887058,
+        "gateway_cpu_percent": 1.9737476635269817,
+        "gateway_rss_mib": 20.7421875,
+        "gateway_write_kib_s": 13.421484111983284,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 225.81223877929384,
+        "gateway_cpu_seconds_per_gbit": 0.9831693983569728,
+        "n": 3,
+        "mbps_range": [
+          20.33068425655248,
+          20.338058663951507
+        ]
+      },
+      "candidate": {
+        "mbps": 20.338034263488172,
+        "test_cpu_percent": 4.315337012941091,
+        "gateway_cpu_percent": 1.5749647363378372,
+        "gateway_rss_mib": 20.96484375,
+        "gateway_write_kib_s": 12.928507618401305,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 212.18292548481423,
+        "gateway_cpu_seconds_per_gbit": 0.7865355186855677,
+        "n": 3,
+        "mbps_range": [
+          20.33781466195279,
+          20.338062730701093
+        ]
+      },
+      "mbps_change_percent": 0.00927802007051337,
+      "gateway_cpu_percent_change_percent": -20.20435208402176,
+      "gateway_cpu_seconds_per_gbit_change_percent": -20.000000000001073,
+      "test_cpu_percent_per_gbps_change_percent": -6.035684056877333,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 20.33068425655248,
+            "test_cpu_percent": 4.590917327887058,
+            "gateway_cpu_percent": 1.9737476635269817,
+            "gateway_rss_mib": 20.62890625,
+            "gateway_write_kib_s": 13.421484111983284,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 225.81223877929384,
+            "gateway_cpu_seconds_per_gbit": 0.9831693983569728
+          },
+          "candidate": {
+            "mbps": 20.338062730701093,
+            "test_cpu_percent": 4.767300134539403,
+            "gateway_cpu_percent": 1.5749647363378372,
+            "gateway_rss_mib": 20.96484375,
+            "gateway_write_kib_s": 13.387200258871603,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 234.40286312732133,
+            "gateway_cpu_seconds_per_gbit": 0.7865355186855677
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 20.336147471644182,
+            "test_cpu_percent": 9.690030165899296,
+            "gateway_cpu_percent": 3.7072353013256363,
+            "gateway_rss_mib": 20.875,
+            "gateway_write_kib_s": 13.268000025797175,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 476.4929138820734,
+            "gateway_cpu_seconds_per_gbit": 1.8680218568781994
+          },
+          "candidate": {
+            "mbps": 20.338034263488172,
+            "test_cpu_percent": 3.798756775999171,
+            "gateway_cpu_percent": 1.521000896282508,
+            "gateway_rss_mib": 20.75,
+            "gateway_write_kib_s": 12.928507618401305,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 186.78092124266325,
+            "gateway_cpu_seconds_per_gbit": 0.7865355186855677
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 20.338058663951507,
+            "test_cpu_percent": 4.0333518360067995,
+            "gateway_cpu_percent": 1.779044932884791,
+            "gateway_rss_mib": 20.7421875,
+            "gateway_write_kib_s": 13.441672826240664,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 198.31547851495648,
+            "gateway_cpu_seconds_per_gbit": 0.8848524585212615
+          },
+          "candidate": {
+            "mbps": 20.33781466195279,
+            "test_cpu_percent": 4.315337012941091,
+            "gateway_cpu_percent": 1.7107456972157022,
+            "gateway_rss_mib": 21.00390625,
+            "gateway_write_kib_s": 12.925634156740882,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 212.18292548481423,
+            "gateway_cpu_seconds_per_gbit": 0.8848524585212615
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes128/tcp-up-1",
+      "main": {
+        "mbps": 1007.8480012519261,
+        "test_cpu_percent": 169.10827772285054,
+        "gateway_cpu_percent": 62.114162847552656,
+        "gateway_rss_mib": 20.0234375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 910,
+        "test_cpu_percent_per_gbps": 167.79145021152797,
+        "gateway_cpu_seconds_per_gbit": 0.6435235275791246,
+        "n": 3,
+        "mbps_range": [
+          899.623107331843,
+          1171.7555582815287
+        ]
+      },
+      "candidate": {
+        "mbps": 1025.037749727219,
+        "test_cpu_percent": 185.09969836984638,
+        "gateway_cpu_percent": 65.74103000745588,
+        "gateway_rss_mib": 20.36328125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 698,
+        "test_cpu_percent_per_gbps": 172.43449330104693,
+        "gateway_cpu_seconds_per_gbit": 0.6477714841769946,
+        "n": 3,
+        "mbps_range": [
+          989.428025792572,
+          1085.55299992584
+        ]
+      },
+      "mbps_change_percent": 1.7055893799402533,
+      "gateway_cpu_percent_change_percent": 5.839034116590569,
+      "gateway_cpu_seconds_per_gbit_change_percent": 0.6601089806071991,
+      "test_cpu_percent_per_gbps_change_percent": 2.7671511770508195,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 1007.8480012519261,
+            "test_cpu_percent": 169.10827772285054,
+            "gateway_cpu_percent": 62.114162847552656,
+            "gateway_rss_mib": 19.9765625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 910,
+            "test_cpu_percent_per_gbps": 167.79145021152797,
+            "gateway_cpu_seconds_per_gbit": 0.6435235275791246
+          },
+          "candidate": {
+            "mbps": 989.428025792572,
+            "test_cpu_percent": 160.07332706620815,
+            "gateway_cpu_percent": 59.28363949780976,
+            "gateway_rss_mib": 20.44921875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 630,
+            "test_cpu_percent_per_gbps": 161.7837001716046,
+            "gateway_cpu_seconds_per_gbit": 0.6255240172572427
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 899.623107331843,
+            "test_cpu_percent": 162.93354283312388,
+            "gateway_cpu_percent": 59.26643105158358,
+            "gateway_rss_mib": 20.2734375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1038,
+            "test_cpu_percent_per_gbps": 181.11311448675667,
+            "gateway_cpu_seconds_per_gbit": 0.672067159204959
+          },
+          "candidate": {
+            "mbps": 1025.037749727219,
+            "test_cpu_percent": 185.09969836984638,
+            "gateway_cpu_percent": 65.74103000745588,
+            "gateway_rss_mib": 20.19921875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 698,
+            "test_cpu_percent_per_gbps": 180.57842105727786,
+            "gateway_cpu_seconds_per_gbit": 0.6477714841769946
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1171.7555582815287,
+            "test_cpu_percent": 195.33103680704087,
+            "gateway_cpu_percent": 71.33320665542541,
+            "gateway_rss_mib": 20.0234375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 784,
+            "test_cpu_percent_per_gbps": 166.69947535261463,
+            "gateway_cpu_seconds_per_gbit": 0.634882335284614
+          },
+          "candidate": {
+            "mbps": 1085.55299992584,
+            "test_cpu_percent": 187.18678149364365,
+            "gateway_cpu_percent": 69.39134227182419,
+            "gateway_rss_mib": 20.36328125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 893,
+            "test_cpu_percent_per_gbps": 172.43449330104693,
+            "gateway_cpu_seconds_per_gbit": 0.6484473900099957
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes128/tcp-up-8",
+      "main": {
+        "mbps": 1302.1990975624183,
+        "test_cpu_percent": 223.9592839833182,
+        "gateway_cpu_percent": 131.84957742504656,
+        "gateway_rss_mib": 20.5234375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 645,
+        "test_cpu_percent_per_gbps": 145.60093178592481,
+        "gateway_cpu_seconds_per_gbit": 1.060823596322119,
+        "n": 3,
+        "mbps_range": [
+          1187.8124186887137,
+          1538.1720517599615
+        ]
+      },
+      "candidate": {
+        "mbps": 1375.6676049705472,
+        "test_cpu_percent": 203.07055268670604,
+        "gateway_cpu_percent": 121.88539650581896,
+        "gateway_rss_mib": 20.73828125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 2415,
+        "test_cpu_percent_per_gbps": 162.93961401409197,
+        "gateway_cpu_seconds_per_gbit": 0.8827309118354274,
+        "n": 3,
+        "mbps_range": [
+          1127.0176829770744,
+          1463.0020771934774
+        ]
+      },
+      "mbps_change_percent": 5.64187976674646,
+      "gateway_cpu_percent_change_percent": -7.55723386742897,
+      "gateway_cpu_seconds_per_gbit_change_percent": -16.788152630101738,
+      "test_cpu_percent_per_gbps_change_percent": 11.90835938719128,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 1302.1990975624183,
+            "test_cpu_percent": 187.30253549696718,
+            "gateway_cpu_percent": 131.84957742504656,
+            "gateway_rss_mib": 20.48046875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 645,
+            "test_cpu_percent_per_gbps": 143.83555928396672,
+            "gateway_cpu_seconds_per_gbit": 1.060823596322119
+          },
+          "candidate": {
+            "mbps": 1127.0176829770744,
+            "test_cpu_percent": 198.68914259299234,
+            "gateway_cpu_percent": 76.19727133352646,
+            "gateway_rss_mib": 20.84765625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1870,
+            "test_cpu_percent_per_gbps": 176.29638433724028,
+            "gateway_cpu_seconds_per_gbit": 0.709957546657986
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1187.8124186887137,
+            "test_cpu_percent": 246.95140937248092,
+            "gateway_cpu_percent": 187.29367293269715,
+            "gateway_rss_mib": 20.62890625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 638,
+            "test_cpu_percent_per_gbps": 207.9043841325578,
+            "gateway_cpu_seconds_per_gbit": 1.6211462671333943
+          },
+          "candidate": {
+            "mbps": 1463.0020771934774,
+            "test_cpu_percent": 238.38099375971998,
+            "gateway_cpu_percent": 126.27704043621742,
+            "gateway_rss_mib": 20.62109375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 2907,
+            "test_cpu_percent_per_gbps": 162.93961401409197,
+            "gateway_cpu_seconds_per_gbit": 0.8827309118354274
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1538.1720517599615,
+            "test_cpu_percent": 223.9592839833182,
+            "gateway_cpu_percent": 94.2423281685675,
+            "gateway_rss_mib": 20.5234375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 3094,
+            "test_cpu_percent_per_gbps": 145.60093178592481,
+            "gateway_cpu_seconds_per_gbit": 0.6284000356552121
+          },
+          "candidate": {
+            "mbps": 1375.6676049705472,
+            "test_cpu_percent": 203.07055268670604,
+            "gateway_cpu_percent": 121.88539650581896,
+            "gateway_rss_mib": 20.73828125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 2415,
+            "test_cpu_percent_per_gbps": 147.61600255248706,
+            "gateway_cpu_seconds_per_gbit": 0.9195007453962476
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes128/udp-up-1200",
+      "main": {
+        "mbps": 97.95052162844829,
+        "test_cpu_percent": 69.68184285543748,
+        "gateway_cpu_percent": 22.702594383529505,
+        "gateway_rss_mib": 21.9296875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 1.1923047384993473,
+        "jitter_ms": 0.06877236077783594,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 711.3983845819502,
+        "gateway_cpu_seconds_per_gbit": 2.327724125423444,
+        "n": 3,
+        "mbps_range": [
+          96.16549064572378,
+          98.34370512206797
+        ]
+      },
+      "candidate": {
+        "mbps": 98.1805799951901,
+        "test_cpu_percent": 68.25137720718516,
+        "gateway_cpu_percent": 21.034995714863367,
+        "gateway_rss_mib": 22.0,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 1.0425466554028109,
+        "jitter_ms": 0.021422442914279565,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 692.6275135923446,
+        "gateway_cpu_seconds_per_gbit": 2.243359655419956,
+        "n": 3,
+        "mbps_range": [
+          92.46742821197353,
+          98.53980078440176
+        ]
+      },
+      "mbps_change_percent": 0.23487201795053814,
+      "gateway_cpu_percent_change_percent": -7.345410134605423,
+      "gateway_cpu_seconds_per_gbit_change_percent": -3.624332844346023,
+      "test_cpu_percent_per_gbps_change_percent": -2.6385878006507046,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 97.95052162844829,
+            "test_cpu_percent": 69.68184285543748,
+            "gateway_cpu_percent": 22.702594383529505,
+            "gateway_rss_mib": 21.921875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.1923047384993473,
+            "jitter_ms": 0.040835904716711044,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 711.3983845819502,
+            "gateway_cpu_seconds_per_gbit": 2.327724125423444
+          },
+          "candidate": {
+            "mbps": 92.46742821197353,
+            "test_cpu_percent": 81.40682263128093,
+            "gateway_cpu_percent": 24.88520715428903,
+            "gateway_rss_mib": 22.7265625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 6.7467936410413945,
+            "jitter_ms": 0.07445773812983775,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 880.3837654559061,
+            "gateway_cpu_seconds_per_gbit": 2.7451787797680347
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 98.34370512206797,
+            "test_cpu_percent": 68.72428174584039,
+            "gateway_cpu_percent": 21.580705545536038,
+            "gateway_rss_mib": 21.9296875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.7718449398076148,
+            "jitter_ms": 0.06877236077783594,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 698.817292479851,
+            "gateway_cpu_seconds_per_gbit": 2.237282560321974
+          },
+          "candidate": {
+            "mbps": 98.53980078440176,
+            "test_cpu_percent": 68.25137720718516,
+            "gateway_cpu_percent": 20.791053485696526,
+            "gateway_rss_mib": 21.984375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.6124721603563474,
+            "jitter_ms": 0.021422442914279565,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 692.6275135923446,
+            "gateway_cpu_seconds_per_gbit": 2.2135290897968374
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 96.16549064572378,
+            "test_cpu_percent": 76.89757434914452,
+            "gateway_cpu_percent": 23.507059227779976,
+            "gateway_rss_mib": 22.76171875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 3.045139488892729,
+            "jitter_ms": 0.0717939463305711,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 799.6379349057473,
+            "gateway_cpu_seconds_per_gbit": 2.4960228660448456
+          },
+          "candidate": {
+            "mbps": 98.1805799951901,
+            "test_cpu_percent": 67.68188005455237,
+            "gateway_cpu_percent": 21.034995714863367,
+            "gateway_rss_mib": 22.0,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.0425466554028109,
+            "jitter_ms": 0.016952538862460915,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 689.3611756812612,
+            "gateway_cpu_seconds_per_gbit": 2.243359655419956
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes128/udp-up-64",
+      "main": {
+        "mbps": 9.784794897885972,
+        "test_cpu_percent": 85.74990137345218,
+        "gateway_cpu_percent": 25.78179583385309,
+        "gateway_rss_mib": 22.05859375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 1.2636062955036504,
+        "jitter_ms": 0.017320164886847365,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 8763.58700088631,
+        "gateway_cpu_seconds_per_gbit": 26.737655953455096,
+        "n": 3,
+        "mbps_range": [
+          9.74040830250124,
+          9.912272993323635
+        ]
+      },
+      "candidate": {
+        "mbps": 9.019061537637839,
+        "test_cpu_percent": 85.39793521767353,
+        "gateway_cpu_percent": 25.140598333321645,
+        "gateway_rss_mib": 22.2109375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 9.03477512902433,
+        "jitter_ms": 0.012765307833561503,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 8656.180917648671,
+        "gateway_cpu_seconds_per_gbit": 27.043370706831933,
+        "n": 3,
+        "mbps_range": [
+          8.83407280388551,
+          9.865544173592744
+        ]
+      },
+      "mbps_change_percent": -7.825747685458085,
+      "gateway_cpu_percent_change_percent": -2.487016438511669,
+      "gateway_cpu_seconds_per_gbit_change_percent": 1.143386517909506,
+      "test_cpu_percent_per_gbps_change_percent": -1.2255949901196384,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 9.912272993323635,
+            "test_cpu_percent": 79.22865817374816,
+            "gateway_cpu_percent": 24.91661628208314,
+            "gateway_rss_mib": 22.05859375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.01740768805423007,
+            "jitter_ms": 0.017320164886847365,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 7992.98589002868,
+            "gateway_cpu_seconds_per_gbit": 26.20409203101161
+          },
+          "candidate": {
+            "mbps": 9.019061537637839,
+            "test_cpu_percent": 77.44423399392319,
+            "gateway_cpu_percent": 23.0628860957767,
+            "gateway_rss_mib": 22.74609375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 9.03477512902433,
+            "jitter_ms": 0.020886139366333573,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8586.72863808915,
+            "gateway_cpu_seconds_per_gbit": 27.043370706831933
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 9.784794897885972,
+            "test_cpu_percent": 85.74990137345218,
+            "gateway_cpu_percent": 25.78179583385309,
+            "gateway_rss_mib": 22.0234375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.2636062955036504,
+            "jitter_ms": 0.0172037235292678,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8763.58700088631,
+            "gateway_cpu_seconds_per_gbit": 26.737655953455096
+          },
+          "candidate": {
+            "mbps": 9.865544173592744,
+            "test_cpu_percent": 85.39793521767353,
+            "gateway_cpu_percent": 25.140598333321645,
+            "gateway_rss_mib": 22.0,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.4535217035217035,
+            "jitter_ms": 0.004615157802585905,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8656.180917648671,
+            "gateway_cpu_seconds_per_gbit": 25.911240062938987
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 9.74040830250124,
+            "test_cpu_percent": 87.58776390147544,
+            "gateway_cpu_percent": 26.8784094958571,
+            "gateway_rss_mib": 22.76171875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.7776321448319645,
+            "jitter_ms": 0.0852070336712002,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8992.206607908189,
+            "gateway_cpu_seconds_per_gbit": 27.691770396780708
+          },
+          "candidate": {
+            "mbps": 8.83407280388551,
+            "test_cpu_percent": 90.3698041342876,
+            "gateway_cpu_percent": 29.42510333113643,
+            "gateway_rss_mib": 22.2109375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 10.915756166992637,
+            "jitter_ms": 0.012765307833561503,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 10229.687499806438,
+            "gateway_cpu_seconds_per_gbit": 34.573749669528816
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes256/idle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.6223099448765108,
+        "gateway_cpu_percent": 0.5945197026369641,
+        "gateway_rss_mib": 19.04296875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.8371677060796898,
+        "gateway_cpu_percent": 0.591972752861217,
+        "gateway_rss_mib": 19.2578125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": -0.4284046036574063,
+      "paired_rounds": []
+    },
+    {
+      "case": "aes256/settle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 2.1984937856011197,
+        "gateway_cpu_percent": 0.9877053298954439,
+        "gateway_rss_mib": 24.93359375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.6413086646071258,
+        "gateway_cpu_percent": 0.3957778332882308,
+        "gateway_rss_mib": 24.90234375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": -59.92956387811263,
+      "paired_rounds": []
+    },
+    {
+      "case": "aes256/tcp-down-1",
+      "main": {
+        "mbps": 3219.4008306656497,
+        "test_cpu_percent": 206.25001597976785,
+        "gateway_cpu_percent": 83.77391506067859,
+        "gateway_rss_mib": 20.43359375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 17,
+        "test_cpu_percent_per_gbps": 63.3967753613947,
+        "gateway_cpu_seconds_per_gbit": 0.2686750539241581,
+        "n": 3,
+        "mbps_range": [
+          3171.415078335795,
+          3274.491759014637
+        ]
+      },
+      "candidate": {
+        "mbps": 3367.0656471403213,
+        "test_cpu_percent": 195.77389274288748,
+        "gateway_cpu_percent": 82.44498812605292,
+        "gateway_rss_mib": 20.6328125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 12,
+        "test_cpu_percent_per_gbps": 58.14377064764389,
+        "gateway_cpu_seconds_per_gbit": 0.24826297830093577,
+        "n": 3,
+        "mbps_range": [
+          2066.855314400337,
+          3708.8799839873336
+        ]
+      },
+      "mbps_change_percent": 4.586717350263592,
+      "gateway_cpu_percent_change_percent": -1.5863254494708934,
+      "gateway_cpu_seconds_per_gbit_change_percent": -7.59730958460485,
+      "test_cpu_percent_per_gbps_change_percent": -8.285917830687673,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 3219.4008306656497,
+            "test_cpu_percent": 206.25001597976785,
+            "gateway_cpu_percent": 91.04193416018677,
+            "gateway_rss_mib": 20.43359375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 17,
+            "test_cpu_percent_per_gbps": 64.06472099254667,
+            "gateway_cpu_seconds_per_gbit": 0.29064833295006837
+          },
+          "candidate": {
+            "mbps": 3708.8799839873336,
+            "test_cpu_percent": 208.31889937893547,
+            "gateway_cpu_percent": 82.44498812605292,
+            "gateway_rss_mib": 20.45703125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 7,
+            "test_cpu_percent_per_gbps": 56.167603232870455,
+            "gateway_cpu_seconds_per_gbit": 0.22535805543434478
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 3274.491759014637,
+            "test_cpu_percent": 207.59221846898913,
+            "gateway_cpu_percent": 83.77391506067859,
+            "gateway_rss_mib": 20.3359375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 11,
+            "test_cpu_percent_per_gbps": 63.3967753613947,
+            "gateway_cpu_seconds_per_gbit": 0.2686750539241581
+          },
+          "candidate": {
+            "mbps": 3367.0656471403213,
+            "test_cpu_percent": 195.77389274288748,
+            "gateway_cpu_percent": 81.73945409853202,
+            "gateway_rss_mib": 20.6328125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 12,
+            "test_cpu_percent_per_gbps": 58.14377064764389,
+            "gateway_cpu_seconds_per_gbit": 0.24826297830093577
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 3171.415078335795,
+            "test_cpu_percent": 193.54270755332908,
+            "gateway_cpu_percent": 76.84357061331043,
+            "gateway_rss_mib": 20.4375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 17,
+            "test_cpu_percent_per_gbps": 61.027239504357446,
+            "gateway_cpu_seconds_per_gbit": 0.25030325506629725
+          },
+          "candidate": {
+            "mbps": 2066.855314400337,
+            "test_cpu_percent": 180.53393839364443,
+            "gateway_cpu_percent": 83.65578817414621,
+            "gateway_rss_mib": 20.73046875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 26,
+            "test_cpu_percent_per_gbps": 87.3471583307336,
+            "gateway_cpu_seconds_per_gbit": 0.42275885196746926
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes256/tcp-down-20mbps",
+      "main": {
+        "mbps": 20.337969195872173,
+        "test_cpu_percent": 4.141972524126577,
+        "gateway_cpu_percent": 1.5202339913753082,
+        "gateway_rss_mib": 20.7890625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 203.6572564783203,
+        "gateway_cpu_seconds_per_gbit": 0.7865355186855503,
+        "n": 3,
+        "mbps_range": [
+          20.337956995740527,
+          20.3380261300134
+        ]
+      },
+      "candidate": {
+        "mbps": 20.337997662902943,
+        "test_cpu_percent": 5.705325199406629,
+        "gateway_cpu_percent": 2.3406382334720264,
+        "gateway_rss_mib": 21.15625,
+        "gateway_write_kib_s": 12.820469430569977,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 280.5254132668771,
+        "gateway_cpu_seconds_per_gbit": 1.1798032780283603,
+        "n": 3,
+        "mbps_range": [
+          20.33791226204971,
+          20.338050530457224
+        ]
+      },
+      "mbps_change_percent": 0.00013996987848763354,
+      "gateway_cpu_percent_change_percent": 53.96565573136041,
+      "gateway_cpu_seconds_per_gbit_change_percent": 50.00000000000444,
+      "test_cpu_percent_per_gbps_change_percent": 37.743883089547325,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 20.337969195872173,
+            "test_cpu_percent": 5.771833947013555,
+            "gateway_cpu_percent": 2.1730261220077343,
+            "gateway_rss_mib": 20.7890625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 283.7959823532929,
+            "gateway_cpu_seconds_per_gbit": 1.0814863381926492
+          },
+          "candidate": {
+            "mbps": 20.337997662902943,
+            "test_cpu_percent": 5.705325199406629,
+            "gateway_cpu_percent": 2.3406382334720264,
+            "gateway_rss_mib": 20.9453125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 280.5254132668771,
+            "gateway_cpu_seconds_per_gbit": 1.1798032780283603
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 20.337956995740527,
+            "test_cpu_percent": 4.141972524126577,
+            "gateway_cpu_percent": 1.5202339913753082,
+            "gateway_rss_mib": 20.890625,
+            "gateway_write_kib_s": 12.921988926690396,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 203.6572564783203,
+            "gateway_cpu_seconds_per_gbit": 0.7865355186855503
+          },
+          "candidate": {
+            "mbps": 20.338050530457224,
+            "test_cpu_percent": 4.246710958171411,
+            "gateway_cpu_percent": 1.7780651123976015,
+            "gateway_rss_mib": 21.15625,
+            "gateway_write_kib_s": 13.434269738115232,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 208.8061956484843,
+            "gateway_cpu_seconds_per_gbit": 0.8848524585212615
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 20.3380261300134,
+            "test_cpu_percent": 3.7495936758386765,
+            "gateway_cpu_percent": 0.9855162498590505,
+            "gateway_rss_mib": 20.7578125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 184.3636964506253,
+            "gateway_cpu_seconds_per_gbit": 0.4915846991784864
+          },
+          "candidate": {
+            "mbps": 20.33791226204971,
+            "test_cpu_percent": 11.286783067675012,
+            "gateway_cpu_percent": 5.279016824352365,
+            "gateway_rss_mib": 21.1875,
+            "gateway_write_kib_s": 12.820469430569977,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 554.9627180138843,
+            "gateway_cpu_seconds_per_gbit": 2.7528743153994957
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes256/tcp-up-1",
+      "main": {
+        "mbps": 948.1930014448534,
+        "test_cpu_percent": 164.623870388775,
+        "gateway_cpu_percent": 63.36548626090681,
+        "gateway_rss_mib": 20.21875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 924,
+        "test_cpu_percent_per_gbps": 171.47298297529358,
+        "gateway_cpu_seconds_per_gbit": 0.674979818867544,
+        "n": 3,
+        "mbps_range": [
+          932.9261697042737,
+          1165.695426446134
+        ]
+      },
+      "candidate": {
+        "mbps": 819.726748219452,
+        "test_cpu_percent": 143.09964313864555,
+        "gateway_cpu_percent": 52.77875453116688,
+        "gateway_rss_mib": 20.5078125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 904,
+        "test_cpu_percent_per_gbps": 174.56993254090548,
+        "gateway_cpu_seconds_per_gbit": 0.6528703484525544,
+        "n": 3,
+        "mbps_range": [
+          768.688115989248,
+          1266.0397458849493
+        ]
+      },
+      "mbps_change_percent": -13.54853421504324,
+      "gateway_cpu_percent_change_percent": -16.7074102235232,
+      "gateway_cpu_seconds_per_gbit_change_percent": -3.2755750315741294,
+      "test_cpu_percent_per_gbps_change_percent": 1.806086015345132,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 948.1930014448534,
+            "test_cpu_percent": 162.58948239404586,
+            "gateway_cpu_percent": 63.36548626090681,
+            "gateway_rss_mib": 20.2265625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 924,
+            "test_cpu_percent_per_gbps": 171.47298297529358,
+            "gateway_cpu_seconds_per_gbit": 0.7017210581417167
+          },
+          "candidate": {
+            "mbps": 1266.0397458849493,
+            "test_cpu_percent": 215.5012761729306,
+            "gateway_cpu_percent": 77.29802018629631,
+            "gateway_rss_mib": 20.234375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 149,
+            "test_cpu_percent_per_gbps": 170.21683313922924,
+            "gateway_cpu_seconds_per_gbit": 0.6265928491499672
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1165.695426446134,
+            "test_cpu_percent": 193.70445600852256,
+            "gateway_cpu_percent": 73.2325963034354,
+            "gateway_rss_mib": 20.18359375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 487,
+            "test_cpu_percent_per_gbps": 166.170726601434,
+            "gateway_cpu_seconds_per_gbit": 0.6584691533438336
+          },
+          "candidate": {
+            "mbps": 819.726748219452,
+            "test_cpu_percent": 143.09964313864555,
+            "gateway_cpu_percent": 52.77875453116688,
+            "gateway_rss_mib": 20.515625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 904,
+            "test_cpu_percent_per_gbps": 174.56993254090548,
+            "gateway_cpu_seconds_per_gbit": 0.6528703484525544
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 932.9261697042737,
+            "test_cpu_percent": 164.623870388775,
+            "gateway_cpu_percent": 60.41012895894619,
+            "gateway_rss_mib": 20.21875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1349,
+            "test_cpu_percent_per_gbps": 176.45969824274388,
+            "gateway_cpu_seconds_per_gbit": 0.674979818867544
+          },
+          "candidate": {
+            "mbps": 768.688115989248,
+            "test_cpu_percent": 141.23717646650508,
+            "gateway_cpu_percent": 52.15255851690175,
+            "gateway_rss_mib": 20.5078125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1402,
+            "test_cpu_percent_per_gbps": 183.7379471968845,
+            "gateway_cpu_seconds_per_gbit": 0.7047354065947302
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes256/tcp-up-8",
+      "main": {
+        "mbps": 1482.862917788235,
+        "test_cpu_percent": 236.02269956094133,
+        "gateway_cpu_percent": 183.38959733340388,
+        "gateway_rss_mib": 20.70703125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 571,
+        "test_cpu_percent_per_gbps": 165.98290397683266,
+        "gateway_cpu_seconds_per_gbit": 1.26251259425556,
+        "n": 3,
+        "mbps_range": [
+          1248.4954659289301,
+          1492.3299375084755
+        ]
+      },
+      "candidate": {
+        "mbps": 1344.7090330626631,
+        "test_cpu_percent": 242.89960461249657,
+        "gateway_cpu_percent": 178.0426322802602,
+        "gateway_rss_mib": 20.94140625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 514,
+        "test_cpu_percent_per_gbps": 184.4840710528085,
+        "gateway_cpu_seconds_per_gbit": 1.4242991061675803,
+        "n": 3,
+        "mbps_range": [
+          1316.6426956339587,
+          1722.5329638780638
+        ]
+      },
+      "mbps_change_percent": -9.316699680617512,
+      "gateway_cpu_percent_change_percent": -2.9156316011877514,
+      "gateway_cpu_seconds_per_gbit_change_percent": 12.814645386362876,
+      "test_cpu_percent_per_gbps_change_percent": 11.1464293205511,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 1248.4954659289301,
+            "test_cpu_percent": 236.02269956094133,
+            "gateway_cpu_percent": 185.51682998072104,
+            "gateway_rss_mib": 20.73828125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 571,
+            "test_cpu_percent_per_gbps": 189.0457002063128,
+            "gateway_cpu_seconds_per_gbit": 1.5569221241380118
+          },
+          "candidate": {
+            "mbps": 1722.5329638780638,
+            "test_cpu_percent": 213.86855599058657,
+            "gateway_cpu_percent": 91.06838552246865,
+            "gateway_rss_mib": 20.83203125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 3752,
+            "test_cpu_percent_per_gbps": 124.15934003903689,
+            "gateway_cpu_seconds_per_gbit": 0.5477876118836952
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1482.862917788235,
+            "test_cpu_percent": 246.12989329405053,
+            "gateway_cpu_percent": 183.38959733340388,
+            "gateway_rss_mib": 20.59765625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 548,
+            "test_cpu_percent_per_gbps": 165.98290397683266,
+            "gateway_cpu_seconds_per_gbit": 1.26251259425556
+          },
+          "candidate": {
+            "mbps": 1344.7090330626631,
+            "test_cpu_percent": 250.46334682921324,
+            "gateway_cpu_percent": 191.53645003756014,
+            "gateway_rss_mib": 20.94140625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 514,
+            "test_cpu_percent_per_gbps": 186.25839543798295,
+            "gateway_cpu_seconds_per_gbit": 1.435892385499594
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1492.3299375084755,
+            "test_cpu_percent": 227.93827275033058,
+            "gateway_cpu_percent": 95.23550717094444,
+            "gateway_rss_mib": 20.70703125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 2869,
+            "test_cpu_percent_per_gbps": 152.73986470504352,
+            "gateway_cpu_seconds_per_gbit": 0.6456895881901112
+          },
+          "candidate": {
+            "mbps": 1316.6426956339587,
+            "test_cpu_percent": 242.89960461249657,
+            "gateway_cpu_percent": 178.0426322802602,
+            "gateway_rss_mib": 20.98828125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 435,
+            "test_cpu_percent_per_gbps": 184.4840710528085,
+            "gateway_cpu_seconds_per_gbit": 1.4242991061675803
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes256/udp-up-1200",
+      "main": {
+        "mbps": 97.64439898842285,
+        "test_cpu_percent": 68.49766435921418,
+        "gateway_cpu_percent": 21.022795154853352,
+        "gateway_rss_mib": 22.21875,
+        "gateway_write_kib_s": 12.866012191849624,
+        "lost_percent": 1.5167223438159967,
+        "jitter_ms": 0.02289020996464289,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 701.5012132681114,
+        "gateway_cpu_seconds_per_gbit": 2.254074391765439,
+        "n": 3,
+        "mbps_range": [
+          93.01296096088713,
+          98.48231482686077
+        ]
+      },
+      "candidate": {
+        "mbps": 97.413662161578,
+        "test_cpu_percent": 73.1289301485933,
+        "gateway_cpu_percent": 23.595248813197355,
+        "gateway_rss_mib": 22.27734375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 1.749097611550572,
+        "jitter_ms": 0.018646987048335516,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 750.7050707866405,
+        "gateway_cpu_seconds_per_gbit": 2.463050176199687,
+        "n": 3,
+        "mbps_range": [
+          94.8162574986167,
+          98.6571232823168
+        ]
+      },
+      "mbps_change_percent": -0.2363031871108201,
+      "gateway_cpu_percent_change_percent": 12.236496809274765,
+      "gateway_cpu_seconds_per_gbit_change_percent": 9.27102429261768,
+      "test_cpu_percent_per_gbps_change_percent": 7.014080173760662,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 93.01296096088713,
+            "test_cpu_percent": 77.76855393181656,
+            "gateway_cpu_percent": 25.16440619876467,
+            "gateway_rss_mib": 22.21875,
+            "gateway_write_kib_s": 12.866012191849624,
+            "lost_percent": 6.17091949388476,
+            "jitter_ms": 0.02289020996464289,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 836.1044861749859,
+            "gateway_cpu_seconds_per_gbit": 2.8349601315080415
+          },
+          "candidate": {
+            "mbps": 97.413662161578,
+            "test_cpu_percent": 73.1289301485933,
+            "gateway_cpu_percent": 23.595248813197355,
+            "gateway_rss_mib": 22.27734375,
+            "gateway_write_kib_s": 13.26013982890431,
+            "lost_percent": 1.749097611550572,
+            "jitter_ms": 0.006949863977720518,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 750.7050707866405,
+            "gateway_cpu_seconds_per_gbit": 2.463050176199687
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 97.64439898842285,
+            "test_cpu_percent": 68.49766435921418,
+            "gateway_cpu_percent": 21.022795154853352,
+            "gateway_rss_mib": 22.36328125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.5167223438159967,
+            "jitter_ms": 0.03870282497571904,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 701.5012132681114,
+            "gateway_cpu_seconds_per_gbit": 2.254074391765439
+          },
+          "candidate": {
+            "mbps": 94.8162574986167,
+            "test_cpu_percent": 86.29726331227273,
+            "gateway_cpu_percent": 27.53823295546326,
+            "gateway_rss_mib": 22.98046875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 4.350580781414995,
+            "jitter_ms": 0.06385922743843674,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 910.1526002914823,
+            "gateway_cpu_seconds_per_gbit": 3.0318084800310445
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 98.48231482686077,
+            "test_cpu_percent": 66.52317157721554,
+            "gateway_cpu_percent": 20.287281504267423,
+            "gateway_rss_mib": 22.0859375,
+            "gateway_write_kib_s": 12.892851797104527,
+            "lost_percent": 0.6835112510559865,
+            "jitter_ms": 0.010210034054265092,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 675.4834275998509,
+            "gateway_cpu_seconds_per_gbit": 2.1547002268275084
+          },
+          "candidate": {
+            "mbps": 98.6571232823168,
+            "test_cpu_percent": 67.0736847124564,
+            "gateway_cpu_percent": 20.117125476260508,
+            "gateway_rss_mib": 22.2265625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.5548728976269104,
+            "jitter_ms": 0.018646987048335516,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 679.8666176442083,
+            "gateway_cpu_seconds_per_gbit": 2.1318016539562996
+          }
+        }
+      ]
+    },
+    {
+      "case": "aes256/udp-up-64",
+      "main": {
+        "mbps": 9.724586465062645,
+        "test_cpu_percent": 84.54444440891264,
+        "gateway_cpu_percent": 26.674205960085878,
+        "gateway_rss_mib": 22.2421875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 1.8708527893831408,
+        "jitter_ms": 0.018278570992945817,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 8693.885823593015,
+        "gateway_cpu_seconds_per_gbit": 28.73771248786902,
+        "n": 3,
+        "mbps_range": [
+          9.627547903712559,
+          9.835216271683342
+        ]
+      },
+      "candidate": {
+        "mbps": 9.7552322356995,
+        "test_cpu_percent": 87.39681357606243,
+        "gateway_cpu_percent": 25.455085462872724,
+        "gateway_rss_mib": 22.328125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 1.6055867866760871,
+        "jitter_ms": 0.045464086803794365,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 8956.583002743866,
+        "gateway_cpu_seconds_per_gbit": 26.83003611160255,
+        "n": 3,
+        "mbps_range": [
+          9.65298822254282,
+          9.86787798811558
+        ]
+      },
+      "mbps_change_percent": 0.31513700605116934,
+      "gateway_cpu_percent_change_percent": -4.570409702307144,
+      "gateway_cpu_seconds_per_gbit_change_percent": -6.638233217315936,
+      "test_cpu_percent_per_gbps_change_percent": 3.0216313450765364,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 9.724586465062645,
+            "test_cpu_percent": 84.54444440891264,
+            "gateway_cpu_percent": 26.674205960085878,
+            "gateway_rss_mib": 22.2421875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.8708527893831408,
+            "jitter_ms": 0.03206129470367471,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8693.885823593015,
+            "gateway_cpu_seconds_per_gbit": 28.73771248786902
+          },
+          "candidate": {
+            "mbps": 9.86787798811558,
+            "test_cpu_percent": 88.38246826150636,
+            "gateway_cpu_percent": 25.455085462872724,
+            "gateway_rss_mib": 22.328125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.5171054383108572,
+            "jitter_ms": 0.02821508075991324,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8956.583002743866,
+            "gateway_cpu_seconds_per_gbit": 26.737512094200962
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 9.835216271683342,
+            "test_cpu_percent": 84.34244258115388,
+            "gateway_cpu_percent": 26.275993690274685,
+            "gateway_rss_mib": 22.41796875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.3788732105920662,
+            "jitter_ms": 0.01326032145241733,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8575.555458194138,
+            "gateway_cpu_seconds_per_gbit": 27.905227263382958
+          },
+          "candidate": {
+            "mbps": 9.7552322356995,
+            "test_cpu_percent": 85.19847530392089,
+            "gateway_cpu_percent": 24.979734565841095,
+            "gateway_rss_mib": 22.98046875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.6055867866760871,
+            "jitter_ms": 0.06594503230118523,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 8733.61835427506,
+            "gateway_cpu_seconds_per_gbit": 26.83003611160255
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 9.627547903712559,
+            "test_cpu_percent": 94.44667377543459,
+            "gateway_cpu_percent": 28.429174717742743,
+            "gateway_rss_mib": 22.1640625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 2.8866042720514447,
+            "jitter_ms": 0.018278570992945817,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 9810.044543015385,
+            "gateway_cpu_seconds_per_gbit": 29.65552146268939
+          },
+          "candidate": {
+            "mbps": 9.65298822254282,
+            "test_cpu_percent": 87.39681357606243,
+            "gateway_cpu_percent": 25.67684168850764,
+            "gateway_rss_mib": 22.28125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 2.6736708445973623,
+            "jitter_ms": 0.045464086803794365,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 9053.860997360678,
+            "gateway_cpu_seconds_per_gbit": 27.947288126676828
+          }
+        }
+      ]
+    },
+    {
+      "case": "chacha20/idle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 2.1662305274516966,
+        "gateway_cpu_percent": 0.5904036977937255,
+        "gateway_rss_mib": 18.90234375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.4503500763401596,
+        "gateway_cpu_percent": 0.5943976488054101,
+        "gateway_rss_mib": 19.3671875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": 0.6764779805088716,
+      "paired_rounds": []
+    },
+    {
+      "case": "chacha20/settle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 2.227226823284834,
+        "gateway_cpu_percent": 0.7889504426226429,
+        "gateway_rss_mib": 30.0234375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.5714366927281203,
+        "gateway_cpu_percent": 0.3952355267868275,
+        "gateway_rss_mib": 30.08984375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "n": 3,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": -49.90363076887585,
+      "paired_rounds": []
+    },
+    {
+      "case": "chacha20/tcp-down-1",
+      "main": {
+        "mbps": 2374.2123497056446,
+        "test_cpu_percent": 178.94107060479527,
+        "gateway_cpu_percent": 94.95559691124242,
+        "gateway_rss_mib": 19.87890625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 11,
+        "test_cpu_percent_per_gbps": 78.74549630309008,
+        "gateway_cpu_seconds_per_gbit": 0.4173372667577439,
+        "n": 3,
+        "mbps_range": [
+          2131.5119900533127,
+          2385.997789319952
+        ]
+      },
+      "candidate": {
+        "mbps": 2716.7087942114567,
+        "test_cpu_percent": 195.89724103402472,
+        "gateway_cpu_percent": 88.6132091128887,
+        "gateway_rss_mib": 20.15234375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 25,
+        "test_cpu_percent_per_gbps": 72.91663785345408,
+        "gateway_cpu_seconds_per_gbit": 0.3635989135638555,
+        "n": 3,
+        "mbps_range": [
+          710.3581084580309,
+          2860.111263322891
+        ]
+      },
+      "mbps_change_percent": 14.425687093586003,
+      "gateway_cpu_percent_change_percent": -6.679319602700328,
+      "gateway_cpu_seconds_per_gbit_change_percent": -12.876480840394844,
+      "test_cpu_percent_per_gbps_change_percent": -7.402148342809123,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 2131.5119900533127,
+            "test_cpu_percent": 167.84696953273533,
+            "gateway_cpu_percent": 93.64097289253418,
+            "gateway_rss_mib": 20.08203125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 11,
+            "test_cpu_percent_per_gbps": 78.74549630309008,
+            "gateway_cpu_seconds_per_gbit": 0.46529850574217985
+          },
+          "candidate": {
+            "mbps": 2716.7087942114567,
+            "test_cpu_percent": 198.09327130081067,
+            "gateway_cpu_percent": 96.75691460456035,
+            "gateway_rss_mib": 20.30859375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 25,
+            "test_cpu_percent_per_gbps": 72.91663785345408,
+            "gateway_cpu_seconds_per_gbit": 0.3635989135638555
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 2385.997789319952,
+            "test_cpu_percent": 203.76382549406225,
+            "gateway_cpu_percent": 97.40168930063965,
+            "gateway_rss_mib": 19.87890625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 27,
+            "test_cpu_percent_per_gbps": 85.39983834274139,
+            "gateway_cpu_seconds_per_gbit": 0.4173372667577439
+          },
+          "candidate": {
+            "mbps": 710.3581084580309,
+            "test_cpu_percent": 148.34276143199648,
+            "gateway_cpu_percent": 58.65397215595611,
+            "gateway_rss_mib": 19.97265625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 46,
+            "test_cpu_percent_per_gbps": 208.82813846385596,
+            "gateway_cpu_seconds_per_gbit": 0.8416429179618321
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 2374.2123497056446,
+            "test_cpu_percent": 178.94107060479527,
+            "gateway_cpu_percent": 94.95559691124242,
+            "gateway_rss_mib": 18.703125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 7,
+            "test_cpu_percent_per_gbps": 75.36860408757474,
+            "gateway_cpu_seconds_per_gbit": 0.4126637363467524
+          },
+          "candidate": {
+            "mbps": 2860.111263322891,
+            "test_cpu_percent": 195.89724103402472,
+            "gateway_cpu_percent": 88.6132091128887,
+            "gateway_rss_mib": 20.15234375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 17,
+            "test_cpu_percent_per_gbps": 68.49287422700834,
+            "gateway_cpu_seconds_per_gbit": 0.3153046819875513
+          }
+        }
+      ]
+    },
+    {
+      "case": "chacha20/tcp-down-20mbps",
+      "main": {
+        "mbps": 20.338038330228002,
+        "test_cpu_percent": 4.710358701417634,
+        "gateway_cpu_percent": 1.9028633143721891,
+        "gateway_rss_mib": 20.1484375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 231.60339384436725,
+        "gateway_cpu_seconds_per_gbit": 0.9831693983569728,
+        "n": 3,
+        "mbps_range": [
+          20.3379081953603,
+          20.33807899771568
+        ]
+      },
+      "candidate": {
+        "mbps": 20.338054597203552,
+        "test_cpu_percent": 4.138507002049361,
+        "gateway_cpu_percent": 1.7106452376957293,
+        "gateway_rss_mib": 20.57421875,
+        "gateway_write_kib_s": 12.907322916489255,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 203.48600525417513,
+        "gateway_cpu_seconds_per_gbit": 0.8848524585212615,
+        "n": 3,
+        "mbps_range": [
+          20.33804239696945,
+          20.338062730701093
+        ]
+      },
+      "mbps_change_percent": 7.998301156941778e-05,
+      "gateway_cpu_percent_change_percent": -10.101517813951777,
+      "gateway_cpu_seconds_per_gbit_change_percent": -10.00000000000143,
+      "test_cpu_percent_per_gbps_change_percent": -12.140318033977703,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 20.33807899771568,
+            "test_cpu_percent": 4.077531624569244,
+            "gateway_cpu_percent": 1.9028633143721891,
+            "gateway_rss_mib": 20.4140625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 200.48754973501784,
+            "gateway_cpu_seconds_per_gbit": 0.9831693983569728
+          },
+          "candidate": {
+            "mbps": 20.338062730701093,
+            "test_cpu_percent": 3.7219931676916924,
+            "gateway_cpu_percent": 1.1410798177983814,
+            "gateway_rss_mib": 20.73046875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 183.0062782761113,
+            "gateway_cpu_seconds_per_gbit": 0.5899016390141801
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 20.3379081953603,
+            "test_cpu_percent": 5.692564204517145,
+            "gateway_cpu_percent": 2.1633289774053233,
+            "gateway_rss_mib": 20.1484375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 279.89919857224027,
+            "gateway_cpu_seconds_per_gbit": 1.081486338192684
+          },
+          "candidate": {
+            "mbps": 20.338054597203552,
+            "test_cpu_percent": 5.329718352576865,
+            "gateway_cpu_percent": 2.0879492953144614,
+            "gateway_rss_mib": 20.484375,
+            "gateway_write_kib_s": 12.907322916489255,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 262.0564482755245,
+            "gateway_cpu_seconds_per_gbit": 1.0814863381926665
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 20.338038330228002,
+            "test_cpu_percent": 4.710358701417634,
+            "gateway_cpu_percent": 1.90035732930064,
+            "gateway_rss_mib": 19.23046875,
+            "gateway_write_kib_s": 12.922429839244398,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 231.60339384436725,
+            "gateway_cpu_seconds_per_gbit": 0.9831693983569553
+          },
+          "candidate": {
+            "mbps": 20.33804239696945,
+            "test_cpu_percent": 4.138507002049361,
+            "gateway_cpu_percent": 1.7106452376957293,
+            "gateway_rss_mib": 20.57421875,
+            "gateway_write_kib_s": 12.924875129256641,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 203.48600525417513,
+            "gateway_cpu_seconds_per_gbit": 0.8848524585212615
+          }
+        }
+      ]
+    },
+    {
+      "case": "chacha20/tcp-up-1",
+      "main": {
+        "mbps": 1001.9534218488867,
+        "test_cpu_percent": 193.94870381213644,
+        "gateway_cpu_percent": 74.47275706889982,
+        "gateway_rss_mib": 19.64453125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 585,
+        "test_cpu_percent_per_gbps": 193.25273161543365,
+        "gateway_cpu_seconds_per_gbit": 0.7479798560049019,
+        "n": 3,
+        "mbps_range": [
+          990.9725047169766,
+          1078.6885046115983
+        ]
+      },
+      "candidate": {
+        "mbps": 1040.8125083249206,
+        "test_cpu_percent": 189.9819703034632,
+        "gateway_cpu_percent": 70.4781323033409,
+        "gateway_rss_mib": 19.96484375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 1341,
+        "test_cpu_percent_per_gbps": 177.4293093810171,
+        "gateway_cpu_seconds_per_gbit": 0.6699584169007761,
+        "n": 3,
+        "mbps_range": [
+          1036.118382631818,
+          1120.9387794812594
+        ]
+      },
+      "mbps_change_percent": 3.8783326279107744,
+      "gateway_cpu_percent_change_percent": -5.363873881912584,
+      "gateway_cpu_seconds_per_gbit_change_percent": -10.430954587581098,
+      "test_cpu_percent_per_gbps_change_percent": -8.1879423396222,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 990.9725047169766,
+            "test_cpu_percent": 191.50814349234395,
+            "gateway_cpu_percent": 78.76021725850781,
+            "gateway_rss_mib": 19.87890625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1205,
+            "test_cpu_percent_per_gbps": 193.25273161543365,
+            "gateway_cpu_seconds_per_gbit": 0.8345393623093561
+          },
+          "candidate": {
+            "mbps": 1120.9387794812594,
+            "test_cpu_percent": 190.0146848645211,
+            "gateway_cpu_percent": 71.87553764122086,
+            "gateway_rss_mib": 20.09765625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1341,
+            "test_cpu_percent_per_gbps": 169.5138827764125,
+            "gateway_cpu_seconds_per_gbit": 0.6699584169007761
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1001.9534218488867,
+            "test_cpu_percent": 198.70942549306437,
+            "gateway_cpu_percent": 74.47275706889982,
+            "gateway_rss_mib": 19.64453125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 519,
+            "test_cpu_percent_per_gbps": 198.32201892817474,
+            "gateway_cpu_seconds_per_gbit": 0.7479798560049019
+          },
+          "candidate": {
+            "mbps": 1036.118382631818,
+            "test_cpu_percent": 189.9819703034632,
+            "gateway_cpu_percent": 70.4781323033409,
+            "gateway_rss_mib": 19.80859375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1404,
+            "test_cpu_percent_per_gbps": 183.35932793788953,
+            "gateway_cpu_seconds_per_gbit": 0.696696207194985
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1078.6885046115983,
+            "test_cpu_percent": 193.94870381213644,
+            "gateway_cpu_percent": 74.35378210171318,
+            "gateway_rss_mib": 18.58984375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 585,
+            "test_cpu_percent_per_gbps": 179.80047342951082,
+            "gateway_cpu_seconds_per_gbit": 0.7052011120739455
+          },
+          "candidate": {
+            "mbps": 1040.8125083249206,
+            "test_cpu_percent": 184.6706445472148,
+            "gateway_cpu_percent": 66.68347270028337,
+            "gateway_rss_mib": 19.96484375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 269,
+            "test_cpu_percent_per_gbps": 177.4293093810171,
+            "gateway_cpu_seconds_per_gbit": 0.6635077999179261
+          }
+        }
+      ]
+    },
+    {
+      "case": "chacha20/tcp-up-8",
+      "main": {
+        "mbps": 1272.9199719677188,
+        "test_cpu_percent": 232.70446505452358,
+        "gateway_cpu_percent": 158.73749872211164,
+        "gateway_rss_mib": 20.09375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 836,
+        "test_cpu_percent_per_gbps": 203.15237338528524,
+        "gateway_cpu_seconds_per_gbit": 1.5538354639957879,
+        "n": 3,
+        "mbps_range": [
+          722.2305087283028,
+          1531.5275819120875
+        ]
+      },
+      "candidate": {
+        "mbps": 1651.0908663920088,
+        "test_cpu_percent": 240.94429930534474,
+        "gateway_cpu_percent": 99.20717628832868,
+        "gateway_rss_mib": 20.38671875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 1980,
+        "test_cpu_percent_per_gbps": 147.97457117420433,
+        "gateway_cpu_seconds_per_gbit": 0.6668044767629214,
+        "n": 3,
+        "mbps_range": [
+          422.7202280025825,
+          1736.8482208031273
+        ]
+      },
+      "mbps_change_percent": 29.708929292679876,
+      "gateway_cpu_percent_change_percent": -37.5023689506395,
+      "gateway_cpu_seconds_per_gbit_change_percent": -57.08654537667773,
+      "test_cpu_percent_per_gbps_change_percent": -27.16079624944099,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 1272.9199719677188,
+            "test_cpu_percent": 258.5967134347728,
+            "gateway_cpu_percent": 195.42806454063074,
+            "gateway_rss_mib": 20.3125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 540,
+            "test_cpu_percent_per_gbps": 203.15237338528524,
+            "gateway_cpu_seconds_per_gbit": 1.5538354639957879
+          },
+          "candidate": {
+            "mbps": 1736.8482208031273,
+            "test_cpu_percent": 240.94429930534474,
+            "gateway_cpu_percent": 99.20717628832868,
+            "gateway_rss_mib": 20.62109375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1980,
+            "test_cpu_percent_per_gbps": 138.72501720036936,
+            "gateway_cpu_seconds_per_gbit": 0.599250615732514
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 722.2305087283028,
+            "test_cpu_percent": 206.46830451415312,
+            "gateway_cpu_percent": 158.73749872211164,
+            "gateway_rss_mib": 20.09375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 836,
+            "test_cpu_percent_per_gbps": 285.875910833095,
+            "gateway_cpu_seconds_per_gbit": 2.2436152992910046
+          },
+          "candidate": {
+            "mbps": 422.7202280025825,
+            "test_cpu_percent": 176.550010610474,
+            "gateway_cpu_percent": 53.17098872880117,
+            "gateway_rss_mib": 20.3203125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1841,
+            "test_cpu_percent_per_gbps": 417.6521465383848,
+            "gateway_cpu_seconds_per_gbit": 1.32337028597608
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1531.5275819120875,
+            "test_cpu_percent": 232.70446505452358,
+            "gateway_cpu_percent": 106.72785677409706,
+            "gateway_rss_mib": 18.9765625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1367,
+            "test_cpu_percent_per_gbps": 151.94271902305266,
+            "gateway_cpu_seconds_per_gbit": 0.7255934940751125
+          },
+          "candidate": {
+            "mbps": 1651.0908663920088,
+            "test_cpu_percent": 244.319462924003,
+            "gateway_cpu_percent": 104.37701396152347,
+            "gateway_rss_mib": 20.38671875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 2218,
+            "test_cpu_percent_per_gbps": 147.97457117420433,
+            "gateway_cpu_seconds_per_gbit": 0.6668044767629214
+          }
+        }
+      ]
+    },
+    {
+      "case": "chacha20/udp-up-1200",
+      "main": {
+        "mbps": 96.47952405363198,
+        "test_cpu_percent": 77.54021062628453,
+        "gateway_cpu_percent": 25.86908489043075,
+        "gateway_rss_mib": 22.9140625,
+        "gateway_write_kib_s": 13.229300740017433,
+        "lost_percent": 2.6610859380999923,
+        "jitter_ms": 0.034146249923574075,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 783.6297408082124,
+        "gateway_cpu_seconds_per_gbit": 2.6454008503761286,
+        "n": 3,
+        "mbps_range": [
+          95.80485818438143,
+          98.9743332392476
+        ]
+      },
+      "candidate": {
+        "mbps": 98.86834765902589,
+        "test_cpu_percent": 72.22806394241601,
+        "gateway_cpu_percent": 23.91697972620273,
+        "gateway_rss_mib": 22.9609375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.328322101261448,
+        "jitter_ms": 0.0183204131487237,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 728.4228353617152,
+        "gateway_cpu_seconds_per_gbit": 2.519967744412871,
+        "n": 3,
+        "mbps_range": [
+          97.89240383914161,
+          99.15678152312385
+        ]
+      },
+      "mbps_change_percent": 2.4759902464547734,
+      "gateway_cpu_percent_change_percent": -7.546092845944175,
+      "gateway_cpu_seconds_per_gbit_change_percent": -4.741553853565261,
+      "test_cpu_percent_per_gbps_change_percent": -7.045024272503808,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 98.9743332392476,
+            "test_cpu_percent": 77.54021062628453,
+            "gateway_cpu_percent": 25.86908489043075,
+            "gateway_rss_mib": 22.9140625,
+            "gateway_write_kib_s": 14.110409940234952,
+            "lost_percent": 0.20543737040165885,
+            "jitter_ms": 0.034146249923574075,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 783.4375649578661,
+            "gateway_cpu_seconds_per_gbit": 2.6454008503761286
+          },
+          "candidate": {
+            "mbps": 98.86834765902589,
+            "test_cpu_percent": 71.87101819947473,
+            "gateway_cpu_percent": 23.68068093677652,
+            "gateway_rss_mib": 23.4765625,
+            "gateway_write_kib_s": 15.155635799536972,
+            "lost_percent": 0.328322101261448,
+            "jitter_ms": 0.0383043100957742,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 726.9365767833128,
+            "gateway_cpu_seconds_per_gbit": 2.508251142959881
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 96.47952405363198,
+            "test_cpu_percent": 92.95928079772794,
+            "gateway_cpu_percent": 23.73492191591361,
+            "gateway_rss_mib": 22.98046875,
+            "gateway_write_kib_s": 13.229300740017433,
+            "lost_percent": 2.6610859380999923,
+            "jitter_ms": 0.0978829113662694,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 963.5130532573195,
+            "gateway_cpu_seconds_per_gbit": 2.5066735045432407
+          },
+          "candidate": {
+            "mbps": 97.89240383914161,
+            "test_cpu_percent": 76.53269916201077,
+            "gateway_cpu_percent": 27.5596854808862,
+            "gateway_rss_mib": 22.91796875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 1.2057445664695492,
+            "jitter_ms": 0.0183204131487237,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 781.8042683656083,
+            "gateway_cpu_seconds_per_gbit": 2.955599606135985
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 95.80485818438143,
+            "test_cpu_percent": 75.07553618719437,
+            "gateway_cpu_percent": 26.015171416491327,
+            "gateway_rss_mib": 21.92578125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 3.4482758620689653,
+            "jitter_ms": 0.010789299026927915,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 783.6297408082124,
+            "gateway_cpu_seconds_per_gbit": 2.879248859900305
+          },
+          "candidate": {
+            "mbps": 99.15678152312385,
+            "test_cpu_percent": 72.22806394241601,
+            "gateway_cpu_percent": 23.91697972620273,
+            "gateway_rss_mib": 22.9609375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.009960973058159486,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 728.4228353617152,
+            "gateway_cpu_seconds_per_gbit": 2.519967744412871
+          }
+        }
+      ]
+    },
+    {
+      "case": "chacha20/udp-up-64",
+      "main": {
+        "mbps": 9.90170240028654,
+        "test_cpu_percent": 91.06740199581449,
+        "gateway_cpu_percent": 29.65549290099934,
+        "gateway_rss_mib": 27.4609375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0368637168866543,
+        "jitter_ms": 0.023953188840537553,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 9197.145936559267,
+        "gateway_cpu_seconds_per_gbit": 31.599433738147376,
+        "n": 3,
+        "mbps_range": [
+          9.89735660510054,
+          9.914547255355494
+        ]
+      },
+      "candidate": {
+        "mbps": 9.62494506139637,
+        "test_cpu_percent": 98.54321105731503,
+        "gateway_cpu_percent": 32.11111566305566,
+        "gateway_rss_mib": 27.49609375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 2.9429533981179024,
+        "jitter_ms": 0.021135178426655462,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 10238.314133610083,
+        "gateway_cpu_seconds_per_gbit": 34.235319894829075,
+        "n": 3,
+        "mbps_range": [
+          9.491731544879503,
+          9.88243255706481
+        ]
+      },
+      "mbps_change_percent": -2.7950480402457067,
+      "gateway_cpu_percent_change_percent": 8.2804988952774,
+      "gateway_cpu_seconds_per_gbit_change_percent": 8.341561366334282,
+      "test_cpu_percent_per_gbps_change_percent": 11.32055753200678,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 9.90170240028654,
+            "test_cpu_percent": 91.06740199581449,
+            "gateway_cpu_percent": 29.80908691798708,
+            "gateway_rss_mib": 27.4609375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.0368637168866543,
+            "jitter_ms": 0.0263476779271845,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 9197.145936559267,
+            "gateway_cpu_seconds_per_gbit": 31.61141045471777
+          },
+          "candidate": {
+            "mbps": 9.62494506139637,
+            "test_cpu_percent": 98.54321105731503,
+            "gateway_cpu_percent": 32.54529181420381,
+            "gateway_rss_mib": 27.859375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 2.9429533981179024,
+            "jitter_ms": 0.013674328474001265,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 10238.314133610083,
+            "gateway_cpu_seconds_per_gbit": 34.61854973993222
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 9.89735660510054,
+            "test_cpu_percent": 119.6296911205721,
+            "gateway_cpu_percent": 26.20546563161063,
+            "gateway_rss_mib": 27.46875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.05324813631522897,
+            "jitter_ms": 0.0187079528508148,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 12087.034537981757,
+            "gateway_cpu_seconds_per_gbit": 26.814346748084095
+          },
+          "candidate": {
+            "mbps": 9.88243255706481,
+            "test_cpu_percent": 90.47577126484386,
+            "gateway_cpu_percent": 29.99875528139697,
+            "gateway_rss_mib": 27.49609375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.34918131828747556,
+            "jitter_ms": 0.021135178426655462,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 9155.21262021303,
+            "gateway_cpu_seconds_per_gbit": 31.710484401331744
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 9.914547255355494,
+            "test_cpu_percent": 90.61598103376934,
+            "gateway_cpu_percent": 29.65549290099934,
+            "gateway_rss_mib": 26.40234375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.023953188840537553,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 9139.699342783579,
+            "gateway_cpu_seconds_per_gbit": 31.599433738147376
+          },
+          "candidate": {
+            "mbps": 9.491731544879503,
+            "test_cpu_percent": 98.74651691119423,
+            "gateway_cpu_percent": 32.11111566305566,
+            "gateway_rss_mib": 27.49609375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 4.000614376407946,
+            "jitter_ms": 0.6070783280227063,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 10403.424964590886,
+            "gateway_cpu_seconds_per_gbit": 34.235319894829075
+          }
+        }
+      ]
+    },
+    {
+      "case": "direct/idle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.4385668135941172,
+        "gateway_cpu_percent": 0.594369314130645,
+        "gateway_rss_mib": 18.794921875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 2.778601754322525,
+        "gateway_cpu_percent": 1.5622398256942907,
+        "gateway_rss_mib": 18.91015625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": 162.83991931503104,
+      "paired_rounds": []
+    },
+    {
+      "case": "direct/settle",
+      "main": {
+        "mbps": 0.0,
+        "test_cpu_percent": 4.24604462087905,
+        "gateway_cpu_percent": 1.4670596087564016,
+        "gateway_rss_mib": 19.1875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "candidate": {
+        "mbps": 0.0,
+        "test_cpu_percent": 1.6866194818481302,
+        "gateway_cpu_percent": 0.29624472764231274,
+        "gateway_rss_mib": 19.173828125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0.0,
+        "jitter_ms": 0.0,
+        "tcp_retransmits": 0.0,
+        "n": 4,
+        "mbps_range": [
+          0.0,
+          0.0
+        ]
+      },
+      "gateway_cpu_percent_change_percent": -79.80690587661712,
+      "paired_rounds": []
+    },
+    {
+      "case": "direct/steady-down-20mbps",
+      "main": {
+        "mbps": 20.009969489375916,
+        "test_cpu_percent": 5.76690784346769,
+        "gateway_cpu_percent": 1.0822900950067555,
+        "gateway_rss_mib": 19.19921875,
+        "gateway_write_kib_s": 6.5270418037330495,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 3,
+        "test_cpu_percent_per_gbps": 288.20173096863385,
+        "gateway_cpu_seconds_per_gbit": 0.5413871665188318,
+        "n": 1,
+        "mbps_range": [
+          20.009969489375916,
+          20.009969489375916
+        ]
+      },
+      "candidate": {
+        "mbps": 20.009952814711763,
+        "test_cpu_percent": 5.728921250947376,
+        "gateway_cpu_percent": 0.715082029134469,
+        "gateway_rss_mib": 19.203125,
+        "gateway_write_kib_s": 6.518887335365393,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 5,
+        "test_cpu_percent_per_gbps": 286.3035862201207,
+        "gateway_cpu_seconds_per_gbit": 0.3581484332355349,
+        "n": 1,
+        "mbps_range": [
+          20.009952814711763,
+          20.009952814711763
+        ]
+      },
+      "mbps_change_percent": -8.33317819970425e-05,
+      "gateway_cpu_percent_change_percent": -33.92880222838909,
+      "gateway_cpu_seconds_per_gbit_change_percent": -33.84615384615384,
+      "test_cpu_percent_per_gbps_change_percent": -0.658616706476256,
+      "paired_rounds": []
+    },
+    {
+      "case": "direct/tcp-down-1",
+      "main": {
+        "mbps": 2370.621399460855,
+        "test_cpu_percent": 104.78113788923208,
+        "gateway_cpu_percent": 0.5851546063375366,
+        "gateway_rss_mib": 18.8984375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 249,
+        "test_cpu_percent_per_gbps": 44.61234096044359,
+        "gateway_cpu_seconds_per_gbit": 0.002530535069183396,
+        "n": 3,
+        "mbps_range": [
+          2151.2128597797155,
+          2428.6109531338393
+        ]
+      },
+      "candidate": {
+        "mbps": 2384.5396640296763,
+        "test_cpu_percent": 105.71290983282034,
+        "gateway_cpu_percent": 0.39428632906709754,
+        "gateway_rss_mib": 19.0,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 226,
+        "test_cpu_percent_per_gbps": 43.38297508899717,
+        "gateway_cpu_seconds_per_gbit": 0.0016770848789347593,
+        "n": 3,
+        "mbps_range": [
+          2375.161675252737,
+          2462.80838579588
+        ]
+      },
+      "mbps_change_percent": 0.5871146093588075,
+      "gateway_cpu_percent_change_percent": -32.61843540206875,
+      "gateway_cpu_seconds_per_gbit_change_percent": -33.726076379729655,
+      "test_cpu_percent_per_gbps_change_percent": -2.7556632200414266,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 2370.621399460855,
+            "test_cpu_percent": 105.75897016087163,
+            "gateway_cpu_percent": 0.5910638180818231,
+            "gateway_rss_mib": 18.93359375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 369,
+            "test_cpu_percent_per_gbps": 44.61234096044359,
+            "gateway_cpu_seconds_per_gbit": 0.002530535069183396
+          },
+          "candidate": {
+            "mbps": 2384.5396640296763,
+            "test_cpu_percent": 103.44842484332513,
+            "gateway_cpu_percent": 0.3915407176122398,
+            "gateway_rss_mib": 19.0,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 226,
+            "test_cpu_percent_per_gbps": 43.38297508899717,
+            "gateway_cpu_seconds_per_gbit": 0.0016770848789347593
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 2151.2128597797155,
+            "test_cpu_percent": 104.42569628416591,
+            "gateway_cpu_percent": 0.5851546063375366,
+            "gateway_rss_mib": 18.8125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 249,
+            "test_cpu_percent_per_gbps": 48.54270734271229,
+            "gateway_cpu_seconds_per_gbit": 0.0027885213930007335
+          },
+          "candidate": {
+            "mbps": 2375.161675252737,
+            "test_cpu_percent": 105.71290983282034,
+            "gateway_cpu_percent": 0.7877468521569329,
+            "gateway_rss_mib": 18.78125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 129,
+            "test_cpu_percent_per_gbps": 44.507669071231376,
+            "gateway_cpu_seconds_per_gbit": 0.0033680887035361148
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 2428.6109531338393,
+            "test_cpu_percent": 104.78113788923208,
+            "gateway_cpu_percent": 0.39575879405254866,
+            "gateway_rss_mib": 18.8984375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 71,
+            "test_cpu_percent_per_gbps": 43.144472256465875,
+            "gateway_cpu_seconds_per_gbit": 0.0016466792996740927
+          },
+          "candidate": {
+            "mbps": 2462.80838579588,
+            "test_cpu_percent": 105.78520837158847,
+            "gateway_cpu_percent": 0.39428632906709754,
+            "gateway_rss_mib": 19.453125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 318,
+            "test_cpu_percent_per_gbps": 42.953081117353335,
+            "gateway_cpu_seconds_per_gbit": 0.0016238282247680075
+          }
+        }
+      ]
+    },
+    {
+      "case": "direct/tcp-down-20mbps",
+      "main": {
+        "mbps": 20.128311484719298,
+        "test_cpu_percent": 3.330527910476432,
+        "gateway_cpu_percent": 0.3962578572954752,
+        "gateway_rss_mib": 18.9140625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 165.46461193591458,
+        "gateway_cpu_seconds_per_gbit": 0.19868214925130226,
+        "n": 3,
+        "mbps_range": [
+          20.128259162547067,
+          20.128339658309326
+        ]
+      },
+      "candidate": {
+        "mbps": 20.1283195343084,
+        "test_cpu_percent": 3.9141728946532792,
+        "gateway_cpu_percent": 0.5933951540000024,
+        "gateway_rss_mib": 19.1015625,
+        "gateway_write_kib_s": 14.187797298371136,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 194.46098756439326,
+        "gateway_cpu_seconds_per_gbit": 0.2980232238769534,
+        "n": 3,
+        "mbps_range": [
+          20.127772176915446,
+          20.12837588161239
+        ]
+      },
+      "mbps_change_percent": 3.9991377853709764e-05,
+      "gateway_cpu_percent_change_percent": 49.74975084406441,
+      "gateway_cpu_seconds_per_gbit_change_percent": 50.0,
+      "test_cpu_percent_per_gbps_change_percent": 17.524215775944384,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 20.128339658309326,
+            "test_cpu_percent": 3.330527910476432,
+            "gateway_cpu_percent": 0.39615421521876326,
+            "gateway_rss_mib": 18.9375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 165.46461193591458,
+            "gateway_cpu_seconds_per_gbit": 0.1986821492513017
+          },
+          "candidate": {
+            "mbps": 20.12837588161239,
+            "test_cpu_percent": 3.404201294783324,
+            "gateway_cpu_percent": 0.5924608927199831,
+            "gateway_rss_mib": 19.1015625,
+            "gateway_write_kib_s": 13.429113568319606,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 169.1244894672858,
+            "gateway_cpu_seconds_per_gbit": 0.2980232238769534
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 20.128259162547067,
+            "test_cpu_percent": 7.5922162049503825,
+            "gateway_cpu_percent": 0.7911051352067072,
+            "gateway_rss_mib": 18.9140625,
+            "gateway_write_kib_s": 15.822102704134132,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 377.19189442260983,
+            "gateway_cpu_seconds_per_gbit": 0.3973642985026045
+          },
+          "candidate": {
+            "mbps": 20.127772176915446,
+            "test_cpu_percent": 4.7655431756046855,
+            "gateway_cpu_percent": 0.7882109610206172,
+            "gateway_rss_mib": 18.890625,
+            "gateway_write_kib_s": 14.187797298371136,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 236.76456260123462,
+            "gateway_cpu_seconds_per_gbit": 0.3973642985026034
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 20.128311484719298,
+            "test_cpu_percent": 3.227995757100397,
+            "gateway_cpu_percent": 0.3962578572954752,
+            "gateway_rss_mib": 18.90625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 160.37091633597666,
+            "gateway_cpu_seconds_per_gbit": 0.19868214925130226
+          },
+          "candidate": {
+            "mbps": 20.1283195343084,
+            "test_cpu_percent": 3.9141728946532792,
+            "gateway_cpu_percent": 0.5933951540000024,
+            "gateway_rss_mib": 19.4609375,
+            "gateway_write_kib_s": 15.032677234666714,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 194.46098756439326,
+            "gateway_cpu_seconds_per_gbit": 0.2980232238769534
+          }
+        }
+      ]
+    },
+    {
+      "case": "direct/tcp-up-1",
+      "main": {
+        "mbps": 1668.4313584503789,
+        "test_cpu_percent": 104.99303396366848,
+        "gateway_cpu_percent": 0.5932783827926424,
+        "gateway_rss_mib": 18.8984375,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 7,
+        "test_cpu_percent_per_gbps": 62.929190003468214,
+        "gateway_cpu_seconds_per_gbit": 0.003308305907977275,
+        "n": 3,
+        "mbps_range": [
+          1568.9214744729886,
+          1812.7780958972187
+        ]
+      },
+      "candidate": {
+        "mbps": 1809.170889564581,
+        "test_cpu_percent": 101.39043079808144,
+        "gateway_cpu_percent": 0.5932369912795382,
+        "gateway_rss_mib": 19.01953125,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 140,
+        "test_cpu_percent_per_gbps": 56.79029661230434,
+        "gateway_cpu_seconds_per_gbit": 0.00331405415176502,
+        "n": 3,
+        "mbps_range": [
+          1784.7590164203134,
+          1833.5793212672215
+        ]
+      },
+      "mbps_change_percent": 8.435440295543216,
+      "gateway_cpu_percent_change_percent": -0.006976743853259748,
+      "gateway_cpu_seconds_per_gbit_change_percent": 0.17375188231185668,
+      "test_cpu_percent_per_gbps_change_percent": -9.755239803381455,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 1812.7780958972187,
+            "test_cpu_percent": 100.29552999813686,
+            "gateway_cpu_percent": 0.5932783827926424,
+            "gateway_rss_mib": 18.93359375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 105,
+            "test_cpu_percent_per_gbps": 55.326975885868954,
+            "gateway_cpu_seconds_per_gbit": 0.003308305907977275
+          },
+          "candidate": {
+            "mbps": 1833.5793212672215,
+            "test_cpu_percent": 101.34192500718078,
+            "gateway_cpu_percent": 0.5941998019401765,
+            "gateway_rss_mib": 19.01953125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 252,
+            "test_cpu_percent_per_gbps": 55.269997775248385,
+            "gateway_cpu_seconds_per_gbit": 0.003270114240734658
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1668.4313584503789,
+            "test_cpu_percent": 104.99303396366848,
+            "gateway_cpu_percent": 2.1207964102365295,
+            "gateway_rss_mib": 18.8125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 3,
+            "test_cpu_percent_per_gbps": 62.929190003468214,
+            "gateway_cpu_seconds_per_gbit": 0.013175605978986121
+          },
+          "candidate": {
+            "mbps": 1784.7590164203134,
+            "test_cpu_percent": 101.39043079808144,
+            "gateway_cpu_percent": 0.5932369912795382,
+            "gateway_rss_mib": 18.80078125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 79,
+            "test_cpu_percent_per_gbps": 56.80903128392088,
+            "gateway_cpu_seconds_per_gbit": 0.0033599799755945417
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1568.9214744729886,
+            "test_cpu_percent": 105.18467080049058,
+            "gateway_cpu_percent": 0.3924756483200123,
+            "gateway_rss_mib": 18.8984375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 7,
+            "test_cpu_percent_per_gbps": 67.04266116047829,
+            "gateway_cpu_seconds_per_gbit": 0.0025475472589989337
+          },
+          "candidate": {
+            "mbps": 1809.170889564581,
+            "test_cpu_percent": 102.74335144071905,
+            "gateway_cpu_percent": 0.5894827827800532,
+            "gateway_rss_mib": 19.48046875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 140,
+            "test_cpu_percent_per_gbps": 56.79029661230434,
+            "gateway_cpu_seconds_per_gbit": 0.00331405415176502
+          }
+        }
+      ]
+    },
+    {
+      "case": "direct/tcp-up-8",
+      "main": {
+        "mbps": 1743.9781476848054,
+        "test_cpu_percent": 105.72842214631366,
+        "gateway_cpu_percent": 0.579209159559888,
+        "gateway_rss_mib": 18.90625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 1328,
+        "test_cpu_percent_per_gbps": 60.62485489664649,
+        "gateway_cpu_seconds_per_gbit": 0.0034222762550463423,
+        "n": 3,
+        "mbps_range": [
+          1729.09474215742,
+          1755.243464794866
+        ]
+      },
+      "candidate": {
+        "mbps": 1758.8876849346107,
+        "test_cpu_percent": 106.10790621691208,
+        "gateway_cpu_percent": 0.3922969532178135,
+        "gateway_rss_mib": 19.0,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0,
+        "tcp_retransmits": 1715,
+        "test_cpu_percent_per_gbps": 59.925234480819434,
+        "gateway_cpu_seconds_per_gbit": 0.002265797853186626,
+        "n": 3,
+        "mbps_range": [
+          1681.3937071004016,
+          1790.3131152545088
+        ]
+      },
+      "mbps_change_percent": 0.8549153709063395,
+      "gateway_cpu_percent_change_percent": -32.2702435306962,
+      "gateway_cpu_seconds_per_gbit_change_percent": -33.79266650827568,
+      "test_cpu_percent_per_gbps_change_percent": -1.1540158191219896,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 1755.243464794866,
+            "test_cpu_percent": 105.3521714395235,
+            "gateway_cpu_percent": 0.3927115265801647,
+            "gateway_rss_mib": 18.93359375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1667,
+            "test_cpu_percent_per_gbps": 60.0214007643868,
+            "gateway_cpu_seconds_per_gbit": 0.00227417268726899
+          },
+          "candidate": {
+            "mbps": 1790.3131152545088,
+            "test_cpu_percent": 106.10790621691208,
+            "gateway_cpu_percent": 0.391361138989656,
+            "gateway_rss_mib": 19.0,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1715,
+            "test_cpu_percent_per_gbps": 59.26779249551993,
+            "gateway_cpu_seconds_per_gbit": 0.0022186211850790997
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 1729.09474215742,
+            "test_cpu_percent": 107.0315393068284,
+            "gateway_cpu_percent": 0.579209159559888,
+            "gateway_rss_mib": 18.8203125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 1328,
+            "test_cpu_percent_per_gbps": 61.90033240936434,
+            "gateway_cpu_seconds_per_gbit": 0.0034222762550463423
+          },
+          "candidate": {
+            "mbps": 1758.8876849346107,
+            "test_cpu_percent": 105.4017569451322,
+            "gateway_cpu_percent": 0.3922969532178135,
+            "gateway_rss_mib": 18.78515625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 494,
+            "test_cpu_percent_per_gbps": 59.925234480819434,
+            "gateway_cpu_seconds_per_gbit": 0.002265797853186626
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 1743.9781476848054,
+            "test_cpu_percent": 105.72842214631366,
+            "gateway_cpu_percent": 0.5900408796015909,
+            "gateway_rss_mib": 18.90625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 721,
+            "test_cpu_percent_per_gbps": 60.62485489664649,
+            "gateway_cpu_seconds_per_gbit": 0.0034267851829186164
+          },
+          "candidate": {
+            "mbps": 1681.3937071004016,
+            "test_cpu_percent": 110.85951581711038,
+            "gateway_cpu_percent": 0.39494364410709154,
+            "gateway_rss_mib": 19.45703125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0,
+            "tcp_retransmits": 2805,
+            "test_cpu_percent_per_gbps": 65.93310974637221,
+            "gateway_cpu_seconds_per_gbit": 0.0023670248607750083
+          }
+        }
+      ]
+    },
+    {
+      "case": "direct/udp-up-1200",
+      "main": {
+        "mbps": 99.956598567133,
+        "test_cpu_percent": 34.166830275412075,
+        "gateway_cpu_percent": 0.5918174889058738,
+        "gateway_rss_mib": 19.03515625,
+        "gateway_write_kib_s": 13.23655022418444,
+        "lost_percent": 0,
+        "jitter_ms": 0.004687065531719747,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 343.3113929390886,
+        "gateway_cpu_seconds_per_gbit": 0.060273497020078365,
+        "n": 3,
+        "mbps_range": [
+          99.5213994586951,
+          99.97958443017866
+        ]
+      },
+      "candidate": {
+        "mbps": 99.96299488345787,
+        "test_cpu_percent": 42.29834686707437,
+        "gateway_cpu_percent": 0.7921125936627749,
+        "gateway_rss_mib": 19.10546875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0.0190409193997528,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 423.89695066258037,
+        "gateway_cpu_seconds_per_gbit": 0.07999744008191723,
+        "n": 3,
+        "mbps_range": [
+          99.7845037596027,
+          99.97238903982836
+        ]
+      },
+      "mbps_change_percent": 0.006399093623188357,
+      "gateway_cpu_percent_change_percent": 33.84406654274408,
+      "gateway_cpu_seconds_per_gbit_change_percent": 32.72407282966907,
+      "test_cpu_percent_per_gbps_change_percent": 23.473021688444096,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 99.97958443017866,
+            "test_cpu_percent": 33.68966428270833,
+            "gateway_cpu_percent": 0.5918174889058738,
+            "gateway_rss_mib": 19.03515625,
+            "gateway_write_kib_s": 13.414529748533129,
+            "lost_percent": 0,
+            "jitter_ms": 0.0028757288570550035,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 336.9654362409928,
+            "gateway_cpu_seconds_per_gbit": 0.05999923200983033
+          },
+          "candidate": {
+            "mbps": 99.97238903982836,
+            "test_cpu_percent": 36.643401423957826,
+            "gateway_cpu_percent": 0.5873736239216778,
+            "gateway_rss_mib": 19.10546875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.0037643509755588287,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 366.5352181326719,
+            "gateway_cpu_seconds_per_gbit": 0.059996928157278404
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 99.5213994586951,
+            "test_cpu_percent": 34.166830275412075,
+            "gateway_cpu_percent": 0.5913064569561899,
+            "gateway_rss_mib": 18.91796875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.46841104989345567,
+            "jitter_ms": 0.004687065531719747,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 343.3113929390886,
+            "gateway_cpu_seconds_per_gbit": 0.060273497020078365
+          },
+          "candidate": {
+            "mbps": 99.7845037596027,
+            "test_cpu_percent": 42.29834686707437,
+            "gateway_cpu_percent": 0.9834373120718374,
+            "gateway_rss_mib": 18.89453125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.07193514661502606,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 423.89695066258037,
+            "gateway_cpu_seconds_per_gbit": 0.10005635173729853
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 99.956598567133,
+            "test_cpu_percent": 38.01852565729347,
+            "gateway_cpu_percent": 1.16793090213392,
+            "gateway_rss_mib": 19.08203125,
+            "gateway_write_kib_s": 13.23655022418444,
+            "lost_percent": 0,
+            "jitter_ms": 0.00722711914384732,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 380.3503340678346,
+            "gateway_cpu_seconds_per_gbit": 0.12000076800491512
+          },
+          "candidate": {
+            "mbps": 99.96299488345787,
+            "test_cpu_percent": 42.71281014867011,
+            "gateway_cpu_percent": 0.7921125936627749,
+            "gateway_rss_mib": 19.46484375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.0190409193997528,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 427.2862192501031,
+            "gateway_cpu_seconds_per_gbit": 0.07999744008191723
+          }
+        }
+      ]
+    },
+    {
+      "case": "direct/udp-up-64",
+      "main": {
+        "mbps": 9.958713575328893,
+        "test_cpu_percent": 43.52087627217582,
+        "gateway_cpu_percent": 0.7868124257666811,
+        "gateway_rss_mib": 19.0390625,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0.012808389818494878,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 4370.130332896788,
+        "gateway_cpu_seconds_per_gbit": 0.7999774726343714,
+        "n": 3,
+        "mbps_range": [
+          9.51780021169029,
+          9.986402497808546
+        ]
+      },
+      "candidate": {
+        "mbps": 9.99623912089951,
+        "test_cpu_percent": 50.78072189810353,
+        "gateway_cpu_percent": 0.7838097109484949,
+        "gateway_rss_mib": 19.10546875,
+        "gateway_write_kib_s": 0.0,
+        "lost_percent": 0,
+        "jitter_ms": 0.01182933001001213,
+        "tcp_retransmits": 0,
+        "test_cpu_percent_per_gbps": 5079.718301905448,
+        "gateway_cpu_seconds_per_gbit": 0.7999774726343714,
+        "n": 3,
+        "mbps_range": [
+          9.9803066684147,
+          9.9967594421634
+        ]
+      },
+      "mbps_change_percent": 0.3768111743225555,
+      "gateway_cpu_percent_change_percent": -0.3816303250752884,
+      "gateway_cpu_seconds_per_gbit_change_percent": 0.0,
+      "test_cpu_percent_per_gbps_change_percent": 16.237226694754025,
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "mbps": 9.51780021169029,
+            "test_cpu_percent": 39.404177112101216,
+            "gateway_cpu_percent": 0.5936605150955769,
+            "gateway_rss_mib": 19.0390625,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.015095245758840732,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 4140.050876851021,
+            "gateway_cpu_seconds_per_gbit": 0.6299522647371878
+          },
+          "candidate": {
+            "mbps": 9.99623912089951,
+            "test_cpu_percent": 43.40203229105039,
+            "gateway_cpu_percent": 0.7838097109484949,
+            "gateway_rss_mib": 19.10546875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.03601846224062715,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 4341.836141185153,
+            "gateway_cpu_seconds_per_gbit": 0.7999774726343714
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "mbps": 9.958713575328893,
+            "test_cpu_percent": 43.52087627217582,
+            "gateway_cpu_percent": 0.7892273411748381,
+            "gateway_rss_mib": 18.91796875,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0.3645374674885826,
+            "jitter_ms": 0.011097217814925592,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 4370.130332896788,
+            "gateway_cpu_seconds_per_gbit": 0.802912581447453
+          },
+          "candidate": {
+            "mbps": 9.9803066684147,
+            "test_cpu_percent": 79.23807214106358,
+            "gateway_cpu_percent": 0.5869891195546334,
+            "gateway_rss_mib": 18.89453125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.007613683850958784,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 7939.442621721561,
+            "gateway_cpu_seconds_per_gbit": 0.5998234119875114
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "mbps": 9.986402497808546,
+            "test_cpu_percent": 47.324662686626894,
+            "gateway_cpu_percent": 0.7868124257666811,
+            "gateway_rss_mib": 19.08203125,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.012808389818494878,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 4738.910002577204,
+            "gateway_cpu_seconds_per_gbit": 0.7999774726343714
+          },
+          "candidate": {
+            "mbps": 9.9967594421634,
+            "test_cpu_percent": 50.78072189810353,
+            "gateway_cpu_percent": 1.5552845776753703,
+            "gateway_rss_mib": 19.46484375,
+            "gateway_write_kib_s": 0.0,
+            "lost_percent": 0,
+            "jitter_ms": 0.01182933001001213,
+            "tcp_retransmits": 0,
+            "test_cpu_percent_per_gbps": 5079.718301905448,
+            "gateway_cpu_seconds_per_gbit": 1.600004096010487
+          }
+        }
+      ]
+    }
+  ],
+  "latency": [
+    {
+      "mode": "direct",
+      "workload": "fresh",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 3034.7872687586296,
+        "p50_ms": 0.23733600028208457,
+        "p95_ms": 0.5273790002320311,
+        "p99_ms": 0.9404299999005161
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 2965.206293089942,
+        "p50_ms": 0.2417960004095221,
+        "p95_ms": 0.5515660004675738,
+        "p99_ms": 0.9849890002442407
+      }
+    },
+    {
+      "mode": "direct",
+      "workload": "persistent",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 12195.569915406606,
+        "p50_ms": 0.06676999964838615,
+        "p95_ms": 0.12350199995125877,
+        "p99_ms": 0.2563259995440603
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 12307.395415665082,
+        "p50_ms": 0.06654899971181294,
+        "p95_ms": 0.10497699986444786,
+        "p99_ms": 0.20144300015090266
+      }
+    },
+    {
+      "mode": "aes128",
+      "workload": "fresh",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 1318.2839687722326,
+        "p50_ms": 0.5900340001971927,
+        "p95_ms": 1.071885000783368,
+        "p99_ms": 1.8932789998871158
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 1375.9217740277084,
+        "p50_ms": 0.5759050000051502,
+        "p95_ms": 1.0344999991502846,
+        "p99_ms": 1.908383999762009
+      }
+    },
+    {
+      "mode": "aes128",
+      "workload": "persistent",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 6390.72242974215,
+        "p50_ms": 0.11345600069034845,
+        "p95_ms": 0.29033099963271525,
+        "p99_ms": 0.5641479992846143
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 6189.54669744539,
+        "p50_ms": 0.11435000033088727,
+        "p95_ms": 0.2719019994401606,
+        "p99_ms": 0.5333290000635316
+      }
+    },
+    {
+      "mode": "aes256",
+      "workload": "fresh",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 1423.3584514452123,
+        "p50_ms": 0.5720369999835384,
+        "p95_ms": 1.1100500005341019,
+        "p99_ms": 1.924461000271549
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 1142.959742763093,
+        "p50_ms": 0.5632170004901127,
+        "p95_ms": 1.4781299996684538,
+        "p99_ms": 2.757758999905491
+      }
+    },
+    {
+      "mode": "aes256",
+      "workload": "persistent",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 6496.37485395884,
+        "p50_ms": 0.11235799956921255,
+        "p95_ms": 0.2735400003075483,
+        "p99_ms": 0.5172350001885206
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 6098.185742206095,
+        "p50_ms": 0.11556200024642749,
+        "p95_ms": 0.3097180006079725,
+        "p99_ms": 0.602584999796818
+      }
+    },
+    {
+      "mode": "chacha20",
+      "workload": "fresh",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 1282.3019556442555,
+        "p50_ms": 0.5679290006810334,
+        "p95_ms": 1.1332780004522647,
+        "p99_ms": 2.5720369994814973
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 1409.1733005047884,
+        "p50_ms": 0.5420530005721957,
+        "p95_ms": 1.0627080000631395,
+        "p99_ms": 1.9943339993915288
+      }
+    },
+    {
+      "mode": "chacha20",
+      "workload": "persistent",
+      "main": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 6330.2244377024535,
+        "p50_ms": 0.11365600039425772,
+        "p95_ms": 0.2931829994849977,
+        "p99_ms": 0.4804460004379507
+      },
+      "candidate": {
+        "n": 9,
+        "requested": 4500,
+        "successes": 4500,
+        "success_fraction": 1.0,
+        "failures": 0,
+        "skipped": 0,
+        "setup_error_trials": 0,
+        "all_requests_succeeded": true,
+        "requests_per_second": 6297.779045381084,
+        "p50_ms": 0.1144620000559371,
+        "p95_ms": 0.28642300003411947,
+        "p99_ms": 0.5333660001269891
+      }
+    }
+  ],
+  "latency_note": "CPS includes failed-attempt time; quantiles describe successful requests and are medians of per-trial quantiles. Consult success counts before comparing latency."
+}

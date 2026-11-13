@@ -1,7 +1,7 @@
 //! Shared command adaptation for HTTP and automatic management clients.
 use super::{ApiResult, persistence::ApiError};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandRoute {
@@ -68,7 +68,7 @@ pub enum ControlCommand {
         expected_generation: u32,
     },
     UpdateProviders {
-        name: Option<String>,
+        names: Option<BTreeSet<String>>,
         expected_generation: u32,
     },
     Mutation(CommandRoute),
@@ -98,7 +98,7 @@ impl ControlCommand {
                     .expect("validated generation") as u32,
             },
             CommandRoute::UpdateProviders(name) => Self::UpdateProviders {
-                name,
+                names: name.map(|name| BTreeSet::from([name])),
                 expected_generation: body["expected_generation"]
                     .as_u64()
                     .expect("validated generation") as u32,

@@ -95,57 +95,58 @@ pub(in crate::runtime) async fn prepare_frozen(
     bind: bool,
 ) -> Result<PreparedReload> {
     let previous = selector.snapshot.load_full();
-    let config = inputs.config.clone();
-    let registry = previous
-        .registry
-        .prepare(&group_names(&config), Instant::now())?;
-    let groups = Arc::new(
-        previous
-            .groups
-            .prepare_reload(&config.groups, &config.nodes)?,
-    );
-    let rules = Arc::new(Rules::compile(
-        &config.rules,
-        &registry.target_map(),
-        &inputs.providers,
-    )?);
-    let generation = previous
-        .generation
-        .checked_add(1)
-        .context("rule generation exhausted")?;
-    let mut retired = previous.retired.clone();
-    for entry in &registry.removed {
-        retired.insert(entry.name.clone(), previous.groups.clone());
-    }
-    for name in registry.target_map().keys() {
-        retired.remove(name);
-    }
-    let next = Arc::new(Snapshot {
-        config,
-        rules,
-        providers: inputs.providers.clone(),
-        groups,
-        registry,
-        retired,
-        generation,
-    });
-    struct NullSink;
-    impl DnsMapSink for NullSink {
-        fn upsert(&self, _: Ipv4Addr, _: &DnsIpRecord) -> Result<()> {
-            Ok(())
+    let compilation_previous = previous.clone();
+    let frozen = inputs.clone();
+    let next = candidates::blocking(move || {
+        let previous = compilation_previous;
+        let config = frozen.config.clone();
+        let registry = previous
+            .registry
+            .prepare(&group_names(&config), Instant::now())?;
+        let groups = Arc::new(
+            previous
+                .groups
+                .prepare_reload(&config.groups, &config.nodes)?,
+        );
+        let rules = Arc::new(Rules::compile(
+            &config.rules,
+            &registry.target_map(),
+            &frozen.providers,
+        )?);
+        let generation = previous
+            .generation
+            .checked_add(1)
+            .context("rule generation exhausted")?;
+        let mut retired = previous.retired.clone();
+        for entry in &registry.removed {
+            retired.insert(entry.name.clone(), previous.groups.clone());
         }
-    }
-    let _ = DnsState::new(
-        dns_snapshot(&next),
-        Arc::new(NullSink),
-        Arc::new(crate::dns::DirectDnsTransport::default()),
-    )?;
-    let private = isolated_selector(&previous, &inputs.config)?;
-    let manager = ProviderManager::new(
-        &inputs.root.path,
-        state_dir(&inputs.config),
-        Arc::new(ProxyDownloader::new(private)),
-    );
+        for name in registry.target_map().keys() {
+            retired.remove(name);
+        }
+        let next = Arc::new(Snapshot {
+            config,
+            rules,
+            providers: frozen.providers.clone(),
+            groups,
+            registry,
+            retired,
+            generation,
+        });
+        struct NullSink;
+        impl DnsMapSink for NullSink {
+            fn upsert(&self, _: Ipv4Addr, _: &DnsIpRecord) -> Result<()> {
+                Ok(())
+            }
+        }
+        let _ = DnsState::new(
+            dns_snapshot(&next),
+            Arc::new(NullSink),
+            Arc::new(crate::dns::DirectDnsTransport::default()),
+        )?;
+        Ok(next)
+    })
+    .await?;
     let servers = if bind {
         new_listeners(&next, selector).await?
     } else {
@@ -154,7 +155,6 @@ pub(in crate::runtime) async fn prepare_frozen(
     Ok(PreparedReload {
         previous,
         next,
-        manager,
         servers,
         inputs: Some(inputs.clone()),
     })
@@ -163,23 +163,13 @@ pub(in crate::runtime) async fn prepare_frozen(
 impl GatewayApi {
     pub(super) async fn prepare_inputs(&self, source: Source, fetch: Fetch) -> Result<Inputs> {
         let current = self.current();
-        let source = match source {
-            Source::Disk(path) => {
-                let root = candidates::FileInput::read(&path)?;
-                let config = Config::parse(std::str::from_utf8(&root.bytes)?)?;
-                Source::Frozen {
-                    config: Box::new(config),
-                    root,
-                    verify_root: true,
-                }
-            }
-            source => source,
-        };
+        let source = candidates::freeze_source(source).await?;
         let config = match &source {
             Source::Frozen { config, .. } | Source::Effective { config, .. } => *config.clone(),
             Source::Disk(_) => unreachable!("disk source was frozen"),
         };
-        let private = isolated_selector(&current, &config)?;
+        let snapshot = current.clone();
+        let private = candidates::blocking(move || isolated_selector(&snapshot, &config)).await?;
         candidates::prepare(
             source,
             &self.config_path,
@@ -195,7 +185,9 @@ impl GatewayApi {
             .map_err(|error|if error.to_string().contains("source_changed"){error}else{ApiError::new("config_invalid","configuration validation failed",422)
                 .with_details(json!({"diagnostics":[{"phase":"prepare","code":"config_invalid","source":"config.yaml","line":null,"column":null,
                     "path":null,"severity":"error","message":"configuration or dependency is invalid"}]})).into()})?;
-        let _tokens = candidates::token_set(&inputs)
+        let token_inputs = inputs.clone();
+        let _tokens = candidates::blocking(move || candidates::token_set(&token_inputs))
+            .await
             .map_err(|_| ApiError::new("config_invalid", "API token inputs are invalid", 422))?;
         let current = self.current();
         let structural = restart_fields(&current.config, &inputs.config);
@@ -210,22 +202,29 @@ impl GatewayApi {
             })?;
         let digest = inputs.digest.clone();
         let source_sha = inputs.root.sha256.clone();
-        let mut difference = config_diff(&current.config, &inputs.config);
         let effective = self
             .effective
             .lock()
             .map_err(|_| anyhow!("input lock poisoned"))?
             .clone();
-        difference["providers"] = json!(
-            inputs
-                .provider_bytes
-                .iter()
-                .map(|(name, bytes)| json!({"name":name,
+        let difference_inputs = inputs.clone();
+        let difference_current = current.clone();
+        let difference = candidates::blocking(move || {
+            let inputs = difference_inputs;
+            let mut difference = config_diff(&difference_current.config, &inputs.config);
+            difference["providers"] = json!(
+                inputs
+                    .provider_bytes
+                    .iter()
+                    .map(|(name, bytes)| json!({"name":name,
             "content_changed":effective.provider_bytes.get(name).is_none_or(|old|**old!=**bytes),
             "before_sha256":effective.provider_bytes.get(name).map(|old|candidates::sha256(old)),
             "after_sha256":candidates::sha256(bytes)}))
-                .collect::<Vec<_>>()
-        );
+                    .collect::<Vec<_>>()
+            );
+            Ok(difference)
+        })
+        .await?;
         let id = self.candidates.insert(
             command.identity.actor.clone(),
             current.generation,
@@ -251,13 +250,13 @@ impl GatewayApi {
                     .into(),
             );
         }
-        candidate.inputs.verify_sources()?;
+        candidate.inputs.verify_sources_async().await?;
         let staging_inputs = candidate.inputs.clone();
         let stage_parent = state_dir(&self.current().config).join("control-staging");
         let operation_id = command.operation.id.clone();
         let staged =
-            tokio::task::spawn_blocking(move || staging_inputs.stage(&stage_parent, &operation_id))
-                .await??;
+            candidates::blocking(move || staging_inputs.stage(&stage_parent, &operation_id))
+                .await?;
         let stage_guard = crate::runtime::resources::StagedInputsGuard::new(staged.clone());
         let resource = self.resource_gate.clone().lock_owned().await;
         ensure!(!self.stopping.load(Ordering::Acquire), "not_ready");

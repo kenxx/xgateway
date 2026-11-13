@@ -32,6 +32,8 @@ fn bpf_kernel_verifier() {
         .expect("kernel verifier accepts classifier and pinned protection hook");
     verify_expiry_race_and_guard_fragments(&mut bpf);
     verify_reclamation_budget(&mut bpf);
+    verify_lifecycle_reference_sweep(&mut bpf);
+    verify_dns_reclamation_budget(&mut bpf);
     use xgateway_common::{GUARD_CAPACITY, GUARD_CLOSED, ipv4_key};
     let target = FlowKey {
         saddr: ipv4_key([203, 0, 113, 9]),
@@ -835,6 +837,176 @@ fn verify_reclamation_budget(bpf: &mut Bpf) {
     }
     bpf.guard_reclaim_cursor = Default::default();
     bpf.session_reclaim_cursor = Default::default();
+}
+
+fn verify_lifecycle_reference_sweep(bpf: &mut Bpf) {
+    use std::collections::{BTreeMap, BTreeSet};
+    use xgateway_common::{DnsEntry, ipv4_key};
+    let key = |sport| FlowKey {
+        saddr: ipv4_key([198, 18, 220, 1]),
+        daddr: ipv4_key([198, 18, 220, 2]),
+        sport,
+        dport: 443,
+        proto: 6,
+        _pad: [0; 3],
+    };
+    let flow = |target, generation, cookie| FlowEntry {
+        cookie,
+        ..FlowEntry::new(target, 0, generation, 1)
+    };
+    {
+        let mut flows =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap()).unwrap();
+        for port in 0..12_000 {
+            flows
+                .insert(key(port), flow(DIRECT, 9001, u64::from(port) + 100_000), 0)
+                .unwrap();
+        }
+        flows
+            .insert(key(20_000), flow(60, 9002, 200_000), 0)
+            .unwrap();
+        flows
+            .insert(key(20_002), flow(63, 9006, 200_002), 0)
+            .unwrap();
+    }
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("SESSION_META").unwrap())
+        .unwrap()
+        .insert(key(20_001), flow(61, 9003, 200_001), 0)
+        .unwrap();
+    let old_dns = ipv4_key([198, 18, 221, 1]);
+    let expired_dns = ipv4_key([198, 18, 221, 2]);
+    bpf.upsert_dns(old_dns, DnsEntry::new_at_generation(62, 0, u64::MAX, 9004))
+        .unwrap();
+    bpf.upsert_dns(expired_dns, DnsEntry::new_at_generation(64, 0, 0, 9005))
+        .unwrap();
+    // Queued SYN: no registry owner or SESSION_META. Its only proof after
+    // reserve is the guard's recovery payload, which cancel can restore.
+    bpf.reserve_tcp_guard(key(20_002), 200_002).unwrap();
+    assert!(bpf.flow_identity(key(20_002)).unwrap().is_none());
+    assert!(!bpf.bounded_flows(10_000).unwrap().complete);
+    let references = bpf.lifecycle_references(1).unwrap();
+    for generation in 9001..=9004 {
+        assert!(references.generations.contains(&generation));
+    }
+    assert!(references.generations.contains(&9006));
+    assert!(
+        !references.generations.contains(&9005),
+        "expired DNS cannot recreate attribution"
+    );
+    assert!(BTreeSet::from([60, 61, 62, 63]).is_subset(&references.targets));
+    let now = Instant::now();
+    let mut registry =
+        crate::lifecycle::GroupRegistry::from_targets(&BTreeMap::from([("removed".into(), 64)]))
+            .unwrap()
+            .prepare(&[], now)
+            .unwrap();
+    let released = registry.release_drained(&references.targets, now, Duration::from_secs(3600));
+    assert_eq!(
+        released.len(),
+        1,
+        "12k unrelated flows must not prevent an empty target retiring"
+    );
+    assert!(!released[0].forced);
+    assert_eq!(bpf.target_tcp_flows(60).unwrap().len(), 1);
+    assert_eq!(
+        bpf.target_tcp_flows(61).unwrap().len(),
+        1,
+        "evicted FLOW retains socket proof"
+    );
+    assert_eq!(
+        bpf.target_tcp_flows(63).unwrap().len(),
+        1,
+        "pending guard remains recoverable"
+    );
+    bpf.withdraw_target_dns(62).unwrap();
+    assert!(!bpf.lifecycle_references(1).unwrap().targets.contains(&62));
+    assert!(
+        bpf.withdraw_target_dns(DIRECT).is_err(),
+        "active routing cannot be withdrawn"
+    );
+    assert!(bpf.cancel_tcp_guard(key(20_002), 200_002).unwrap());
+    assert_eq!(
+        bpf.flow_identity(key(20_002)).unwrap().unwrap().generation,
+        9006
+    );
+    assert!(
+        bpf.lifecycle_references(1)
+            .unwrap()
+            .generations
+            .contains(&9006)
+    );
+    {
+        let mut flows =
+            HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("FLOW").unwrap()).unwrap();
+        for port in (0..12_000).chain([20_000, 20_002]) {
+            flows.remove(&key(port)).unwrap();
+        }
+    }
+    HashMap::<_, FlowKey, FlowEntry>::try_from(bpf.ebpf.map_mut("SESSION_META").unwrap())
+        .unwrap()
+        .remove(&key(20_001))
+        .unwrap();
+    HashMap::<_, FlowKey, TcpGuard>::try_from(bpf.ebpf.map_mut("TCP_GUARD").unwrap())
+        .unwrap()
+        .remove(&key(20_002))
+        .unwrap();
+    HashMap::<_, u32, DnsEntry>::try_from(bpf.ebpf.map_mut("DNS_IP").unwrap())
+        .unwrap()
+        .remove(&expired_dns)
+        .unwrap();
+    bpf.guard_reclaim_cursor = Default::default();
+    bpf.session_reclaim_cursor = Default::default();
+}
+
+fn verify_dns_reclamation_budget(bpf: &mut Bpf) {
+    use xgateway_common::DnsEntry;
+    let keys: Vec<u32> = (0..4096).map(|offset| 0xcb00_0000 + offset).collect();
+    for key in &keys {
+        bpf.upsert_dns(*key, DnsEntry::new_at_generation(DIRECT, 0, 0, 9010))
+            .unwrap();
+    }
+    // Leave stale expired values buffered inside a real kernel batch cursor.
+    bpf.dns_cleanup_cursor
+        .read(map_data(bpf.ebpf.map("DNS_IP").unwrap()).unwrap(), 1)
+        .unwrap();
+    for key in &keys {
+        bpf.upsert_dns(*key, DnsEntry::new_at_generation(DIRECT, 0, u64::MAX, 9011))
+            .unwrap();
+    }
+    assert_eq!(
+        bpf.expire_dns(1).unwrap(),
+        0,
+        "a refresh between batches must survive stale cursor rows"
+    );
+    for key in keys.iter().step_by(2) {
+        bpf.upsert_dns(*key, DnsEntry::new_at_generation(DIRECT, 0, 0, 9012))
+            .unwrap();
+    }
+    let mut removed = 0;
+    for _ in 0..128 {
+        let count = bpf.expire_dns(1).unwrap();
+        assert!(count <= 128, "DNS deletion budget");
+        removed += count;
+    }
+    assert_eq!(
+        removed,
+        keys.len() / 2,
+        "resumed scans eventually reclaim all expired entries"
+    );
+    let mut dns =
+        HashMap::<_, u32, DnsEntry>::try_from(bpf.ebpf.map_mut("DNS_IP").unwrap()).unwrap();
+    for (index, key) in keys.iter().enumerate() {
+        if index % 2 == 0 {
+            assert!(matches!(
+                dns.get(key, 0),
+                Err(aya::maps::MapError::KeyNotFound)
+            ));
+        } else {
+            assert_eq!(dns.get(key, 0).unwrap().generation, 9011);
+            dns.remove(key).unwrap();
+        }
+    }
+    bpf.dns_cleanup_cursor = Default::default();
 }
 
 /// Run after the eBPF build, without root or any kernel BPF capabilities:

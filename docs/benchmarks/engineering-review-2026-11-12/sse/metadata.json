@@ -1,0 +1,50 @@
+{
+  "revisions": {
+    "baseline": "0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "883db67b3e7a4812c36e150c3f644101b4224a47"
+  },
+  "build_fingerprint": {
+    "target_strategy": "separate-source-commit-subdirectories-v1",
+    "harness_sha256": "5bee5e2f3524d64106d47222b1e98f19b82a9d7759c1f6ce0e4a43c0810270d2",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "build_environment": {
+      "CARGO_PROFILE_RELEASE_LTO": "false",
+      "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+    }
+  },
+  "runner_sha256": "ff0d2700964c0b6af64edb4eb442a05af7c21ace76eee80ee4666c6a647f791c",
+  "source_repo": "/workspace/xgateway-bench-frozen",
+  "pinned_cpu": 0,
+  "allowed_cpus": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "seconds": 5,
+  "subscribers": [
+    1,
+    4,
+    32
+  ],
+  "repeats": 3,
+  "build_directory": "/workspace/xgateway/target/engineering-bench-variants",
+  "build_directories": {
+    "baseline": "/workspace/xgateway/target/engineering-bench-variants/0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "/workspace/xgateway/target/engineering-bench-variants/883db67b3e7a4812c36e150c3f644101b4224a47"
+  },
+  "binary_sha256": {
+    "baseline": "25a64760c3a007761486c9e692196e088df7eaf8935fad96405bc38a8df9061c",
+    "candidate": "857d5894ebba8acc7143c69dac209eb2f999f35a66d91871180832c9eadc2fbb"
+  },
+  "host": "Linux feb8344345af 6.18.57 #1 SMP Tue Oct 20 21:56:04 UTC 2026 x86_64 GNU/Linux",
+  "reused_binaries": {
+    "baseline": "/workspace/xgateway/target/engineering-review-bench/sse-build/bench-baseline",
+    "candidate": "/workspace/xgateway/target/engineering-review-bench/sse-build/bench-candidate"
+  },
+  "build_worktrees": {},
+  "reused_build_worktrees": false,
+  "scope": "public API router and continuously drained SSE bodies; file SQLite; no TCP/BPF/data-plane backend"
+}

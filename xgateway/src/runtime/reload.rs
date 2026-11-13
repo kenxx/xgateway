@@ -14,7 +14,6 @@ pub(super) struct PreparedReload {
     pub(super) inputs: Option<Inputs>,
     pub(super) previous: Arc<Snapshot>,
     pub(super) next: Arc<Snapshot>,
-    pub(super) manager: ProviderManager,
     pub(super) servers: Vec<(u16, ProxyServer)>,
 }
 #[cfg(test)]
@@ -133,7 +132,7 @@ pub(super) async fn commit_reload(
         dns,
         bpf,
         listeners,
-        manager,
+        manager: _,
         store: _,
         dhcp,
     } = context;
@@ -141,7 +140,6 @@ pub(super) async fn commit_reload(
         inputs: frozen_inputs,
         previous,
         next,
-        manager: next_manager,
         servers,
     } = prepared;
     if let Some(inputs) = &frozen_inputs {
@@ -256,7 +254,6 @@ pub(super) async fn commit_reload(
     }
     selector.snapshot.store(next.clone());
     drop(staging);
-    *manager = next_manager;
     tracing::info!(
         generation = next.generation,
         "rules/groups/configuration updated; existing flows remain pinned"

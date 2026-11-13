@@ -6,9 +6,14 @@ import { invalidationRevision } from '../api/invalidations';
 import { refreshQueue } from './refreshQueue';
 import { pageValue, trafficValue } from '../api/contract';
 
-interface QueryOptions {
+interface ReadOptions {
   enabled?: boolean;
   eventFamilies?: string[];
+}
+interface QueryOptions extends ReadOptions {
+  refreshIntervalMs?: number;
+  /** Keep this callback stable; changing it starts a new query identity. */
+  prepareQuery?: (query: Query) => Query;
 }
 function queryKey(query?: Query): string {
   return JSON.stringify(
@@ -49,10 +54,13 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const refreshRequest = useRef<() => void>(() => undefined);
-  const source = useRef<{ client: object; path: string; key: string } | null>(null);
+  const source = useRef<{
+    client: object; path: string; key: string; prepareQuery: QueryOptions['prepareQuery'];
+  } | null>(null);
   const key = queryKey(query);
   const stableQuery = useMemo(() => Object.fromEntries(JSON.parse(key)) as Query, [key]);
   const enabled = options.enabled !== false;
+  const { prepareQuery, refreshIntervalMs } = options;
   const refresh = useCallback(() => refreshRequest.current(), []);
   const familyKey = JSON.stringify(options.eventFamilies ?? null);
   const families = useMemo(() => JSON.parse(familyKey) as string[] | undefined, [familyKey]);
@@ -61,19 +69,21 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
   useEffect(() => {
     setData(undefined);
     setError(null);
-  }, [client, path, key]);
+  }, [client, path, key, prepareQuery]);
   useEffect(() => {
     if (!client || !enabled) {
       setLoading(false);
       return;
     }
-    source.current = { client, path, key };
+    source.current = { client, path, key, prepareQuery };
     const controller = new AbortController();
     const queue = refreshQueue(async () => {
       setLoading(true);
       setError(null);
       try {
-        const value = await client.get<T>(path, stableQuery, { signal: controller.signal });
+        const value = await client.get<T>(path, prepareQuery?.(stableQuery) ?? stableQuery, {
+          signal: controller.signal,
+        });
         if (path === '/traffic') trafficValue(value);
         if (!controller.signal.aborted) setData(value);
       } catch (failure) {
@@ -84,17 +94,22 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
     });
     refreshRequest.current = () => { void queue.refresh(); };
     void queue.refresh();
+    const timer = refreshIntervalMs && refreshIntervalMs > 0 ? setInterval(() => {
+      if (document.visibilityState === 'visible') void queue.refresh();
+    }, refreshIntervalMs) : undefined;
     return () => {
+      if (timer !== undefined) clearInterval(timer);
       queue.stop();
       controller.abort();
       refreshRequest.current = () => undefined;
     };
-  }, [client, enabled, path, key, stableQuery]);
+  }, [client, enabled, path, key, stableQuery, prepareQuery, refreshIntervalMs]);
   const current =
     source.current !== null &&
     source.current.client === client &&
     source.current.path === path &&
-    source.current.key === key;
+    source.current.key === key &&
+    source.current.prepareQuery === prepareQuery;
   return {
     data: enabled && current ? data : undefined,
     loading: !!client && enabled && (!current || loading),
@@ -103,7 +118,7 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
   };
 }
 
-export function useCollection<T>(path: string, query?: Query, options: QueryOptions = {}) {
+export function useCollection<T>(path: string, query?: Query, options: ReadOptions = {}) {
   const { client, invalidations } = useGateway();
   const [data, setData] = useState<Page<T>>();
   const [loading, setLoading] = useState(false);

@@ -1,7 +1,7 @@
 //! Ordered event publication, pinned replay snapshots and cursor validation.
 
 use super::{
-    ApiError, ControlMetadata, ControlStore, OutboxEvent, ReplayPage, ReplaySnapshot,
+    ApiError, ControlMetadata, ControlStore, EventCursor, OutboxEvent, ReplayPage, ReplaySnapshot,
     schema::read_metadata,
     util::{random_id, to_sql_id},
 };
@@ -249,7 +249,10 @@ fn read_event_page(
             Some(
                 serde_json::from_str(&data)
                     .map(|data| OutboxEvent {
-                        id: format!("{}:{id}", metadata.event_epoch),
+                        id: EventCursor {
+                            epoch: metadata.event_epoch.clone(),
+                            sequence: id as u64,
+                        },
                         event_type,
                         data,
                     })

@@ -21,6 +21,8 @@ P.add_argument('--ss-single-threaded-implicit', action='store_true', help='Serve
 P.add_argument('--ss-server', default='/repo/target/gateway-baseline-tools/ssserver')
 P.add_argument('--udp-large-rate', default='100M')
 P.add_argument('--gateway-cpus', default='0,1')
+P.add_argument('--client-cpus', default='2')
+P.add_argument('--server-cpus', default='3')
 P.add_argument('--bpf-object', default='/repo/target/bpfel-unknown-none/release/xgateway-ebpf')
 P.add_argument('--seconds', type=int, default=10)
 P.add_argument('--repeats', type=int, default=3)
@@ -128,7 +130,7 @@ def measure(label, processes, command=None, duration=None):
     if command:
         client_out = tempfile.TemporaryFile(mode='w+')
         client_err = tempfile.TemporaryFile(mode='w+')
-        client = sp.Popen(['ip', 'netns', 'exec', 'c', 'taskset', '-c', '2'] + command, stdout=client_out, stderr=client_err, text=True)
+        client = sp.Popen(['ip', 'netns', 'exec', 'c', 'taskset', '-c', A.client_cpus] + command, stdout=client_out, stderr=client_err, text=True)
     while (client.poll() is None if client else time.monotonic() - t0 < duration):
         cg_memory_peak = max(cg_memory_peak, cgroup()['memory.current'])
         if client:
@@ -161,7 +163,8 @@ def measure(label, processes, command=None, duration=None):
     for name in processes:
         b, e = before[name], after[name]
         if b and e:
-            result['resources'][name] = {'cpu_percent_one_core': (e['cpu_s'] - b['cpu_s']) / elapsed * 100,
+            result['resources'][name] = {'cpu_seconds': e['cpu_s'] - b['cpu_s'],
+                'cpu_percent_one_core': (e['cpu_s'] - b['cpu_s']) / elapsed * 100,
                 'peak_rss_mib': max([b['rss_kib'], e['rss_kib']] + [s['rss_kib'] for s in samples[name]]) / 1024,
                 'end_pss_mib': e['pss_kib'] / 1024, 'write_bytes': e['write_bytes'] - b['write_bytes'],
                 'write_bytes_per_second': (e['write_bytes'] - b['write_bytes']) / elapsed,
@@ -246,12 +249,12 @@ def main():
         'iperf_version': run('iperf3', '--version'), 'ssserver_version': run(A.ss_server, '--version'),
         'arguments': vars(A), 'diagnostic_loopback_fib_guard': 'unconditional LAN drop for 127.0.0.1:9090' if A.diagnostics and A.without_flowtable else None, 'hashes': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in [A.daemon, A.bpf_object, A.ss_server]},
         'offloads': {i: run('ethtool', '-k', i, ns='g') for i in ['xg-lan', 'xg-wan']},
-        'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': A.gateway_cpus, 'client': '2', 'ss_and_iperf_server': '3'}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
+        'filesystem': run('df', '-T', '/results'), 'cpu_affinity': {'gateway': A.gateway_cpus, 'client': A.client_cpus, 'ss_and_iperf_server': A.server_cpus}, 'cgroup_initial': cgroup(), 'host_cpu_stat': Path('/proc/stat').read_text(), 'memory_info': Path('/proc/meminfo').read_text()}
     (OUT / 'environment.json').write_text(json.dumps(meta, indent=2))
-    iperf_server = start(['iperf3', '-s'], 'u', '3', OUT / 'iperf-server.log')
+    iperf_server = start(['iperf3', '-s'], 'u', A.server_cpus, OUT / 'iperf-server.log')
     echo_server = None
     if A.latency:
-        echo_server = start(['python3', '/repo/scripts/benchmarks/gateway-latency.py', 'server'], 'u', '3', OUT / 'echo-server.log')
+        echo_server = start(['python3', '/repo/scripts/benchmarks/gateway-latency.py', 'server'], 'u', A.server_cpus, OUT / 'echo-server.log')
     for mode in A.modes:
         directory = OUT / mode
         directory.mkdir(exist_ok=True)
@@ -269,7 +272,7 @@ def main():
             else:
                 path = config(mode, directory)
                 if mode in METHODS:
-                    ss = start([A.ss_server, '-c', str(directory / 'ss.json')] + ([] if A.ss_single_threaded_implicit else ['--single-threaded']), 'u', '3', directory / 'ss.log')
+                    ss = start([A.ss_server, '-c', str(directory / 'ss.json')] + ([] if A.ss_single_threaded_implicit else ['--single-threaded']), 'u', A.server_cpus, directory / 'ss.log')
                     time.sleep(1)
                     if ss.poll() is not None:
                         raise RuntimeError((directory / 'ss.log').read_text())
@@ -315,7 +318,7 @@ def main():
                     busy_before = DIAG.contention(run, daemon.pid) if A.diagnostics and daemon else None
                     before = {name: snap(p.pid) for name, p in processes.items()}
                     t0 = time.monotonic()
-                    sample = json.loads(run('taskset', '-c', '2', 'python3', '/repo/scripts/benchmarks/gateway-latency.py', 'client', '--count', str(A.latency_count), '--samples', ns='c'))
+                    sample = json.loads(run('taskset', '-c', A.client_cpus, 'python3', '/repo/scripts/benchmarks/gateway-latency.py', 'client', '--count', str(A.latency_count), '--samples', ns='c'))
                     samples.append(sample)
                     elapsed = time.monotonic() - t0
                     diagnostic_samples.append({'elapsed': elapsed, 'before': before,

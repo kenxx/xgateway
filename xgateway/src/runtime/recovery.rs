@@ -210,7 +210,7 @@ pub(super) fn restore_staged(
             .context("recovery provider input missing")?;
         providers.insert(
             name.clone(),
-            crate::providers::parse_provider(spec, &bytes)?,
+            Arc::new(crate::providers::parse_provider(spec, &bytes)?),
         );
         provider_bytes.insert(name.clone(), bytes);
         if let Some(path) = &spec.path {
@@ -256,6 +256,7 @@ pub(super) fn restore_staged(
         providers: Arc::new(providers),
         provider_bytes,
         provider_errors: BTreeMap::new(),
+        refreshed_providers: BTreeMap::new(),
         verify_root: false,
         digest: intent.after["candidate_digest"]
             .as_str()

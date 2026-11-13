@@ -176,29 +176,8 @@ pub(super) fn archive_targets(snapshot: &Snapshot) -> BTreeMap<u16, String> {
 
 pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
     let snapshot = api.selector.snapshot.load_full();
-    let flows = api
-        .bpf
-        .lock()
-        .map_err(|_| anyhow!("BPF map lock poisoned"))?
-        .bounded_flows(10_000)?;
-    let sessions = api.selector.sessions.bounded_snapshot(false, 10_000);
-    let mut referenced: BTreeSet<u32> = flows
-        .items
-        .iter()
-        .map(|(_, flow)| flow.generation)
-        .collect();
-    referenced.extend(
-        sessions
-            .items
-            .iter()
-            .filter_map(|session| session.attribution.config_generation),
-    );
-    let complete = flows.complete
-        && sessions.complete
-        && sessions
-            .items
-            .iter()
-            .all(|session| session.attribution.config_generation.is_some());
+    let (references, complete) = lifecycle_references(&api.selector, &api.bpf).await?;
+    let referenced = references.generations;
     {
         let mut history = api
             .selector

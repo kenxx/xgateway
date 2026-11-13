@@ -41,8 +41,10 @@ pub fn parse_geoip_dat(bytes: &[u8]) -> Result<RuleSet> {
         } else {
             networks.into_iter().map(Matcher::IpCidr).collect()
         };
-        set.rules.extend(rules.iter().cloned());
-        set.categories.insert(code, rules);
+        let start = set.rules.len();
+        set.rules.extend(rules);
+        set.categories
+            .insert(code, (start..set.rules.len()).collect());
     }
     Ok(set)
 }
@@ -76,7 +78,7 @@ mod tests {
         .encode_to_vec();
         let parsed = parse_geoip_dat(&bytes).unwrap();
         assert_eq!(
-            parsed.categories["cn"],
+            parsed.category("cn").unwrap(),
             vec![Matcher::IpNotCidrs(vec!["10.0.0.0/8".parse().unwrap()])]
         );
     }

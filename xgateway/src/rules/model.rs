@@ -22,18 +22,19 @@ pub enum Matcher {
     IpNotCidrs(Vec<Ipv4Net>),
 }
 
-/// A provider preserves its matchers, including geosite/geoip categories.
+/// A provider owns each matcher once; categories and attributes index that pool.
+/// GeoSite/GeoIP categories never duplicate matcher strings or CIDR vectors.
 /// Expanding a provider never changes the enclosing rule's identifier.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RuleSet {
     pub rules: Vec<Matcher>,
-    pub categories: BTreeMap<String, Vec<Matcher>>,
+    pub categories: BTreeMap<String, Vec<usize>>,
     pub geosite_entries: BTreeMap<String, Vec<GeositeEntry>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GeositeEntry {
-    pub matcher: Matcher,
+    pub rule_index: usize,
     pub attributes: BTreeSet<String>,
 }
 
@@ -76,7 +77,7 @@ impl RuleSet {
                         .iter()
                         .all(|filter| entry.attributes.contains(*filter))
                 })
-                .map(|entry| entry.matcher.clone())
+                .map(|entry| self.rules[entry.rule_index].clone())
                 .collect());
         }
         let mut selected = base.clone();
@@ -85,6 +86,9 @@ impl RuleSet {
             let attributed = self.categories.get(&key);
             selected.retain(|matcher| attributed.is_some_and(|items| items.contains(matcher)));
         }
-        Ok(selected)
+        Ok(selected
+            .into_iter()
+            .map(|index| self.rules[index].clone())
+            .collect())
     }
 }

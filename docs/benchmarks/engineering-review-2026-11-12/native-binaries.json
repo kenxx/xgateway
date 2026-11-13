@@ -1,0 +1,20 @@
+{
+  "sources": {
+    "baseline": "0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "883db67b3e7a4812c36e150c3f644101b4224a47"
+  },
+  "sha256": {
+    "baseline": {
+      "xgatewayd": "30f3958744163145c21a8cca30c585bfb401568d1994a1bd7230233e683bd817",
+      "xgateway-ebpf": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+    },
+    "candidate": {
+      "xgatewayd": "c925d02b31c88d246775a309bf0c6cef4eacd5fff1c1ce072a1094caa5533606",
+      "xgateway-ebpf": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+    }
+  },
+  "current_production_sources_match_candidate_snapshot": true,
+  "build_command": "cargo build --release --locked -p xgateway --bin xgatewayd",
+  "candidate_rebuilt_after_explicit_package_clean": true,
+  "discarded_candidate_sha256": "30f3958744163145c21a8cca30c585bfb401568d1994a1bd7230233e683bd817"
+}

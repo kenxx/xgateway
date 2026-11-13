@@ -10,11 +10,49 @@ const MAX_BUFFER_RESERVE: u64 = 64 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct Buffer {
     pub(super) pending: Vec<Batch>,
+    pub(super) committed: Option<Arc<CommittedTraffic>>,
     bytes: usize,
     reserve: u64,
     deadline: Option<Instant>,
     maintenance_at: Option<i64>,
     snapshot: Option<Arc<Snapshot>>,
+}
+
+/// Exact proxy counters from a successfully committed sample. Keep the latest
+/// receipt in the buffer so cancellation cannot lose the retirement evidence.
+pub(crate) struct CommittedTraffic {
+    epoch: String,
+    proxy: Vec<ProxySample>,
+}
+
+impl CommittedTraffic {
+    pub(super) fn capture(batch: &Batch) -> Result<Self> {
+        let proxy = batch
+            .readings
+            .iter()
+            .filter_map(|reading| {
+                reading.node.as_ref().map(|node| {
+                    Ok(ProxySample {
+                        ip: reading.ip.parse()?,
+                        node: node.clone(),
+                        source: reading.source.clone(),
+                        upload: reading.upload,
+                        download: reading.download,
+                    })
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            epoch: batch.epoch.clone(),
+            proxy,
+        })
+    }
+
+    pub(crate) fn acknowledge(&self, epoch: &str, meter: &ProxyMeter) {
+        if self.epoch == epoch {
+            meter.acknowledge(&self.proxy);
+        }
+    }
 }
 
 type Overlay = super::query::pending::Overlay;
@@ -144,8 +182,12 @@ pub(super) fn reserve(batches: &[Batch]) -> u64 {
 }
 
 impl Store {
-    /// Returns true only when this sample was committed and may be acknowledged.
-    pub(crate) async fn sample_traffic(&self, batch: Batch) -> Result<bool> {
+    /// Returns the latest committed counters, which may precede this sample
+    /// when capacity forced an early flush. Pending counters are never receipts.
+    pub(crate) async fn sample_traffic(
+        &self,
+        batch: Batch,
+    ) -> Result<Option<Arc<CommittedTraffic>>> {
         let bytes = validate(&batch)?;
         ensure!(
             bytes <= MAX_BUFFER_BYTES,
@@ -176,10 +218,9 @@ impl Store {
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
-            self.flush_traffic_locked(guard).await?;
-            return Ok(true);
+            guard = self.flush_traffic_locked(guard).await?;
         }
-        Ok(false)
+        Ok(guard.committed.clone())
     }
 
     pub(crate) async fn flush_traffic(&self) -> Result<()> {
@@ -196,6 +237,7 @@ impl Store {
             return Ok(guard);
         };
         let at = last.at;
+        let committed = Arc::new(CommittedTraffic::capture(last)?);
         let reserve = reserve(&guard.pending);
         self.with_traffic_writer(at, reserve, move |connection| {
             let mut guard = guard;
@@ -206,6 +248,7 @@ impl Store {
             // Keep ownership through commit and clearing, even if the caller
             // cancels while spawn_blocking is completing the transaction.
             guard.pending.clear();
+            guard.committed = Some(committed);
             guard.snapshot = None;
             guard.bytes = 0;
             guard.reserve = 0;

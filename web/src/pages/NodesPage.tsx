@@ -14,12 +14,15 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import { useServiceMutation } from '../hooks/useServiceMutation';
+import { MutationStatus } from './ServiceUi';
 import { useCollection } from '../hooks/useQuery';
 import HealthcheckResults from './HealthcheckResults';
 import { trafficBytes, trafficTime, type HealthcheckResult } from './trafficUtils';
 
 export default function NodesPage() {
-  const { connection, execute } = useGateway();
+  const { connection } = useGateway();
+  const mutation = useServiceMutation();
   const [status, setStatus] = useState('active');
   const [health, setHealth] = useState('');
   const query = useMemo<Query>(
@@ -34,8 +37,7 @@ export default function NodesPage() {
   const collection = useCollection<Node>('/nodes', query, {
     eventFamilies: ['config', 'health', 'selection', 'node'],
   });
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const busy = mutation.busyKey;
   const [checks, setChecks] = useState<HealthcheckResult | null>(null);
   const [checkedNode, setCheckedNode] = useState('');
   const data = collection.data;
@@ -51,22 +53,15 @@ export default function NodesPage() {
       node.config_generation !== data.meta.config_generation
     )
       return;
-    setBusy(node.name);
-    setError(null);
-    try {
-      const operation = await execute<HealthcheckResult>({
-        method: 'POST',
-        path: `/nodes/${encodeURIComponent(node.name)}/healthcheck`,
-        body: { expected_generation: data.meta.config_generation },
-      });
+    await mutation.run<HealthcheckResult>({
+      method: 'POST',
+      path: `/nodes/${encodeURIComponent(node.name)}/healthcheck`,
+      body: { expected_generation: data.meta.config_generation },
+    }, (operation) => {
       setChecks(operation.result);
       setCheckedNode(node.name);
-      await collection.refresh();
-    } catch (reason) {
-      setError(reason);
-    } finally {
-      setBusy(null);
-    }
+      collection.refresh();
+    }, node.name);
   }
 
   return (
@@ -110,15 +105,7 @@ export default function NodesPage() {
           配置正在发布，暂时无法启动测速。
         </div>
       )}
-      {error != null && (
-        <ErrorState
-          error={error}
-          onRetry={() => {
-            setError(null);
-            void collection.refresh();
-          }}
-        />
-      )}
+      <MutationStatus mutation={mutation} showSuccess={false} />
       {collection.error != null && (
         <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
       )}

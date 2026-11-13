@@ -32,6 +32,7 @@ jobs:
               - 'web/**'
               - '.github/workflows/**'
             core:
+              - 'web/src/api/contract.json'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'xgateway/**'

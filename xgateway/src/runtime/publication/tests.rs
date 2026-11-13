@@ -162,3 +162,53 @@ async fn typed_rollback_error_preserves_status_details_and_context() {
     assert_eq!(mapped.code, error.code);
     assert_eq!(mapped.details, error.details);
 }
+
+#[test]
+fn byte_identical_publication_clears_stale_provider_status_without_replacing_payloads() {
+    let source = include_bytes!("../../../../config.example.yaml");
+    let mut config = Config::parse(std::str::from_utf8(source).unwrap()).unwrap();
+    let spec = crate::config::ProviderConfig {
+        provider_type: "clash".into(),
+        behavior: Some("domain".into()),
+        path: None,
+        url: Some("https://example.invalid/provider".into()),
+        interval: Duration::from_secs(3600),
+        via: "DIRECT".into(),
+    };
+    config.rule_providers.insert("remote".into(), spec.clone());
+    let mut effective = Inputs {
+        config,
+        root: FileInput {
+            path: PathBuf::from("config.yaml"),
+            bytes: Arc::new(source.to_vec()),
+            sha256: candidates::sha256(source),
+        },
+        local: vec![],
+        providers: Arc::new(BTreeMap::from([(
+            "remote".into(),
+            Arc::new(crate::providers::parse_provider(&spec, b"example.org\n").unwrap()),
+        )])),
+        provider_bytes: BTreeMap::from([("remote".into(), Arc::new(b"example.org\n".to_vec()))]),
+        provider_errors: BTreeMap::from([("remote".into(), "offline".into())]),
+        refreshed_providers: BTreeMap::new(),
+        verify_root: false,
+        digest: "same".into(),
+        bytes: source.len(),
+    };
+    let payloads = effective.providers.clone();
+    let mut published = effective.clone();
+    published.provider_errors.clear();
+    published
+        .refreshed_providers
+        .insert("remote".into(), Instant::now());
+    assert!(!published.changed_from(&effective));
+    let mut observations = BTreeMap::from([(
+        "remote".into(),
+        json!({"status":"stale", "last_error":"offline"}),
+    )]);
+    reconcile_provider_status(&mut effective, &mut observations, &published);
+    assert!(effective.provider_errors.is_empty());
+    assert_eq!(observations["remote"]["status"], "ok");
+    assert_eq!(observations["remote"]["last_error"], Value::Null);
+    assert!(Arc::ptr_eq(&payloads, &effective.providers));
+}

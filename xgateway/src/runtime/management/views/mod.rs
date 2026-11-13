@@ -129,7 +129,7 @@ impl GatewayApi {
                 | "/dhcp/leases"
                 | "/rule-providers"
         ) {
-            view.list(endpoint, query).map_err(|error| {
+            view.validate_list_query(endpoint, query).map_err(|error| {
                 ApiError::new(error.code, error.message, error.status).with_details(error.details)
             })?;
         }

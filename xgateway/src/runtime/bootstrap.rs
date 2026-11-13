@@ -12,7 +12,14 @@ pub(super) async fn bootstrap_inputs(
     let current = selector.snapshot.load_full();
     let pending = control.pending_intents().await?;
     if let Some(intent) = pending.into_iter().find(|intent| intent.domain == "config") {
-        match restore_staged(&intent, config_path, state_dir(&current.config)) {
+        let recovery_intent = intent.clone();
+        let recovery_path = config_path.to_owned();
+        let recovery_directory = state_dir(&current.config).to_owned();
+        match candidates::blocking(move || {
+            restore_staged(&recovery_intent, &recovery_path, &recovery_directory)
+        })
+        .await
+        {
             Ok(inputs) => {
                 anyhow::ensure!(
                     inputs.config.storage.path == current.config.storage.path,
@@ -41,13 +48,20 @@ pub(super) async fn bootstrap_inputs(
             }
         }
     }
-    let root = FileInput::read(config_path)?;
-    let config = Config::parse(std::str::from_utf8(&root.bytes)?)?;
+    let Source::Frozen { config, root, .. } =
+        candidates::freeze_source(Source::Disk(config_path.to_owned())).await?
+    else {
+        unreachable!()
+    };
+    let config = *config;
     anyhow::ensure!(
         config.storage.path == current.config.storage.path,
         "source_changed: storage path changed during startup"
     );
-    let private = private_selector(&config, selector)?;
+    let private_config = config.clone();
+    let private_live = selector.clone();
+    let private =
+        candidates::blocking(move || private_selector(&private_config, &private_live)).await?;
     let inputs = candidates::prepare(
         Source::Frozen {
             config: Box::new(config),
@@ -62,7 +76,8 @@ pub(super) async fn bootstrap_inputs(
     )
     .await?;
     let metadata = control.metadata().await?;
-    let fingerprint = input_fingerprint(&inputs)?;
+    let fingerprint_inputs = inputs.clone();
+    let fingerprint = candidates::blocking(move || input_fingerprint(&fingerprint_inputs)).await?;
     let unchanged = previous.as_ref().is_some_and(|previous| {
         previous.fingerprint == fingerprint && previous.generation == metadata.config_generation
     });
@@ -99,25 +114,29 @@ pub(super) async fn prepare_bootstrap_publication(
     if bootstrap.recovering.is_some() {
         return Ok(());
     }
-    bootstrap.inputs.verify_sources()?;
+    bootstrap.inputs.verify_sources_async().await?;
     let generation = bootstrap.generation;
     let current = api.control.metadata().await?.config_generation;
-    if bootstrap.previous.as_ref().is_some_and(|record| {
-        record.fingerprint == input_fingerprint(&bootstrap.inputs).unwrap_or_default()
-            && current == generation
-    }) {
+    let fingerprint_inputs = bootstrap.inputs.clone();
+    let fingerprint = candidates::blocking(move || input_fingerprint(&fingerprint_inputs)).await?;
+    if bootstrap
+        .previous
+        .as_ref()
+        .is_some_and(|record| record.fingerprint == fingerprint && current == generation)
+    {
         return Ok(());
     }
-    let staging = bootstrap.inputs.stage(
-        &state_dir(&bootstrap.inputs.config).join("control-staging"),
-        &candidates::opaque_id("startup"),
-    )?;
-    let record = staged_record(
-        &bootstrap.inputs,
-        staging.clone(),
-        generation,
-        bootstrap.group_targets.clone(),
-    )?;
+    let staging_inputs = bootstrap.inputs.clone();
+    let targets = bootstrap.group_targets.clone();
+    let (staging, record) = candidates::blocking(move || {
+        let staging = staging_inputs.stage(
+            &state_dir(&staging_inputs.config).join("control-staging"),
+            &candidates::opaque_id("startup"),
+        )?;
+        let record = staged_record(&staging_inputs, staging.clone(), generation, targets)?;
+        Ok((staging, record))
+    })
+    .await?;
     let invalidated =
         invalid_overrides(&bootstrap.inputs.config, api.store.load_selections().await?);
     let rule_labels = api
@@ -145,19 +164,22 @@ pub(super) async fn publish_bootstrap(
         .publish_frozen(
             &bootstrap.inputs.config.rule_providers,
             &bootstrap.inputs.provider_bytes,
+            &bootstrap.inputs.refreshed_providers,
         )
         .await?;
     if let Some(intent) = &bootstrap.recovering {
-        let record = staged_record(
-            &bootstrap.inputs,
-            PathBuf::from(
-                intent.after["staging_path"]
-                    .as_str()
-                    .context("recovery path missing")?,
-            ),
-            bootstrap.generation,
-            bootstrap.group_targets.clone(),
-        )?;
+        let record_inputs = bootstrap.inputs.clone();
+        let staging = PathBuf::from(
+            intent.after["staging_path"]
+                .as_str()
+                .context("recovery path missing")?,
+        );
+        let generation = bootstrap.generation;
+        let targets = bootstrap.group_targets.clone();
+        let record = candidates::blocking(move || {
+            staged_record(&record_inputs, staging, generation, targets)
+        })
+        .await?;
         let invalidated =
             invalid_overrides(&bootstrap.inputs.config, api.store.load_selections().await?);
         api.control

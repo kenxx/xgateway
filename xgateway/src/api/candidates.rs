@@ -20,6 +20,27 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_CANDIDATE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 
+/// Bound CPU/file preparation separately from Tokio's packet-serving workers.
+/// The permit lives in the blocking closure even if its async waiter is cancelled.
+static PREPARATION_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+pub(crate) async fn blocking<T, F>(work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    let permit = PREPARATION_WORK
+        .acquire()
+        .await
+        .context("preparation queue closed")?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .context("preparation worker failed")?
+}
+
 pub fn opaque_id(prefix: &str) -> String {
     let bytes: [u8; 18] = rand::random();
     format!("{prefix}_{}", URL_SAFE_NO_PAD.encode(bytes))
@@ -83,14 +104,20 @@ pub struct Inputs {
     pub config: Config,
     pub root: FileInput,
     pub local: Vec<FileInput>,
-    pub providers: Arc<BTreeMap<String, RuleSet>>,
+    pub providers: Arc<BTreeMap<String, Arc<RuleSet>>>,
     pub provider_bytes: BTreeMap<String, Arc<Vec<u8>>>,
     pub provider_errors: BTreeMap<String, String>,
+    /// Successful remote fetches in this candidate, not cache publications.
+    pub refreshed_providers: BTreeMap<String, Instant>,
     pub verify_root: bool,
     pub digest: String,
     pub bytes: usize,
 }
 impl Inputs {
+    pub async fn verify_sources_async(&self) -> Result<()> {
+        let inputs = self.clone();
+        blocking(move || inputs.verify_sources()).await
+    }
     pub fn verify_sources(&self) -> Result<()> {
         if self.verify_root {
             self.root.verify()?;
@@ -219,6 +246,39 @@ pub enum Fetch {
     Update(BTreeSet<String>),
 }
 
+pub(crate) async fn freeze_source(source: Source) -> Result<Source> {
+    match source {
+        Source::Disk(path) => {
+            blocking(move || {
+                let root = FileInput::read(&path)?;
+                let config = Config::parse(std::str::from_utf8(&root.bytes)?)?;
+                Ok(Source::Frozen {
+                    config: Box::new(config),
+                    root,
+                    verify_root: true,
+                })
+            })
+            .await
+        }
+        source => Ok(source),
+    }
+}
+
+async fn parse_download(
+    spec: crate::config::ProviderConfig,
+    bytes: Vec<u8>,
+) -> Result<(Arc<Vec<u8>>, Arc<RuleSet>)> {
+    blocking(move || {
+        ensure!(
+            bytes.len() as u64 <= MAX_FILE,
+            "provider exceeds byte limit"
+        );
+        let rules = Arc::new(parse_provider(&spec, &bytes)?);
+        Ok((Arc::new(bytes), rules))
+    })
+    .await
+}
+
 pub async fn prepare(
     source: Source,
     config_path: &Path,
@@ -227,113 +287,144 @@ pub async fn prepare(
     fetch: Fetch,
     digest_key: &[u8; 32],
 ) -> Result<Inputs> {
-    let (config, root, verify_root) = match source {
-        Source::Disk(path) => {
-            tokio::task::spawn_blocking(move || -> Result<_> {
-                let root = FileInput::read(&path)?;
-                let config = Config::parse(std::str::from_utf8(&root.bytes)?)?;
-                Ok((config, root, true))
-            })
-            .await??
-        }
+    let (config, root, verify_root) = match freeze_source(source).await? {
         Source::Effective { config, root } => (*config, root, false),
         Source::Frozen {
             config,
             root,
             verify_root,
         } => (*config, root, verify_root),
+        Source::Disk(_) => unreachable!("disk source was frozen"),
     };
-    let base = config_path.parent().unwrap_or(Path::new("."));
+    let base = config_path.parent().unwrap_or(Path::new(".")).to_owned();
     let mut local = Vec::new();
     let mut providers = BTreeMap::new();
     let mut provider_bytes = BTreeMap::new();
     let mut provider_errors = BTreeMap::new();
+    let mut refreshed_providers = BTreeMap::new();
     for (name, spec) in &config.rule_providers {
-        let bytes = if let Some(path) = &spec.path {
-            let input = FileInput::read(&base.join(path))?;
+        let (bytes, rules) = if let Some(path) = &spec.path {
+            let path = base.join(path);
+            let spec = spec.clone();
+            let (input, rules) = blocking(move || {
+                let input = FileInput::read(&path)?;
+                let rules = Arc::new(parse_provider(&spec, &input.bytes)?);
+                Ok((input, rules))
+            })
+            .await?;
             let bytes = input.bytes.clone();
             local.push(input);
-            bytes
+            (bytes, rules)
         } else {
             let should_fetch = match &fetch {
                 Fetch::Validate => true,
                 Fetch::Update(names) => names.contains(name),
             };
             let previous = cache.join(format!("{name}.rules"));
-            if should_fetch {
+            let download = if should_fetch {
                 let url = spec.url.as_deref().context("provider URL missing")?;
-                match downloader.download(url, &spec.via).await.and_then(|bytes| {
-                    parse_provider(spec, &bytes)?;
-                    Ok(bytes)
-                }) {
-                    Ok(bytes) => Arc::new(bytes),
-                    Err(error) if matches!(fetch, Fetch::Validate) => {
-                        provider_errors.insert(name.clone(), format!("{error:#}"));
-                        Arc::new(
-                            std::fs::read(previous)
-                                .context("provider unavailable without valid cache")?,
-                        )
-                    }
-                    Err(_) => bail!("provider update failed for {name}"),
+                match downloader.download(url, &spec.via).await {
+                    Ok(bytes) => Some(parse_download(spec.clone(), bytes).await),
+                    Err(error) => Some(Err(error)),
                 }
             } else {
-                Arc::new(std::fs::read(previous).context("effective provider cache missing")?)
+                None
+            };
+            match download {
+                Some(Ok(parsed)) => {
+                    refreshed_providers.insert(name.clone(), Instant::now());
+                    parsed
+                }
+                result => {
+                    if let Some(Err(error)) = result {
+                        if !matches!(fetch, Fetch::Validate) {
+                            bail!("provider update failed for {name}");
+                        }
+                        provider_errors.insert(name.clone(), format!("{error:#}"));
+                    }
+                    let spec = spec.clone();
+                    blocking(move || {
+                        let input = FileInput::read(&previous)
+                            .context("provider unavailable without valid cache")?;
+                        let rules = Arc::new(parse_provider(&spec, &input.bytes)?);
+                        Ok((input.bytes, rules))
+                    })
+                    .await?
+                }
             }
         };
-        ensure!(
-            bytes.len() as u64 <= MAX_FILE,
-            "provider exceeds byte limit"
-        );
-        providers.insert(name.clone(), parse_provider(spec, &bytes)?);
+        providers.insert(name.clone(), rules);
         provider_bytes.insert(name.clone(), bytes);
     }
-    if let Some(api) = &config.api {
-        for token in &api.tokens {
-            let path = if token.token_file.is_absolute() {
-                token.token_file.clone()
-            } else {
-                base.join(&token.token_file)
-            };
-            let snapshot =
-                super::auth::TokenSnapshot::read(token.name.clone(), token.role, path.clone())?;
-            let bytes = snapshot.secret_bytes().to_vec();
-            local.push(FileInput {
-                path,
-                sha256: sha256(&bytes),
-                bytes: Arc::new(bytes),
-            });
+    let digest_key = *digest_key;
+    blocking(move || {
+        if let Some(api) = &config.api {
+            for token in &api.tokens {
+                let path = if token.token_file.is_absolute() {
+                    token.token_file.clone()
+                } else {
+                    base.join(&token.token_file)
+                };
+                let snapshot =
+                    super::auth::TokenSnapshot::read(token.name.clone(), token.role, path.clone())?;
+                let bytes = snapshot.secret_bytes().to_vec();
+                local.push(FileInput {
+                    path,
+                    sha256: sha256(&bytes),
+                    bytes: Arc::new(bytes),
+                });
+            }
         }
-    }
-    local.sort_by(|a, b| a.path.cmp(&b.path));
-    local.dedup_by(|a, b| a.path == b.path);
-    let bytes = root.bytes.len()
-        + local.iter().map(|f| f.bytes.len()).sum::<usize>()
-        + provider_bytes.values().map(|f| f.len()).sum::<usize>();
-    ensure!(bytes <= MAX_CANDIDATE_BYTES, "candidate resource_limit");
-    let mut mac = Hmac::<Sha256>::new_from_slice(digest_key).expect("HMAC key");
-    mac.update(root.sha256.as_bytes());
-    for input in &local {
+        local.sort_by(|a, b| a.path.cmp(&b.path));
+        local.dedup_by(|a, b| a.path == b.path);
+        let mut inputs = Inputs {
+            config,
+            root,
+            local,
+            providers: Arc::new(providers),
+            provider_bytes,
+            provider_errors,
+            refreshed_providers,
+            verify_root,
+            digest: String::new(),
+            bytes: 0,
+        };
+        refresh_digest(&mut inputs, &digest_key)?;
+        inputs.verify_sources()?;
+        Ok(inputs)
+    })
+    .await
+}
+
+/// Called only on a bounded preparation worker.
+fn refresh_digest(inputs: &mut Inputs, key: &[u8; 32]) -> Result<()> {
+    inputs.bytes = inputs.root.bytes.len()
+        + inputs
+            .local
+            .iter()
+            .map(|input| input.bytes.len())
+            .sum::<usize>()
+        + inputs
+            .provider_bytes
+            .values()
+            .map(|bytes| bytes.len())
+            .sum::<usize>();
+    ensure!(
+        inputs.bytes <= MAX_CANDIDATE_BYTES,
+        "candidate resource_limit"
+    );
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC key");
+    mac.update(inputs.root.sha256.as_bytes());
+    for input in &inputs.local {
         mac.update(input.path.as_os_str().as_encoded_bytes());
         mac.update(input.sha256.as_bytes());
     }
-    for (name, content) in &provider_bytes {
+    for (name, bytes) in &inputs.provider_bytes {
         mac.update(name.as_bytes());
-        mac.update(sha256(content).as_bytes());
+        mac.update(sha256(bytes).as_bytes());
     }
-    let digest = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-    let inputs = Inputs {
-        config,
-        root,
-        local,
-        providers: Arc::new(providers),
-        provider_bytes,
-        provider_errors,
-        verify_root,
-        digest,
-        bytes,
-    };
-    inputs.verify_sources()?;
-    Ok(inputs)
+    inputs.digest = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    Ok(())
 }
 
 pub fn token_set(inputs: &Inputs) -> Result<super::auth::TokenSet> {
@@ -374,7 +465,9 @@ pub async fn update_effective(
 ) -> Result<Inputs> {
     let mut next = previous.clone();
     next.verify_root = false;
-    next.verify_sources()?;
+    next.refreshed_providers.clear();
+    next.verify_sources_async().await?;
+    // Only the map of Arcs is copied: unchanged provider payloads stay shared.
     let mut parsed = next.providers.as_ref().clone();
     for name in names {
         let spec = next
@@ -387,33 +480,21 @@ pub async fn update_effective(
             .download(url, &spec.via)
             .await
             .context("provider download failed")?;
-        ensure!(bytes.len() as u64 <= MAX_FILE, "provider resource_limit");
-        let rules = parse_provider(spec, &bytes)?;
+        let (bytes, rules) = parse_download(spec.clone(), bytes).await?;
         parsed.insert(name.clone(), rules);
-        next.provider_bytes.insert(name.clone(), Arc::new(bytes));
+        next.provider_bytes.insert(name.clone(), bytes);
         next.provider_errors.remove(name);
+        next.refreshed_providers
+            .insert(name.clone(), Instant::now());
     }
     next.providers = Arc::new(parsed);
-    next.bytes = next.root.bytes.len()
-        + next.local.iter().map(|i| i.bytes.len()).sum::<usize>()
-        + next.provider_bytes.values().map(|b| b.len()).sum::<usize>();
-    ensure!(
-        next.bytes <= MAX_CANDIDATE_BYTES,
-        "candidate resource_limit"
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC key");
-    mac.update(next.root.sha256.as_bytes());
-    for input in &next.local {
-        mac.update(input.path.as_os_str().as_encoded_bytes());
-        mac.update(input.sha256.as_bytes());
-    }
-    for (name, bytes) in &next.provider_bytes {
-        mac.update(name.as_bytes());
-        mac.update(sha256(bytes).as_bytes());
-    }
-    next.digest = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-    next.verify_sources()?;
-    Ok(next)
+    let key = *key;
+    blocking(move || {
+        refresh_digest(&mut next, &key)?;
+        next.verify_sources()?;
+        Ok(next)
+    })
+    .await
 }
 
 pub struct Candidate<T> {
@@ -480,7 +561,7 @@ impl<T> Candidates<T> {
         );
         Ok(id)
     }
-    pub fn take(&self, id: &str, principal: &str, generation: u32) -> Result<Candidate<T>> {
+    fn consume(&self, id: &str, principal: &str, generation: u32) -> Result<Candidate<T>> {
         let mut entries = self
             .entries
             .lock()
@@ -508,7 +589,11 @@ impl<T> Candidates<T> {
             candidate.base_generation == generation,
             "generation_conflict"
         );
-        candidate.inputs.verify_sources()?;
+        Ok(candidate)
+    }
+    pub async fn take(&self, id: &str, principal: &str, generation: u32) -> Result<Candidate<T>> {
+        let candidate = self.consume(id, principal, generation)?;
+        candidate.inputs.verify_sources_async().await?;
         Ok(candidate)
     }
     pub fn prune(&self) -> Result<()> {
@@ -551,6 +636,7 @@ mod tests {
             providers: Arc::new(BTreeMap::new()),
             provider_bytes: BTreeMap::new(),
             provider_errors: BTreeMap::new(),
+            refreshed_providers: BTreeMap::new(),
             verify_root: true,
             digest: "test".into(),
         }
@@ -579,6 +665,7 @@ mod tests {
             providers: Arc::new(BTreeMap::new()),
             provider_bytes: BTreeMap::new(),
             provider_errors: BTreeMap::new(),
+            refreshed_providers: BTreeMap::new(),
             verify_root: true,
             digest: "test".into(),
             bytes: bytes.len(),
@@ -626,33 +713,31 @@ mod tests {
         assert!(result.is_err());
         assert!(result.err().unwrap().to_string().contains("source_changed"));
     }
-    #[test]
-    fn consume_is_atomic_and_expired_private_resources_are_pruned() {
+    #[tokio::test]
+    async fn consume_is_atomic_and_expired_private_resources_are_pruned() {
         let temp = tempfile::tempdir().unwrap();
         let candidates = Arc::new(Candidates::default());
         let id = candidates
             .insert("actor".into(), 1, basic_inputs(&temp), vec![], ())
             .unwrap();
-        assert!(candidates.take(&id, "different", 1).is_err());
+        assert!(candidates.take(&id, "different", 1).await.is_err());
         let mut handles = Vec::new();
         for _ in 0..8 {
             let candidates = candidates.clone();
             let id = id.clone();
-            handles.push(std::thread::spawn(move || {
-                candidates.take(&id, "actor", 1).is_ok()
+            handles.push(tokio::spawn(async move {
+                candidates.take(&id, "actor", 1).await.is_ok()
             }));
         }
-        assert_eq!(
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap())
-                .filter(|success| *success)
-                .count(),
-            1
-        );
+        let mut successes = 0;
+        for handle in handles {
+            successes += usize::from(handle.await.unwrap());
+        }
+        assert_eq!(successes, 1);
         assert!(
             candidates
                 .take(&id, "actor", 1)
+                .await
                 .err()
                 .unwrap()
                 .to_string()
@@ -671,8 +756,8 @@ mod tests {
         candidates.prune().unwrap();
         assert!(candidates.entries.lock().unwrap().is_empty());
     }
-    #[test]
-    fn failed_submission_consumes_candidate_and_releases_private_quota() {
+    #[tokio::test]
+    async fn failed_submission_consumes_candidate_and_releases_private_quota() {
         let temp = tempfile::tempdir().unwrap();
         let candidates = Candidates::default();
         let inputs = basic_inputs(&temp);
@@ -681,11 +766,12 @@ mod tests {
             .insert("actor".into(), 1, inputs, vec![], ())
             .unwrap();
         std::fs::write(path, b"changed").unwrap();
-        assert!(candidates.take(&id, "different", 1).is_err());
+        assert!(candidates.take(&id, "different", 1).await.is_err());
         assert_eq!(candidates.entries.lock().unwrap().len(), 1);
         assert!(
             candidates
                 .take(&id, "actor", 1)
+                .await
                 .err()
                 .unwrap()
                 .to_string()
@@ -695,6 +781,7 @@ mod tests {
         assert!(
             candidates
                 .take(&id, "actor", 1)
+                .await
                 .err()
                 .unwrap()
                 .to_string()
@@ -724,7 +811,7 @@ mod tests {
             .insert("remote".into(), spec.clone());
         effective.providers = Arc::new(BTreeMap::from([(
             "remote".into(),
-            parse_provider(&spec, b"old.example\n").unwrap(),
+            Arc::new(parse_provider(&spec, b"old.example\n").unwrap()),
         )]));
         effective
             .provider_bytes
@@ -755,5 +842,228 @@ mod tests {
             effective.provider_bytes["remote"].as_slice(),
             b"old.example\n"
         );
+    }
+    fn remote_spec(url: &str) -> crate::config::ProviderConfig {
+        crate::config::ProviderConfig {
+            provider_type: "clash".into(),
+            behavior: Some("domain".into()),
+            path: None,
+            url: Some(url.into()),
+            interval: Duration::from_secs(3600),
+            via: "DIRECT".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn candidate_pipeline_validates_before_publication_and_preserves_previous_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, root, mut config) = source(&temp);
+        config
+            .rule_providers
+            .insert("remote".into(), remote_spec("https://example.invalid/list"));
+        let cache = temp.path().join("providers");
+        let prepare_with = |bytes| {
+            prepare(
+                Source::Effective {
+                    config: Box::new(config.clone()),
+                    root: root.clone(),
+                },
+                &path,
+                &cache,
+                Arc::new(Download(bytes)),
+                Fetch::Validate,
+                &[7; 32],
+            )
+        };
+        let first = prepare_with(b"payload: [old.example]\n".to_vec())
+            .await
+            .unwrap();
+        assert!(!cache.exists(), "preparation must not publish cache bytes");
+        assert_eq!(
+            first
+                .refreshed_providers
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["remote".into()])
+        );
+        let mut manager = crate::providers::ProviderManager::new(temp.path());
+        manager
+            .publish_frozen(
+                &config.rule_providers,
+                &first.provider_bytes,
+                &first.refreshed_providers,
+            )
+            .await
+            .unwrap();
+        let cached = std::fs::read(cache.join("remote.rules")).unwrap();
+        let fallback = prepare_with(b"payload: [42]\n".to_vec()).await.unwrap();
+        assert_eq!(fallback.providers["remote"], first.providers["remote"]);
+        assert!(fallback.refreshed_providers.is_empty());
+        assert!(fallback.provider_errors.contains_key("remote"));
+        assert_eq!(std::fs::read(cache.join("remote.rules")).unwrap(), cached);
+        // Updating explicitly fails instead of accepting a malformed replacement.
+        assert!(
+            update_effective(
+                &first,
+                &BTreeSet::from(["remote".into()]),
+                Arc::new(Download(b"payload: [42]\n".to_vec())),
+                &[7; 32]
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(std::fs::read(cache.join("remote.rules")).unwrap(), cached);
+    }
+
+    #[tokio::test]
+    async fn local_provider_is_frozen_relative_to_configuration_and_detects_later_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, root, mut config) = source(&temp);
+        std::fs::write(temp.path().join("local.rules"), "local.example\n").unwrap();
+        let mut local = remote_spec("https://unused.invalid");
+        local.url = None;
+        local.path = Some("local.rules".into());
+        config.rule_providers.insert("local".into(), local);
+        let inputs = prepare(
+            Source::Effective {
+                config: Box::new(config),
+                root,
+            },
+            &path,
+            temp.path(),
+            Arc::new(Download(vec![])),
+            Fetch::Validate,
+            &[7; 32],
+        )
+        .await
+        .unwrap();
+        assert_eq!(inputs.providers["local"].rules.len(), 1);
+        assert!(inputs.refreshed_providers.is_empty());
+        inputs.verify_sources_async().await.unwrap();
+        std::fs::write(temp.path().join("local.rules"), "new.example\n").unwrap();
+        assert!(inputs.verify_sources_async().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn updating_one_provider_shares_unchanged_payload_and_fetches_only_requested_name() {
+        struct OneDownload;
+        impl ProviderDownloader for OneDownload {
+            fn download<'a>(
+                &'a self,
+                url: &'a str,
+                _: &'a str,
+            ) -> crate::providers::DownloadFuture<'a> {
+                Box::pin(async move {
+                    ensure!(
+                        url == "https://example.invalid/fast",
+                        "unrequested provider downloaded"
+                    );
+                    Ok(b"new.example\n".to_vec())
+                })
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let mut inputs = basic_inputs(&temp);
+        let fast = remote_spec("https://example.invalid/fast");
+        let slow = remote_spec("https://example.invalid/slow");
+        inputs.config.rule_providers =
+            BTreeMap::from([("fast".into(), fast.clone()), ("slow".into(), slow.clone())]);
+        inputs.providers = Arc::new(BTreeMap::from([
+            (
+                "fast".into(),
+                Arc::new(parse_provider(&fast, b"old.example\n").unwrap()),
+            ),
+            (
+                "slow".into(),
+                Arc::new(parse_provider(&slow, b"slow.example\n").unwrap()),
+            ),
+        ]));
+        inputs.provider_bytes = BTreeMap::from([
+            ("fast".into(), Arc::new(b"old.example\n".to_vec())),
+            ("slow".into(), Arc::new(b"slow.example\n".to_vec())),
+        ]);
+        let next = update_effective(
+            &inputs,
+            &BTreeSet::from(["fast".into()]),
+            Arc::new(OneDownload),
+            &[7; 32],
+        )
+        .await
+        .unwrap();
+        assert!(Arc::ptr_eq(
+            &inputs.providers["slow"],
+            &next.providers["slow"]
+        ));
+        assert!(Arc::ptr_eq(
+            &inputs.provider_bytes["slow"],
+            &next.provider_bytes["slow"]
+        ));
+        assert!(!Arc::ptr_eq(
+            &inputs.providers["fast"],
+            &next.providers["fast"]
+        ));
+        assert_eq!(
+            next.refreshed_providers
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["fast".into()])
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn slow_preparation_does_not_block_async_work_or_exceed_worker_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let active = Arc::new(AtomicUsize::new(0));
+        let maximum = Arc::new(AtomicUsize::new(0));
+        let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let released = Arc::new(Mutex::new(released));
+        let mut tasks = Vec::new();
+        for _ in 0..6 {
+            let active = active.clone();
+            let maximum = maximum.clone();
+            let started = started.clone();
+            let released = released.clone();
+            tasks.push(tokio::spawn(blocking(move || {
+                let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                maximum.fetch_max(current, Ordering::SeqCst);
+                started.send(()).unwrap();
+                released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                active.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            })));
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            starts.recv().await.unwrap();
+            starts.recv().await.unwrap();
+            // This timer must run while both blocking workers are occupied.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        })
+        .await
+        .unwrap();
+        assert!(starts.try_recv().is_err());
+        // Cancelling the waiters must not release permits while their closures
+        // still occupy blocking threads. The other four jobs must remain queued.
+        tasks[0].abort();
+        tasks[1].abort();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(starts.try_recv().is_err());
+        for _ in 0..6 {
+            release.send(()).unwrap();
+        }
+        for (index, task) in tasks.into_iter().enumerate() {
+            if index < 2 {
+                assert!(task.await.unwrap_err().is_cancelled());
+            } else {
+                task.await.unwrap().unwrap();
+            }
+        }
+        assert_eq!(maximum.load(Ordering::SeqCst), 2);
     }
 }

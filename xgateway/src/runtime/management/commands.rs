@@ -16,18 +16,17 @@ impl GatewayApi {
                     self.current().generation == expected_generation,
                     "generation_conflict"
                 );
-                let candidate = self.candidates.take(
-                    &candidate_id,
-                    &command.identity.actor,
-                    expected_generation,
-                )?;
+                let candidate = self
+                    .candidates
+                    .take(&candidate_id, &command.identity.actor, expected_generation)
+                    .await?;
                 self.submit(candidate, command).await
             }
             ControlCommand::UpdateProviders {
-                name,
+                names,
                 expected_generation,
             } => {
-                self.update_providers(command, name, expected_generation)
+                self.update_providers(command, names, expected_generation)
                     .await
             }
             ControlCommand::Mutation(route) => match route {

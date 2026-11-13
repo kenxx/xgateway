@@ -1,0 +1,70 @@
+{
+  "revisions": {
+    "main": "0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "883db67b3e7a4812c36e150c3f644101b4224a47"
+  },
+  "repeats": 5,
+  "clients": [
+    1,
+    32,
+    256
+  ],
+  "workloads": [
+    "write",
+    "mixed",
+    "query"
+  ],
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "source_repo": "/workspace/xgateway-bench-frozen",
+  "collection_modes": {
+    "main": "buffered",
+    "candidate": "buffered"
+  },
+  "affinity": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "pinned_cpu": 0,
+  "optimized": true,
+  "lto": false,
+  "harness_sha256": "5f302e7c8972594dee516873eb1b33549559f9dd20e7c4ac06ce3c8a35f02d78",
+  "reused_binaries": {
+    "main": {
+      "source": "/workspace/xgateway/target/engineering-review-bench/statistics-build/bench-main",
+      "sha256": "4af7b1a27ef7fb9d06937733db4985d1f83b3aaacab8513e9f94ed4683790415"
+    },
+    "candidate": {
+      "source": "/workspace/xgateway/target/engineering-review-bench/statistics-build/bench-candidate",
+      "sha256": "69541f7a09ba1c7aa36e37455111582b3bb9f94446782091c88b0f77e3817f78"
+    }
+  },
+  "runner_sha256": "bd669b2a670cca3e283d8eb5c9e15e12fd6e1c98c184d965aa80def7a26d6640",
+  "build_fingerprint": {
+    "harness_sha256": "5f302e7c8972594dee516873eb1b33549559f9dd20e7c4ac06ce3c8a35f02d78",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1\n",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "build_environment": {
+      "CARGO_PROFILE_RELEASE_LTO": "false",
+      "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+    }
+  },
+  "binary_sha256": {
+    "main": "4af7b1a27ef7fb9d06937733db4985d1f83b3aaacab8513e9f94ed4683790415",
+    "candidate": "69541f7a09ba1c7aa36e37455111582b3bb9f94446782091c88b0f77e3817f78"
+  },
+  "write_samples": 720,
+  "query_pairs": 200,
+  "build_directory": "/workspace/xgateway/target/engineering-bench-variants",
+  "build_directories": {
+    "main": "/workspace/xgateway/target/engineering-bench-build",
+    "candidate": "/workspace/xgateway/target/engineering-bench-build"
+  },
+  "logical_start_unix": 1794481200,
+  "data_directory": "/workspace/xgateway/target/engineering-review-bench/statistics/data",
+  "timing": "five-second samples compressed with Tokio paused time",
+  "scope": "synthetic cumulative sources; excludes live ProxyMeter retirement"
+}

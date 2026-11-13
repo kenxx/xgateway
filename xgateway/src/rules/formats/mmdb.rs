@@ -52,11 +52,12 @@ fn parse_inner(bytes: &[u8]) -> Result<RuleSet> {
             continue;
         };
         let matcher = Matcher::IpCidr(Ipv4Net::new(address, ip_net.prefix())?.trunc());
-        set.rules.push(matcher.clone());
+        let index = set.rules.len();
+        set.rules.push(matcher);
         set.categories
             .entry(code.to_ascii_lowercase())
             .or_default()
-            .push(matcher);
+            .push(index);
     }
     ensure!(
         !set.categories.is_empty(),
@@ -228,11 +229,11 @@ mod tests {
     fn enumerates_country_networks_from_real_binary_encoding() {
         let set = parse_mmdb(fixture()).unwrap();
         assert_eq!(
-            set.categories["cn"],
+            set.category("cn").unwrap(),
             vec![Matcher::IpCidr("0.0.0.0/1".parse().unwrap())]
         );
         assert_eq!(
-            set.categories["us"],
+            set.category("us").unwrap(),
             vec![Matcher::IpCidr("128.0.0.0/1".parse().unwrap())]
         );
         assert_eq!(set.rules.len(), 2);

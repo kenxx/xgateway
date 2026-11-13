@@ -6,6 +6,7 @@ Uses Docker's local socket explicitly and never changes the host network namespa
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import shutil
@@ -24,9 +25,17 @@ out.mkdir(parents=True, exist_ok=True)
 env = {k: v for k, v in os.environ.items() if k not in ('DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH')}
 docker = ['docker', '--host=unix:///var/run/docker.sock']
 checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-source = subprocess.check_output(['git', 'rev-parse', a.source_commit or 'HEAD'], cwd=repo, text=True).strip()
+source_ref = a.source_commit or 'HEAD'
+# Frozen builds may come from a separate clone containing an unpublished
+# snapshot commit. Its full identity need not exist in this harness checkout.
+source = source_ref.lower() if re.fullmatch(r'[0-9a-fA-F]{40}', source_ref) else subprocess.check_output(['git', 'rev-parse', '--verify', source_ref + '^{commit}'], cwd=repo, text=True).strip()
+cpu_info = json.loads(subprocess.check_output(['lscpu', '--json'], text=True))
+cpu_identity = {row['field']: row['data'] for row in cpu_info['lscpu'] if row['field'] in (
+    'Architecture:', 'CPU(s):', 'Vendor ID:', 'Model name:', 'CPU family:', 'Model:',
+    'Thread(s) per core:', 'Core(s) per socket:', 'Socket(s):', 'Stepping:')}
 meta = {'commit': source, 'checkout_commit': checkout,
         'git_status': subprocess.check_output(['git', 'status', '--short'], cwd=repo, text=True),
+        'lscpu': cpu_info, 'cpu_identity': cpu_identity,
         'image': json.loads(subprocess.check_output(docker + ['image', 'inspect', a.image], env=env))[0]['Id'],
         'cpu_max': Path('/sys/fs/cgroup/cpu.max').read_text().strip(),
         'memory_max': Path('/sys/fs/cgroup/memory.max').read_text().strip()}

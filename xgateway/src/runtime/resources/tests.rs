@@ -168,10 +168,10 @@ fn current_generation_and_quoted_provider_content_are_charged() {
     );
     assert!(estimate_snapshot(&initial) > 64 * 1024);
     let mut provider = RuleSet::default();
-    provider.categories.insert(
-        "cn".into(),
-        vec![Matcher::DomainSuffix("example.org".into())],
-    );
+    provider
+        .rules
+        .push(Matcher::DomainSuffix("example.org".into()));
+    provider.categories.insert("cn".into(), vec![0]);
     assert!(estimate_provider(&provider) > 256);
 }
 

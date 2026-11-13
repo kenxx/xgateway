@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn lifecycle_references_cover_large_live_sets_without_display_limits() {
+    let registry = SessionRegistry::with_limits("lifecycle", 12_000, Duration::ZERO);
+    let control = TestFlows::new();
+    let mut owners = Vec::new();
+    for port in 1..=10_001 {
+        owners.push(register(
+            &registry,
+            SessionProtocol::Tcp,
+            control.clone(),
+            port,
+        ));
+    }
+    let unknown = registry
+        .register(
+            SessionProtocol::Tcp,
+            "10.0.0.2:12000".parse().unwrap(),
+            "203.0.113.2:443".parse().unwrap(),
+            4,
+            "other",
+            &node(),
+            SessionAttribution::default(),
+            control,
+        )
+        .unwrap();
+    let references = registry.lifecycle_references();
+    assert!(references.unknown_generation);
+    assert!(references.targets.contains(&4));
+    assert!(references.generations.contains(&7));
+    drop(unknown);
+    let references = registry.lifecycle_references();
+    assert!(!references.unknown_generation);
+    assert!(!references.targets.contains(&4));
+    assert!(references.generations.contains(&7));
+    drop(owners);
+    let references = registry.lifecycle_references();
+    assert!(references.targets.is_empty());
+    assert!(references.generations.is_empty());
+}
+
+#[test]
 fn retired_attribution_is_bounded_and_global_totals_and_live_identities_survive() {
     let registry = SessionRegistry::with_limits("compaction", 8, Duration::ZERO);
     let control = TestFlows::new();

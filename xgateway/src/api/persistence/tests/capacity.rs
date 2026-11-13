@@ -96,7 +96,10 @@ async fn pressure_respects_pins_and_pending_publication_and_keeps_monotonic_even
         .unwrap();
     let events = store.events_after(6, vec![]).await.unwrap();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].id, format!("{}:7", original.event_epoch));
+    assert_eq!(
+        events[0].id.to_string(),
+        format!("{}:7", original.event_epoch)
+    );
     let change = store
         .append_change(intent("host:new", 107), "observed", None)
         .await

@@ -170,19 +170,20 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
-        // In-memory fixtures use synthetic clocks and explicit maintenance.
-        let maintain =
-            self.path.is_some() && self.operations.fetch_add(1, Ordering::Relaxed) % 32 == 31;
+        let operations = self.operations.clone();
         let path = self.path.clone();
         let limits = self.limits;
         let revision = self.traffic_revision.clone();
         Self::on_connection(self.connection.clone(), move |connection| {
             let changes = connection.total_changes();
             let result = action(connection);
-            if maintain && let Err(error) = capacity::maintain(connection, path.as_ref().as_deref(), limits, chrono::Utc::now().timestamp()) {
-                tracing::warn!(%error, "storage maintenance deferred; gateway state remains available");
-            }
             if connection.total_changes() != changes {
+                // Pure reads must not turn UI/event polling into history writes.
+                // In-memory fixtures use synthetic clocks and explicit maintenance.
+                let maintain = path.is_some() && operations.fetch_add(1, Ordering::Relaxed) % 32 == 31;
+                if maintain && let Err(error) = capacity::maintain(connection, path.as_ref().as_deref(), limits, chrono::Utc::now().timestamp()) {
+                    tracing::warn!(%error, "storage maintenance deferred; gateway state remains available");
+                }
                 revision.fetch_add(1, Ordering::Release);
             }
             result

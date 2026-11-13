@@ -85,8 +85,8 @@ async fn same_control_domain_is_fenced_but_unrelated_domains_progress() {
     assert_eq!(store.metadata().await.unwrap().control_revision, 2);
     assert_eq!(store.metadata().await.unwrap().published_frontier, 2);
     let events = store.events_after(0, vec![]).await.unwrap();
-    assert!(events[0].id.ends_with(":1"));
-    assert!(events[1].id.ends_with(":2"));
+    assert_eq!(events[0].id.sequence, 1);
+    assert_eq!(events[1].id.sequence, 2);
 }
 
 #[tokio::test]

@@ -23,6 +23,7 @@ mod sampling;
 mod schema;
 mod telemetry;
 
+pub use flows::LifecycleReferences;
 pub use migration::migrate_guardian_pins;
 pub use policy::validate_config;
 pub use sampling::MapSample;
@@ -43,6 +44,7 @@ pub struct Bpf {
     attached_interfaces: BTreeSet<String>,
     owner: u64,
     flow_cleanup_cursor: batch::BatchCursor<xgateway_common::FlowEntry>,
+    dns_cleanup_cursor: batch::BatchCursor<xgateway_common::DnsEntry, u32>,
     guard_reclaim_cursor: batch::BatchCursor<xgateway_common::TcpGuard>,
     session_reclaim_cursor: batch::BatchCursor<xgateway_common::FlowEntry>,
     _owner_lock: File,

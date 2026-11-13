@@ -1,0 +1,50 @@
+{
+  "binary_sha256": {
+    "baseline": "ab801bc63292e5c895ffc09851141ab3ad11c6e48931972bb99fb821c9467ad1",
+    "candidate": "18c89b63d8b07ec23d6ccdc04ab0dd108a602f336113313b26ede9a50549068e"
+  },
+  "build_complete": true,
+  "build_environment": {
+    "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+    "CARGO_PROFILE_RELEASE_LTO": "false"
+  },
+  "build_worktrees": {
+    "baseline": "/workspace/xgateway/target/engineering-rules-20261112/worktree-baseline",
+    "candidate": "/workspace/xgateway/target/engineering-rules-20261112/worktree-candidate"
+  },
+  "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+  "cpu": 0,
+  "created_utc": "2026-11-12T11:45:26Z",
+  "fixture_sha256": {
+    "churn_65536": "2a0b956fb6b4624b70e55f47e697c2d693fc61a40778a9f1ca61f8b198a500d9",
+    "expired_4096": "876514c399dc58b524e80c62b521e2dafb2efc34e048b5d883bbf07ba5a3be67",
+    "hot_4096": "92f20b6b3e481a5cbf1269088bd9edcbd207aa38684f845a92ddfde9301f51b7",
+    "new_4096": "4a9b37167947da6c1fffce22528c3b08272ccf6987a6e82596a489166df692f3"
+  },
+  "harness_sha256": "b4edfe7844933987e86ef89a87c190fa7db1dbbce96200abe556cbb62a8b5fc7",
+  "limitations": [
+    "4096 describes occupancy, not capacity: public production capacity remains 65536 on both versions.",
+    "The 65536 case fills both answer and reverse caches and measures 4096 new names/addresses at capacity.",
+    "No real kernel DNS map, LAN listener, encrypted upstream, concurrent client load, network jitter or network throughput is measured.",
+    "One CPU/current-thread Tokio runtime includes the local UDP responder CPU; sink retains all observed mappings and is identical on both sides.",
+    "Query percentiles time DnsState::query; wall/CPU also include identical per-response validation. Setup, TTL wait and final count scans are excluded.",
+    "Expiry follows real monotonic time: TTL=1 seeds expire before measurement, then upstream TTL becomes 3600. This measures expired-key refresh, not background cleanup drain time.",
+    "RSS includes the benchmark responder, request fixtures and in-memory sink, not daemon steady-state RSS."
+  ],
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "repeats": 5,
+  "reused_build_worktrees": true,
+  "revisions": {
+    "baseline": "0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "883db67b3e7a4812c36e150c3f644101b4224a47"
+  },
+  "runner_sha256": "53b240d84250714d76cccacc7b3f503c9fce9a3f31c5f52306697adfcb260118",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1\n",
+  "scope": "Production DnsState::query, RulesResolver, DirectDnsTransport and TTL/cache publication; real loopback UDP responder; in-memory DnsMapSink.",
+  "source_repo": "/workspace/xgateway-bench-frozen",
+  "target_base": "/workspace/xgateway/target/engineering-bench-variants",
+  "target_directories": {
+    "baseline": "/workspace/xgateway/target/engineering-bench-variants/0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "/workspace/xgateway/target/engineering-bench-variants/883db67b3e7a4812c36e150c3f644101b4224a47"
+  }
+}

@@ -6,26 +6,27 @@ impl GatewayApi {
     pub(super) async fn update_providers(
         &self,
         command: Command,
-        name: Option<String>,
+        names: Option<BTreeSet<String>>,
         expected: u32,
     ) -> Result<Value> {
         let current = self.current();
         ensure!(expected == current.generation, "generation_conflict");
-        let names = if let Some(name) = name {
-            let spec = current
-                .config
-                .rule_providers
-                .get(&name)
-                .ok_or_else(|| ApiError::new("not_found", "rule provider not found", 404))?;
-            if spec.url.is_none() {
-                return Err(ApiError::new(
-                    "invalid_argument",
-                    "local provider requires configuration reload",
-                    422,
-                )
-                .into());
+        let names = if let Some(names) = names {
+            for name in &names {
+                let spec =
+                    current.config.rule_providers.get(name).ok_or_else(|| {
+                        ApiError::new("not_found", "rule provider not found", 404)
+                    })?;
+                if spec.url.is_none() {
+                    return Err(ApiError::new(
+                        "invalid_argument",
+                        "local provider requires configuration reload",
+                        422,
+                    )
+                    .into());
+                }
             }
-            BTreeSet::from([name])
+            names
         } else {
             current
                 .config
@@ -41,7 +42,8 @@ impl GatewayApi {
             .map_err(|_| anyhow!("input lock poisoned"))?
             .clone();
         let attempt = chrono::Utc::now().to_rfc3339();
-        let private = isolated_selector(&current, &current.config)?;
+        let private =
+            candidates::blocking(move || isolated_selector(&current, &current.config)).await?;
         let prepared = candidates::update_effective(
             &effective,
             &names,

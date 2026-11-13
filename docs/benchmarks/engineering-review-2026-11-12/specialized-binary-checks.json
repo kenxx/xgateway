@@ -1,0 +1,22 @@
+{
+  "statistics": {
+    "main": "4af7b1a27ef7fb9d06937733db4985d1f83b3aaacab8513e9f94ed4683790415",
+    "candidate": "69541f7a09ba1c7aa36e37455111582b3bb9f94446782091c88b0f77e3817f78"
+  },
+  "dns": {
+    "baseline": "ab801bc63292e5c895ffc09851141ab3ad11c6e48931972bb99fb821c9467ad1",
+    "candidate": "18c89b63d8b07ec23d6ccdc04ab0dd108a602f336113313b26ede9a50549068e"
+  },
+  "sse": {
+    "baseline": "25a64760c3a007761486c9e692196e088df7eaf8935fad96405bc38a8df9061c",
+    "candidate": "857d5894ebba8acc7143c69dac209eb2f999f35a66d91871180832c9eadc2fbb"
+  },
+  "rules-metered": {
+    "baseline": "42067da77eca241800be18b8fa1a2c8d874c839919b4c85d20f0edc99d6e9225",
+    "candidate": "f76aaf80d6dcc52b1aee7c6046336583be0fcde187206d0568df88414a082f9d"
+  },
+  "rules-plain": {
+    "baseline": "e8b554c550755fb14b7a2324a4539b14bd119b0b11e09f0eafc6cffc16f911d7",
+    "candidate": "6c3229fa6151faae7fe658526dc0f7e3625b12e10f602f4310f954a41f0a0c71"
+  }
+}

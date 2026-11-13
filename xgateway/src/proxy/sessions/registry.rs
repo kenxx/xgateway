@@ -20,6 +20,23 @@ use std::{
 use tokio::sync::{Notify, watch};
 
 impl SessionRegistry {
+    pub fn lifecycle_references(&self) -> super::SessionReferences {
+        let rows = self.rows.lock().unwrap();
+        let mut references = super::SessionReferences::default();
+        for entry in rows.entries.values() {
+            if entry.lifecycle.lock().unwrap().state == SessionState::Closed {
+                continue;
+            }
+            references.targets.insert(entry.target);
+            if let Some(generation) = entry.attribution.config_generation {
+                references.generations.insert(generation);
+            } else {
+                references.unknown_generation = true;
+            }
+        }
+        references
+    }
+
     pub fn new(instance_id: impl Into<String>) -> Arc<Self> {
         Self::with_limits(instance_id, 32_768, Duration::from_secs(60))
     }

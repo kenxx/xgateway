@@ -1,0 +1,17 @@
+{
+  "created_utc": "2026-11-12T11:23:14.981454+00:00",
+  "source_repo": "/workspace/xgateway",
+  "frozen_repo": "/workspace/xgateway-bench-frozen",
+  "baseline": "0d70bbc261675462d0a78ac223d8592467d92320",
+  "candidate": "883db67b3e7a4812c36e150c3f644101b4224a47",
+  "candidate_tree": "94cbdceeb63f2a86945512b61ff92a93638705e9",
+  "patch_sha256": "415720ec2aa705346d9cbac76e6c2ac1e4341c46b45a5e731ef82039f64564cd",
+  "untracked": {
+    ".changeset/engineering-boundaries-and-recovery.md": "18402ef694734093f648ba289e4077821dd8dde1a8a77ca2651ecf73e1917c37",
+    "web/src/hooks/useServiceMutation.ts": "682722df2cddca6b6e5059e9cb300f66d38dca163d79cea92f9b3cc82b4c5b1a",
+    "web/tests/fixtures/traffic.ts": "5c4ca05fd438f4d6db752cca38ef41c680b03c0d64efdbe8cc9cc691ab54f560",
+    "web/tests/hooks.test.ts": "d7ae3ed3fb30fdb7d5dfa09768a29f175fb184db3d11369ad4ef5b0c74ec9cd4",
+    "xgateway/src/dns/cache.rs": "e4661e515df2926c049c28614cdcf15f0b0be37345c353c43d8c6c3d8bd9b786"
+  },
+  "description": "Snapshot committed only inside disposable benchmark clone; original working tree remains uncommitted."
+}

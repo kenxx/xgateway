@@ -3,8 +3,12 @@
 use super::*;
 
 pub async fn check(path: &Path) -> Result<()> {
-    let root = FileInput::read(path)?;
-    let config = Config::parse(std::str::from_utf8(&root.bytes)?)?;
+    let Source::Frozen { config, root, .. } =
+        candidates::freeze_source(Source::Disk(path.to_owned())).await?
+    else {
+        unreachable!()
+    };
+    let config = *config;
     let groups = Arc::new(GroupManager::new(&config.groups, &config.nodes)?);
     let registry = GroupRegistry::from_names(&group_names(&config), Instant::now())?;
     // A temporary selector permits provider bootstrap via configured SS nodes.
@@ -42,17 +46,20 @@ pub async fn check(path: &Path) -> Result<()> {
         &rand::random(),
     )
     .await?;
-    let _tokens = candidates::token_set(&inputs)?;
-    let providers = inputs.providers;
-    let rules = Arc::new(Rules::compile(
-        &config.rules,
-        &registry.target_map(),
-        &providers,
-    )?);
-    let resolver = RulesResolver::new(rules, providers);
-    for pattern in config.dns.policy.keys() {
-        use crate::dns::DnsDecisionResolver;
-        resolver.matches_policy(pattern, "validation.invalid")?;
-    }
-    Ok(())
+    candidates::blocking(move || {
+        let _tokens = candidates::token_set(&inputs)?;
+        let providers = inputs.providers;
+        let rules = Arc::new(Rules::compile(
+            &config.rules,
+            &registry.target_map(),
+            &providers,
+        )?);
+        let resolver = RulesResolver::new(rules, providers);
+        for pattern in config.dns.policy.keys() {
+            use crate::dns::DnsDecisionResolver;
+            resolver.matches_policy(pattern, "validation.invalid")?;
+        }
+        Ok(())
+    })
+    .await
 }

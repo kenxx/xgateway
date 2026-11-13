@@ -1,5 +1,7 @@
 //! DNS forwarding and routing. Cached answers contain DNS data only; every reply
 //! recomputes routing using the current rules and writes the map before release.
+mod cache;
+use cache::{TimedCache, TimedEntry};
 pub(crate) mod failure;
 mod management;
 pub use management::*;
@@ -20,7 +22,7 @@ use hickory_proto::{
     rr::{DNSClass, RData, RecordType},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     net::{Ipv4Addr, SocketAddr},
     sync::{
         Arc, Mutex,
@@ -63,13 +65,13 @@ pub trait DnsMapSink: Send + Sync {
 /// Adapter for the compiled ordered rule engine and DNS policy providers.
 pub struct RulesResolver {
     pub rules: Arc<crate::rules::Rules>,
-    pub providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
+    pub providers: Arc<BTreeMap<String, Arc<crate::rules::RuleSet>>>,
     selectors: Mutex<BTreeMap<String, Arc<crate::rules::DomainSelector>>>,
 }
 impl RulesResolver {
     pub fn new(
         rules: Arc<crate::rules::Rules>,
-        providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
+        providers: Arc<BTreeMap<String, Arc<crate::rules::RuleSet>>>,
     ) -> Self {
         Self {
             rules,
@@ -116,7 +118,7 @@ pub struct DnsSnapshot {
     pub resolver: Arc<dyn DnsDecisionResolver>,
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 struct CacheKey {
     name: String,
     record_type: RecordType,
@@ -135,15 +137,32 @@ struct CachedAnswer {
     lifetime: Duration,
 }
 
+impl TimedEntry for CachedAnswer {
+    fn expires_at(&self) -> Instant {
+        self.inserted + self.lifetime
+    }
+    fn eviction_at(&self) -> Instant {
+        self.inserted
+    }
+}
+impl TimedEntry for DnsIpRecord {
+    fn expires_at(&self) -> Instant {
+        self.expires_at
+    }
+    fn eviction_at(&self) -> Instant {
+        self.expires_at
+    }
+}
+
 pub struct DnsState {
     snapshot: ArcSwap<DnsSnapshot>,
     sink: Arc<dyn DnsMapSink>,
     transport: Arc<dyn DnsTransport>,
-    cache: Mutex<HashMap<CacheKey, CachedAnswer>>,
+    cache: Mutex<TimedCache<CacheKey, CachedAnswer>>,
     /// Serializes publication and rule replacement so an old decision cannot
     /// overwrite the newly installed rule's decision.
     publication: Mutex<()>,
-    reverse: Mutex<HashMap<Ipv4Addr, DnsIpRecord>>,
+    reverse: Mutex<TimedCache<Ipv4Addr, DnsIpRecord>>,
     query_id: AtomicU16,
     conflicts: AtomicU64,
     cache_limit: usize,
@@ -160,6 +179,7 @@ pub struct DnsState {
 }
 
 const DECISION_COUNT_LIMIT: usize = 8192;
+const EXPIRY_BATCH: usize = 256;
 /// One business query shares this budget across servers, bootstrap addresses,
 /// UDP-to-TCP fallback and stale connection redial.
 const QUERY_BUDGET: Duration = Duration::from_secs(10);
@@ -209,9 +229,9 @@ impl DnsState {
             snapshot: ArcSwap::from_pointee(snapshot),
             sink,
             transport,
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::default(),
             publication: Mutex::new(()),
-            reverse: Mutex::new(HashMap::new()),
+            reverse: Mutex::default(),
             query_id: AtomicU16::new(1),
             conflicts: AtomicU64::new(0),
             cache_limit: 65_536,
@@ -366,16 +386,18 @@ impl DnsState {
             .map(|record| record.domain.clone()))
     }
 
+    /// Bound maintenance work after an expiry burst. Query and management views
+    /// check deadlines independently, so delayed cleanup cannot serve stale data.
     pub fn clean_expired(&self) -> Result<()> {
         let now = Instant::now();
         self.cache
             .lock()
             .map_err(|_| anyhow!("DNS cache lock poisoned"))?
-            .retain(|_, answer| now.duration_since(answer.inserted) < answer.lifetime);
+            .expire(now, EXPIRY_BATCH);
         self.reverse
             .lock()
             .map_err(|_| anyhow!("DNS reverse lock poisoned"))?
-            .retain(|_, record| record.expires_at > now);
+            .expire(now, EXPIRY_BATCH);
         Ok(())
     }
 
@@ -563,19 +585,8 @@ impl DnsState {
                     .cache
                     .lock()
                     .map_err(|_| anyhow!("DNS cache lock poisoned"))?;
-                if cache.len() >= self.cache_limit {
-                    cache.retain(|_, answer| answer.inserted.elapsed() < answer.lifetime);
-                }
-                if cache.len() >= self.cache_limit
-                    && let Some(oldest) = cache
-                        .iter()
-                        .min_by_key(|(_, answer)| answer.inserted)
-                        .map(|(key, _)| key.clone())
-                {
-                    cache.remove(&oldest);
-                }
                 if self.cache_revision.load(Ordering::Acquire) == cache_revision {
-                    cache.insert(
+                    cache.insert_bounded(
                         key,
                         CachedAnswer {
                             message: received.clone(),
@@ -583,6 +594,8 @@ impl DnsState {
                             inserted: Instant::now(),
                             lifetime,
                         },
+                        self.cache_limit,
+                        Instant::now(),
                     );
                 }
             }
@@ -632,17 +645,6 @@ impl DnsState {
             for (ip, mut record) in decisions {
                 // Metadata is bounded independently of the kernel LRU map. Missing
                 // association is reported as unattributed by the API's map scan.
-                if !reverse.contains_key(&ip) && reverse.len() >= self.cache_limit {
-                    reverse.retain(|_, value| value.expires_at > now);
-                    if reverse.len() >= self.cache_limit
-                        && let Some(oldest) = reverse
-                            .iter()
-                            .min_by_key(|(_, value)| value.expires_at)
-                            .map(|(&ip, _)| ip)
-                    {
-                        reverse.remove(&oldest);
-                    }
-                }
                 if let Some(previous) = reverse
                     .get(&ip)
                     .filter(|previous| previous.expires_at > now)
@@ -665,7 +667,7 @@ impl DnsState {
                 }
                 self.sink.upsert(ip, &record)?;
                 self.count_decision(&record);
-                reverse.insert(ip, record);
+                reverse.insert_bounded(ip, record, self.cache_limit, now);
             }
         }
         answer.metadata.id = request.metadata.id;

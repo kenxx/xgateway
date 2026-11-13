@@ -1,10 +1,24 @@
 //! DNS attribution updates, bounded observation and expiry.
-use super::{Bpf, MapSample, policy::valid_target, sampling::bounded_sample};
+use super::{
+    Bpf, MapSample, batch::scan_budget, policy::valid_target, sampling::bounded_sample,
+    schema::map_data,
+};
 use anyhow::{Context, Result, ensure};
 use aya::maps::HashMap;
 use xgateway_common::DnsEntry;
 
 impl Bpf {
+    pub(super) fn visit_dns(&self, mut visit: impl FnMut(u32, DnsEntry)) -> Result<()> {
+        let map = map_data(self.ebpf.map("DNS_IP").context("DNS_IP missing")?)?;
+        let mut scan = super::batch::BatchCursor::<DnsEntry, u32>::default();
+        while !scan.complete() {
+            for (key, entry) in scan.read(map, 1024)? {
+                visit(key, entry);
+            }
+        }
+        Ok(())
+    }
+
     pub fn upsert_dns(&mut self, ip: u32, entry: DnsEntry) -> Result<()> {
         validate_entry(&entry)?;
         HashMap::<_, u32, DnsEntry>::try_from(
@@ -44,21 +58,23 @@ impl Bpf {
     }
 
     pub(super) fn expire_dns(&mut self, now_ns: u64) -> Result<usize> {
+        let expired = scan_budget(
+            map_data(self.ebpf.map("DNS_IP").context("DNS_IP map missing")?)?,
+            &mut self.dns_cleanup_cursor,
+            1024,
+        )?;
         let mut removed = 0;
         {
             let mut map = HashMap::<_, u32, DnsEntry>::try_from(
                 self.ebpf.map_mut("DNS_IP").context("DNS_IP map missing")?,
             )?;
-            let expired: Vec<_> = map
-                .iter()
-                .filter_map(|entry| match entry {
-                    Ok((key, value)) if value.expire_ns <= now_ns => Some(Ok((key, value))),
-                    Ok(_) => None,
-                    Err(e) => Some(Err(e)),
-                })
-                .collect::<Result<_, _>>()?;
-            for (key, old) in expired {
-                // Refresh may have happened during iteration; retain new data.
+            for (key, old) in expired
+                .into_iter()
+                .filter(|(_, value)| value.expire_ns <= now_ns)
+                .take(128)
+            {
+                // A buffered batch row may predate a refresh between ticks.
+                // All userspace writers hold the BPF mutex; recheck before delete.
                 if map.get(&key, 0).is_ok_and(|current| current == old) {
                     match map.remove(&key) {
                         Ok(()) => removed += 1,

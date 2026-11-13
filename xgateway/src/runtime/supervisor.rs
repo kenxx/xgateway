@@ -78,11 +78,17 @@ pub async fn run(
     let groups =
         Arc::new(GroupManager::with_store(&config.groups, &config.nodes, store.clone()).await?);
     let registry = GroupRegistry::from_targets(&bootstrap.group_targets)?;
-    let rules = Arc::new(Rules::compile(
-        &config.rules,
-        &registry.target_map(),
-        &bootstrap.inputs.providers,
-    )?);
+    let rule_config = config.clone();
+    let targets = registry.target_map();
+    let providers = bootstrap.inputs.providers.clone();
+    let rules = candidates::blocking(move || {
+        Ok(Arc::new(Rules::compile(
+            &rule_config.rules,
+            &targets,
+            &providers,
+        )?))
+    })
+    .await?;
     let snapshot = Arc::new(Snapshot {
         config: config.clone(),
         rules,
@@ -98,11 +104,7 @@ pub async fn run(
         .lock()
         .map_err(|_| anyhow!("history lock poisoned"))?
         .insert(snapshot.generation, snapshot);
-    let mut manager = ProviderManager::new(
-        &config_path,
-        state_dir(&config),
-        Arc::new(ProxyDownloader::new(selector.clone())),
-    );
+    let mut manager = ProviderManager::new(state_dir(&config));
     // Load/verify the object before changing routing/firewall state.
     let bpf = Arc::new(Mutex::new(Bpf::load(object)?));
     *selector
@@ -413,8 +415,8 @@ pub(super) async fn run_initialized(
                     if let Err(error)=api.runner.check() {break Err(error);}
                     let current=selector.snapshot.load_full();
                     if automatic.is_none() && Instant::now()>=retry_at {
-                        let providers=reload_actor.is_none() && manager.due(&current.config.rule_providers);
-                        if reload_actor.is_some() || providers {
+                        let providers=if reload_actor.is_none() {manager.due_names(&current.config.rule_providers)} else {BTreeSet::new()};
+                        if reload_actor.is_some() || !providers.is_empty() {
                             let actor=reload_actor.take().unwrap_or_else(||"scheduler:providers".into());
                             let api=api.clone();
                             automatic=Some(AbortTask::new(tokio::spawn(automatic_reload(api,actor,providers))));

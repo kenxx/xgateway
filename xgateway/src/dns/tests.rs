@@ -173,9 +173,9 @@ async fn cached_answer_survives_rule_reload_and_refreshes_map_with_current_rules
     ask(&state, "example.com").await;
     let original = state.reverse_records().unwrap()[&ip].expires_at;
     // Age the raw cache deterministically, without waiting for wall time.
-    for cached in state.cache.lock().unwrap().values_mut() {
+    state.cache.lock().unwrap().update_all(|cached| {
         cached.inserted -= Duration::from_secs(10);
-    }
+    });
     state.update_snapshot(snapshot(&["MATCH,proxy"])).unwrap();
     assert_eq!(state.reverse_records().unwrap()[&ip].expires_at, original);
     assert_eq!(sink.records.lock().unwrap()[&ip].target, 2);
@@ -216,13 +216,9 @@ async fn shared_ip_uses_latest_domain_and_reports_conflict() {
         .update_snapshot(snapshot(&["DOMAIN,b.test,REJECT", "MATCH,DIRECT"]))
         .unwrap();
     assert_eq!(sink.records.lock().unwrap()[&ip].target, 1);
-    state
-        .reverse
-        .lock()
-        .unwrap()
-        .get_mut(&ip)
-        .unwrap()
-        .expires_at = Instant::now();
+    state.reverse.lock().unwrap().update_all(|record| {
+        record.expires_at = Instant::now();
+    });
     assert!(state.domain_for_ip(ip).unwrap().is_none());
 }
 
@@ -362,9 +358,9 @@ async fn zero_ttl_is_not_cached_and_expired_cache_queries_upstream() {
     )
     .unwrap();
     ask(&state, "test").await;
-    for cached in state.cache.lock().unwrap().values_mut() {
+    state.cache.lock().unwrap().update_all(|cached| {
         cached.inserted -= Duration::from_secs(2);
-    }
+    });
     ask(&state, "test").await;
     assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
 }
@@ -1116,4 +1112,39 @@ async fn explicit_udp_truncation_retries_tcp_even_for_tcp_downstream() {
         *transport.paths.lock().unwrap(),
         vec![("DIRECT".into(), false), ("DIRECT".into(), true)]
     );
+}
+
+#[tokio::test]
+async fn bounded_cache_replacement_preserves_reverse_conflicts_and_reload() {
+    let ips = vec![Ipv4Addr::new(203, 0, 113, 1), Ipv4Addr::new(203, 0, 113, 2)];
+    let sink = Arc::new(Sink::default());
+    let transport = Arc::new(MockTransport::new(ips.clone(), 120));
+    let mut state = DnsState::new(
+        snapshot(&["DOMAIN,first.test,DIRECT", "MATCH,proxy"]),
+        sink.clone(),
+        transport.clone(),
+    )
+    .unwrap();
+    state.cache_limit = 2;
+    ask(&state, "first.test").await;
+    ask(&state, "second.test").await;
+    ask(&state, "third.test").await;
+    assert_eq!(state.cache_count().unwrap(), 2);
+    let previous = state.reverse_records().unwrap();
+    for record in previous.values() {
+        assert_eq!(record.domain, "third.test");
+        assert_eq!(record.previous.as_ref().unwrap().domain, "first.test");
+    }
+    state.update_snapshot(snapshot(&["MATCH,REJECT"])).unwrap();
+    for ip in ips {
+        let current = state.reverse_records().unwrap()[&ip].clone();
+        assert_eq!(current.expires_at, previous[&ip].expires_at);
+        assert_eq!(current.previous.as_ref().unwrap().domain, "first.test");
+        assert_eq!(sink.records.lock().unwrap()[&ip].target, 1);
+    }
+    state.clear_cache(Some("second.test"), None, false).unwrap();
+    ask(&state, "fourth.test").await;
+    assert_eq!(state.cache_count().unwrap(), 2);
+    ask(&state, "third.test").await;
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 4);
 }

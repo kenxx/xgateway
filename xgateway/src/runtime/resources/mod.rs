@@ -240,14 +240,12 @@ fn estimate_provider(set: &RuleSet) -> usize {
     });
     for (name, matchers) in &set.categories {
         bytes = bytes.saturating_add(name.len()).saturating_add(128);
-        for matcher in matchers {
-            bytes = bytes.saturating_add(estimate_matcher(matcher));
-        }
+        bytes = bytes.saturating_add(matchers.len().saturating_mul(std::mem::size_of::<usize>()));
     }
     for (name, entries) in &set.geosite_entries {
         bytes = bytes.saturating_add(name.len()).saturating_add(128);
         for entry in entries {
-            bytes = bytes.saturating_add(estimate_matcher(&entry.matcher));
+            bytes = bytes.saturating_add(std::mem::size_of::<crate::rules::GeositeEntry>());
             for attribute in &entry.attributes {
                 bytes = bytes.saturating_add(attribute.len()).saturating_add(64);
             }

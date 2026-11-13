@@ -1,0 +1,13 @@
+{
+  "shared_object": "target/bpfel-unknown-none/release/xgateway-ebpf",
+  "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843",
+  "source_identical_between_baseline_and_candidate": true,
+  "source_paths": [
+    "xgateway-ebpf",
+    "xgateway-common"
+  ],
+  "toolchain": "nightly-2026-10-13",
+  "build_command": "XGATEWAY_NIGHTLY=nightly-2026-10-13 scripts/build-ebpf.sh",
+  "target_rustflags": "-C target-cpu=v3 --cfg bpf_target_arch=\"x86_64\"",
+  "prior_validation_log": "/tmp/xgateway-review-ebpf.log"
+}

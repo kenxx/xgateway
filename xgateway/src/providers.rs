@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use std::time::Duration;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -42,22 +42,16 @@ pub fn parse_provider(spec: &ProviderConfig, bytes: &[u8]) -> Result<RuleSet> {
         other => bail!("unsupported provider {other}"),
     }
 }
+/// Publication cache and per-provider refresh clocks. Input loading belongs to
+/// the frozen candidate pipeline; this object never owns a downloader.
 pub struct ProviderManager {
-    base: PathBuf,
     cache: PathBuf,
-    downloader: Arc<dyn ProviderDownloader>,
     last: BTreeMap<String, Instant>,
 }
 impl ProviderManager {
-    pub fn new(
-        config_path: &Path,
-        data_dir: &Path,
-        downloader: Arc<dyn ProviderDownloader>,
-    ) -> Self {
+    pub fn new(data_dir: &Path) -> Self {
         Self {
-            base: config_path.parent().unwrap_or(Path::new(".")).to_owned(),
             cache: data_dir.join("providers"),
-            downloader,
             last: BTreeMap::new(),
         }
     }
@@ -71,48 +65,6 @@ impl ProviderManager {
             bail!("invalid provider cache name")
         }
         Ok(self.cache.join(format!("{name}.rules")))
-    }
-    pub async fn load(
-        &mut self,
-        specs: &BTreeMap<String, ProviderConfig>,
-    ) -> Result<BTreeMap<String, RuleSet>> {
-        let mut result = BTreeMap::new();
-        for (name, spec) in specs {
-            let bytes = if let Some(path) = &spec.path {
-                tokio::fs::read(self.base.join(path))
-                    .await
-                    .with_context(|| format!("read provider {name}"))?
-            } else {
-                let url = spec.url.as_deref().context("provider missing URL")?;
-                match self
-                    .downloader
-                    .download(url, &spec.via)
-                    .await
-                    .and_then(|b| {
-                        parse_provider(spec, &b)?;
-                        Ok(b)
-                    }) {
-                    Ok(bytes) => {
-                        self.save(name, &bytes).await?;
-                        bytes
-                    }
-                    Err(error) => {
-                        tracing::warn!(provider=%name,%error,"download failed; use validated previous provider");
-                        tokio::fs::read(self.cache_path(name)?)
-                            .await
-                            .with_context(|| {
-                                format!("provider {name} unavailable and has no previous cache")
-                            })?
-                    }
-                }
-            };
-            result.insert(
-                name.clone(),
-                parse_provider(spec, &bytes).with_context(|| format!("parse provider {name}"))?,
-            );
-            self.last.insert(name.clone(), Instant::now());
-        }
-        Ok(result)
     }
     async fn save(&self, name: &str, bytes: &[u8]) -> Result<()> {
         tokio::fs::create_dir_all(&self.cache).await?;
@@ -128,142 +80,117 @@ impl ProviderManager {
         tokio::task::spawn_blocking(move || std::fs::File::open(directory)?.sync_all()).await??;
         Ok(())
     }
-    /// Called only after runtime publication. Preparation never replaces the
-    /// effective cache, including when two immutable candidates coexist.
+    /// Only successful fetches advance a provider's refresh clock. Publishing a
+    /// different provider or a local configuration cannot postpone its deadline.
+    /// On startup, restored cache entries start a fresh scheduling interval.
     pub async fn publish_frozen(
         &mut self,
         specs: &BTreeMap<String, ProviderConfig>,
         bytes: &BTreeMap<String, Arc<Vec<u8>>>,
+        refreshed: &BTreeMap<String, Instant>,
     ) -> Result<()> {
+        self.last
+            .retain(|name, _| specs.get(name).is_some_and(|spec| spec.url.is_some()));
         for (name, spec) in specs {
-            if spec.url.is_some() {
+            if spec.url.is_some() && (refreshed.contains_key(name) || !self.last.contains_key(name))
+            {
                 self.save(name, bytes.get(name).context("prepared provider missing")?)
                     .await?;
+                let fetched_at = refreshed.get(name).copied().unwrap_or_else(Instant::now);
+                self.last
+                    .entry(name.clone())
+                    .and_modify(|last| *last = (*last).max(fetched_at))
+                    .or_insert(fetched_at);
             }
-            self.last.insert(name.clone(), Instant::now());
         }
         Ok(())
     }
-    pub fn due(&self, specs: &BTreeMap<String, ProviderConfig>) -> bool {
-        specs.iter().any(|(name, spec)| {
-            spec.url.is_some()
-                && self
-                    .last
-                    .get(name)
-                    .is_none_or(|t| t.elapsed() >= spec.interval)
-        })
+    pub fn due_names(&self, specs: &BTreeMap<String, ProviderConfig>) -> BTreeSet<String> {
+        let now = Instant::now();
+        specs
+            .iter()
+            .filter(|(name, spec)| {
+                spec.url.is_some()
+                    && self
+                        .last
+                        .get(*name)
+                        .is_none_or(|time| now.saturating_duration_since(*time) >= spec.interval)
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    struct Fake {
-        fail: AtomicBool,
-    }
-    impl ProviderDownloader for Fake {
-        fn download<'a>(&'a self, _: &'a str, _: &'a str) -> DownloadFuture<'a> {
-            Box::pin(async move {
-                if self.fail.load(Ordering::SeqCst) {
-                    bail!("offline")
-                }
-                Ok(b"example.com\n+.example.org\n".to_vec())
-            })
-        }
-    }
+
     #[tokio::test]
-    async fn preserves_previous_when_network_fails() {
+    async fn refresh_clocks_and_cache_writes_are_per_provider() {
         let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("config.yaml");
-        let fetcher = Arc::new(Fake {
-            fail: AtomicBool::new(false),
-        });
-        let mut manager = ProviderManager::new(&source, temp.path(), fetcher.clone());
-        let spec = ProviderConfig {
+        let mut manager = ProviderManager::new(temp.path());
+        let spec = |seconds| ProviderConfig {
             provider_type: "clash".into(),
             behavior: Some("domain".into()),
             path: None,
-            url: Some("https://example.com/list".into()),
-            interval: Duration::from_secs(1),
+            url: Some("https://example.invalid/list".into()),
+            interval: Duration::from_secs(seconds),
             via: "DIRECT".into(),
         };
-        let specs = BTreeMap::from([("domains".into(), spec)]);
-        let first = manager.load(&specs).await.unwrap();
-        fetcher.fail.store(true, Ordering::SeqCst);
-        let second = manager.load(&specs).await.unwrap();
-        assert_eq!(first["domains"].rules.len(), second["domains"].rules.len());
-    }
-    #[tokio::test]
-    async fn relative_paths_and_no_cache_escape() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("rules.txt"), "10.0.0.0/8").unwrap();
-        let spec = ProviderConfig {
-            provider_type: "clash".into(),
-            behavior: Some("ipcidr".into()),
-            path: Some("rules.txt".into()),
-            url: None,
-            interval: Duration::from_secs(1),
-            via: "DIRECT".into(),
-        };
-        let mut manager = ProviderManager::new(
-            &temp.path().join("config.yaml"),
-            temp.path(),
-            Arc::new(DirectDownloader::default()),
-        );
-        assert_eq!(
-            manager
-                .load(&BTreeMap::from([("local".into(), spec)]))
-                .await
-                .unwrap()["local"]
-                .rules
-                .len(),
-            1
-        );
-        assert!(manager.cache_path("../../x").is_err());
-    }
-    struct MutableDownload(Mutex<Vec<u8>>);
-    use std::sync::Mutex;
-    impl ProviderDownloader for MutableDownload {
-        fn download<'a>(&'a self, _: &'a str, _: &'a str) -> DownloadFuture<'a> {
-            Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
-        }
-    }
-    #[tokio::test]
-    async fn malformed_update_does_not_replace_validated_cache() {
-        let temp = tempfile::tempdir().unwrap();
-        let downloader = Arc::new(MutableDownload(Mutex::new(
-            b"payload: [example.com]\n".to_vec(),
-        )));
-        let mut manager = ProviderManager::new(
-            &temp.path().join("config.yaml"),
-            temp.path(),
-            downloader.clone(),
-        );
-        let spec = ProviderConfig {
-            provider_type: "clash".into(),
-            behavior: Some("domain".into()),
-            path: None,
-            url: Some("https://example.com/rules".into()),
-            interval: Duration::from_secs(1),
-            via: "DIRECT".into(),
-        };
-        let specs = BTreeMap::from([("domains".into(), spec)]);
-        let original = manager.load(&specs).await.unwrap();
-        let cached = tokio::fs::read(manager.cache_path("domains").unwrap())
+        let specs = BTreeMap::from([("fast".into(), spec(300)), ("slow".into(), spec(86400))]);
+        let bytes = BTreeMap::from([
+            ("fast".into(), Arc::new(b"fast.example\n".to_vec())),
+            ("slow".into(), Arc::new(b"slow.example\n".to_vec())),
+        ]);
+        manager
+            .publish_frozen(&specs, &bytes, &BTreeMap::new())
             .await
             .unwrap();
-        *downloader.0.lock().unwrap() = b"payload: [42]\n".to_vec();
-        let fallback = manager.load(&specs).await.unwrap();
+        let now = Instant::now();
+        manager
+            .last
+            .insert("fast".into(), now - Duration::from_secs(301));
+        manager
+            .last
+            .insert("slow".into(), now - Duration::from_secs(86399));
+        assert_eq!(manager.due_names(&specs), BTreeSet::from(["fast".into()]));
+        let slow_clock = manager.last["slow"];
+        let slow_metadata = std::fs::metadata(manager.cache_path("slow").unwrap())
+            .unwrap()
+            .modified()
+            .unwrap();
+        manager
+            .publish_frozen(&specs, &bytes, &BTreeMap::from([("fast".into(), now)]))
+            .await
+            .unwrap();
         assert_eq!(
-            original["domains"].rules.len(),
-            fallback["domains"].rules.len()
+            manager.last["fast"], now,
+            "publication must keep the fetch timestamp"
+        );
+        assert_eq!(manager.last["slow"], slow_clock);
+        manager
+            .publish_frozen(
+                &specs,
+                &bytes,
+                &BTreeMap::from([("fast".into(), now - Duration::from_secs(120))]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            manager.last["fast"], now,
+            "an older no-op candidate cannot rewind a later successful refresh"
         );
         assert_eq!(
-            cached,
-            tokio::fs::read(manager.cache_path("domains").unwrap())
-                .await
+            std::fs::metadata(manager.cache_path("slow").unwrap())
                 .unwrap()
+                .modified()
+                .unwrap(),
+            slow_metadata
         );
+        manager
+            .last
+            .insert("slow".into(), now - Duration::from_secs(86401));
+        assert_eq!(manager.due_names(&specs), BTreeSet::from(["slow".into()]));
+        assert!(manager.cache_path("../../escape").is_err());
     }
 }

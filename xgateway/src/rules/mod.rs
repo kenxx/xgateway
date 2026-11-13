@@ -6,7 +6,7 @@ pub mod domain;
 pub mod formats;
 pub mod model;
 
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc};
 
 use anyhow::{Context, Result, bail};
 
@@ -29,7 +29,7 @@ impl Rules {
     pub fn compile(
         lines: &[String],
         group_targets: &BTreeMap<String, u16>,
-        providers: &BTreeMap<String, RuleSet>,
+        providers: &BTreeMap<String, Arc<RuleSet>>,
     ) -> Result<Self> {
         if lines.is_empty() || lines.len() > u16::MAX as usize + 1 {
             bail!("rules must contain 1..=65536 entries and end with MATCH");
@@ -154,7 +154,7 @@ impl Rules {
 pub fn domain_matches(
     pattern: &str,
     domain: &str,
-    providers: &BTreeMap<String, RuleSet>,
+    providers: &BTreeMap<String, Arc<RuleSet>>,
 ) -> Result<bool> {
     Ok(DomainSelector::compile(pattern, providers)?.matches(domain))
 }
@@ -165,7 +165,7 @@ pub fn domain_matches(
 pub struct DomainSelector(DomainMatcher);
 
 impl DomainSelector {
-    pub fn compile(pattern: &str, providers: &BTreeMap<String, RuleSet>) -> Result<Self> {
+    pub fn compile(pattern: &str, providers: &BTreeMap<String, Arc<RuleSet>>) -> Result<Self> {
         let rules = if let Some(category) = pattern.strip_prefix("geosite:") {
             category_from_providers(providers, category, false)?
         } else if let Some(name) = pattern
@@ -233,7 +233,7 @@ fn parse_rule(line: &str) -> Result<(&str, Option<&str>, &str)> {
 }
 
 fn category_from_providers(
-    providers: &BTreeMap<String, RuleSet>,
+    providers: &BTreeMap<String, Arc<RuleSet>>,
     selector: &str,
     ip: bool,
 ) -> Result<Vec<Matcher>> {
@@ -250,12 +250,18 @@ fn category_from_providers(
         let Some(entries) = provider.categories.get(&base) else {
             continue;
         };
-        let contains_ip = entries
-            .iter()
-            .any(|matcher| matches!(matcher, Matcher::IpCidr(_) | Matcher::IpNotCidrs(_)));
-        let contains_domain = entries
-            .iter()
-            .any(|matcher| !matches!(matcher, Matcher::IpCidr(_) | Matcher::IpNotCidrs(_)));
+        let contains_ip = entries.iter().any(|matcher| {
+            matches!(
+                &provider.rules[*matcher],
+                Matcher::IpCidr(_) | Matcher::IpNotCidrs(_)
+            )
+        });
+        let contains_domain = entries.iter().any(|matcher| {
+            !matches!(
+                &provider.rules[*matcher],
+                Matcher::IpCidr(_) | Matcher::IpNotCidrs(_)
+            )
+        });
         if (ip && contains_domain) || (!ip && contains_ip) {
             continue;
         }
@@ -358,7 +364,7 @@ mod tests {
         let compiled = Rules::compile(
             &["RULE-SET,mixed,REJECT".into(), "MATCH,DIRECT".into()],
             &BTreeMap::new(),
-            &BTreeMap::from([("mixed".into(), provider)]),
+            &BTreeMap::from([("mixed".into(), Arc::new(provider))]),
         )
         .unwrap();
         assert_eq!(
@@ -389,19 +395,17 @@ mod tests {
     #[test]
     fn inverse_geoip_compiles_to_correct_lpm() {
         let provider = RuleSet {
-            categories: BTreeMap::from([(
-                "outside".into(),
-                vec![Matcher::IpNotCidrs(vec![
-                    "10.0.0.0/8".parse().unwrap(),
-                    "192.168.0.0/16".parse().unwrap(),
-                ])],
-            )]),
+            rules: vec![Matcher::IpNotCidrs(vec![
+                "10.0.0.0/8".parse().unwrap(),
+                "192.168.0.0/16".parse().unwrap(),
+            ])],
+            categories: BTreeMap::from([("outside".into(), vec![0])]),
             ..RuleSet::default()
         };
         let compiled = Rules::compile(
             &["GEOIP,outside,REJECT".into(), "MATCH,DIRECT".into()],
             &BTreeMap::new(),
-            &BTreeMap::from([("geoip".into(), provider)]),
+            &BTreeMap::from([("geoip".into(), Arc::new(provider))]),
         )
         .unwrap();
         assert_eq!(
@@ -422,21 +426,21 @@ mod tests {
     fn geosite_filters_are_per_entry_and_conjunctive() {
         let matcher = Matcher::Domain("example.com".into());
         let provider = RuleSet {
-            categories: BTreeMap::from([("cn".into(), vec![matcher.clone(), matcher.clone()])]),
+            rules: vec![matcher.clone(), matcher],
+            categories: BTreeMap::from([("cn".into(), vec![0, 1])]),
             geosite_entries: BTreeMap::from([(
                 "cn".into(),
                 vec![
                     GeositeEntry {
-                        matcher: matcher.clone(),
+                        rule_index: 0,
                         attributes: BTreeSet::from(["ads".into(), "!mobile".into()]),
                     },
                     GeositeEntry {
-                        matcher,
+                        rule_index: 1,
                         attributes: BTreeSet::from(["mobile".into()]),
                     },
                 ],
             )]),
-            ..RuleSet::default()
         };
         assert!(provider.category("cn@ads@mobile").unwrap().is_empty());
         assert_eq!(provider.category("cn@ads@!mobile").unwrap().len(), 1);
@@ -450,13 +454,11 @@ mod tests {
     fn dns_policy_can_use_domain_suffix_or_geosite() {
         let providers = BTreeMap::from([(
             "geosite".into(),
-            RuleSet {
-                categories: BTreeMap::from([(
-                    "private".into(),
-                    vec![Matcher::DomainSuffix("lan".into())],
-                )]),
+            Arc::new(RuleSet {
+                rules: vec![Matcher::DomainSuffix("lan".into())],
+                categories: BTreeMap::from([("private".into(), vec![0])]),
                 ..RuleSet::default()
-            },
+            }),
         )]);
         assert!(domain_matches("geosite:private", "router.lan", &providers).unwrap());
         assert!(domain_matches("example.com", "api.example.com", &providers).unwrap());

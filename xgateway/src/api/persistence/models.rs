@@ -166,9 +166,47 @@ pub struct NewIntent {
     pub now: i64,
 }
 
+/// A complete SSE cursor. Encode the epoch and sequence only at the wire boundary.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub struct EventCursor {
+    pub epoch: String,
+    pub sequence: u64,
+}
+impl EventCursor {
+    pub fn parse(value: &str) -> Result<Self, ApiError> {
+        let invalid = || ApiError::new("invalid_argument", "invalid event ID", 400);
+        let (epoch, sequence) = value.split_once(':').ok_or_else(invalid)?;
+        if epoch.is_empty() || sequence.is_empty() || !sequence.bytes().all(|c| c.is_ascii_digit())
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            epoch: epoch.into(),
+            sequence: sequence.parse().map_err(|_| invalid())?,
+        })
+    }
+}
+impl fmt::Display for EventCursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.epoch, self.sequence)
+    }
+}
+impl From<EventCursor> for String {
+    fn from(cursor: EventCursor) -> Self {
+        cursor.to_string()
+    }
+}
+impl TryFrom<String> for EventCursor {
+    type Error = ApiError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OutboxEvent {
-    pub id: String,
+    pub id: EventCursor,
     pub event_type: String,
     pub data: Value,
 }

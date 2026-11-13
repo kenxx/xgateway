@@ -1,0 +1,1988 @@
+{
+  "source_root": "/workspace/xgateway/target/engineering-review-bench",
+  "baseline": "0d70bbc261675462d0a78ac223d8592467d92320",
+  "candidate": "883db67b3e7a4812c36e150c3f644101b4224a47",
+  "counts": {
+    "general_windows": 204,
+    "general_business": 148,
+    "small_udp_windows": 48,
+    "small_udp_business": 24
+  },
+  "echo_counts": {
+    "main": {
+      "requested": 36000,
+      "successes": 36000,
+      "failures": 0,
+      "skipped": 0,
+      "setup_error_trials": 0
+    },
+    "candidate": {
+      "requested": 36000,
+      "successes": 36000,
+      "failures": 0,
+      "skipped": 0,
+      "setup_error_trials": 0
+    }
+  },
+  "small_udp_cases": [
+    {
+      "main": {
+        "received_mbps": 10.008475658121203,
+        "loss_percent": 0.7385998948530156,
+        "gateway_cpu_seconds_per_gbit": 28.971758945269045
+      },
+      "candidate": {
+        "received_mbps": 9.680650144815875,
+        "loss_percent": 0.6387377016899688,
+        "gateway_cpu_seconds_per_gbit": 28.38912457490168
+      },
+      "case": "aes128/udp-down-64",
+      "paired_cpu_cost_change_percent": [
+        -8.364109349092374,
+        5.108415738636496
+      ],
+      "namespace_rcvbuf_errors": {
+        "main": {
+          "g": 0,
+          "c": 1119,
+          "u": 336
+        },
+        "candidate": {
+          "g": 0,
+          "c": 1215,
+          "u": 259
+        }
+      },
+      "application_drops": {
+        "main": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        },
+        "candidate": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        }
+      }
+    },
+    {
+      "main": {
+        "received_mbps": 9.896085000858296,
+        "loss_percent": 0.22066804562862233,
+        "gateway_cpu_seconds_per_gbit": 26.761711427280055
+      },
+      "candidate": {
+        "received_mbps": 9.750042733824914,
+        "loss_percent": 1.6516373685680246,
+        "gateway_cpu_seconds_per_gbit": 29.944082648380714
+      },
+      "case": "aes128/udp-up-64",
+      "paired_cpu_cost_change_percent": [
+        19.5265472909681,
+        3.437707063328088
+      ],
+      "namespace_rcvbuf_errors": {
+        "main": {
+          "g": 250,
+          "c": 0,
+          "u": 22
+        },
+        "candidate": {
+          "g": 1947,
+          "c": 0,
+          "u": 233
+        }
+      },
+      "application_drops": {
+        "main": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 159.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        },
+        "candidate": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 1046.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        }
+      }
+    },
+    {
+      "main": {
+        "received_mbps": 9.751134023130641,
+        "loss_percent": 3.127403656990248,
+        "gateway_cpu_seconds_per_gbit": 36.605336661008636
+      },
+      "candidate": {
+        "received_mbps": 9.99807153949871,
+        "loss_percent": 0.917195714946312,
+        "gateway_cpu_seconds_per_gbit": 27.898879435049608
+      },
+      "case": "aes256/udp-down-64",
+      "paired_cpu_cost_change_percent": [
+        3.7938730103621587,
+        -39.98638954104374
+      ],
+      "namespace_rcvbuf_errors": {
+        "main": {
+          "g": 0,
+          "c": 1583,
+          "u": 4749
+        },
+        "candidate": {
+          "g": 0,
+          "c": 1256,
+          "u": 552
+        }
+      },
+      "application_drops": {
+        "main": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        },
+        "candidate": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        }
+      }
+    },
+    {
+      "main": {
+        "received_mbps": 9.886356981533652,
+        "loss_percent": 0.2974697154325855,
+        "gateway_cpu_seconds_per_gbit": 27.281834658107204
+      },
+      "candidate": {
+        "received_mbps": 9.913372309220023,
+        "loss_percent": 0.07014202480058161,
+        "gateway_cpu_seconds_per_gbit": 26.417930266024605
+      },
+      "case": "aes256/udp-up-64",
+      "paired_cpu_cost_change_percent": [
+        -3.4752571285423195,
+        -2.8467973701762794
+      ],
+      "namespace_rcvbuf_errors": {
+        "main": {
+          "g": 0,
+          "c": 0,
+          "u": 581
+        },
+        "candidate": {
+          "g": 137,
+          "c": 0,
+          "u": 0
+        }
+      },
+      "application_drops": {
+        "main": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        },
+        "candidate": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        }
+      }
+    },
+    {
+      "main": {
+        "received_mbps": 8.71187962163028,
+        "loss_percent": 13.620949335055265,
+        "gateway_cpu_seconds_per_gbit": 64.63649004473574
+      },
+      "candidate": {
+        "received_mbps": 9.923833749324885,
+        "loss_percent": 1.5801053121203155,
+        "gateway_cpu_seconds_per_gbit": 34.46500057728519
+      },
+      "case": "chacha20/udp-down-64",
+      "paired_cpu_cost_change_percent": [
+        -51.522397743078116,
+        -40.38129381179662
+      ],
+      "namespace_rcvbuf_errors": {
+        "main": {
+          "g": 24048,
+          "c": 1211,
+          "u": 1589
+        },
+        "candidate": {
+          "g": 0,
+          "c": 1133,
+          "u": 1980
+        }
+      },
+      "application_drops": {
+        "main": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        },
+        "candidate": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        }
+      }
+    },
+    {
+      "main": {
+        "received_mbps": 9.716370252739196,
+        "loss_percent": 1.9613835143633098,
+        "gateway_cpu_seconds_per_gbit": 41.290764049419515
+      },
+      "candidate": {
+        "received_mbps": 9.88538534809743,
+        "loss_percent": 0.272919056201868,
+        "gateway_cpu_seconds_per_gbit": 27.163254160192082
+      },
+      "case": "chacha20/udp-up-64",
+      "paired_cpu_cost_change_percent": [
+        -46.996657301465014,
+        -20.155288157550366
+      ],
+      "namespace_rcvbuf_errors": {
+        "main": {
+          "g": 2393,
+          "c": 0,
+          "u": 1310
+        },
+        "candidate": {
+          "g": 0,
+          "c": 0,
+          "u": 365
+        }
+      },
+      "application_drops": {
+        "main": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 128.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        },
+        "candidate": {
+          "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+          "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+        }
+      }
+    }
+  ],
+  "small_udp_raw": [
+    {
+      "run": "round-1-candidate",
+      "variant": "candidate",
+      "case": "aes128/udp-up-64",
+      "received_mbps": 9.612167831003402,
+      "received_bytes": 6061248,
+      "loss_percent": 3.024748876214661,
+      "gateway_cpu_seconds": 1.63,
+      "gateway_cpu_seconds_per_gbit": 33.61518947913037,
+      "gateway_cpu_percent": 30.981511506832927,
+      "gateway_rss_mib": 22.98046875,
+      "wall_seconds": 5.261202313000467,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 95887,
+          "NoPorts": 0,
+          "InErrors": 1776,
+          "OutDatagrams": 94841,
+          "RcvbufErrors": 1776,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97662,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 189471,
+          "NoPorts": 0,
+          "InErrors": 132,
+          "OutDatagrams": 94764,
+          "RcvbufErrors": 132,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 1046.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 78,
+        "gateway": 1776,
+        "iperf_server": 54,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-1-candidate",
+      "variant": "candidate",
+      "case": "aes128/udp-down-64",
+      "received_mbps": 9.335453924139424,
+      "received_bytes": 5835968,
+      "loss_percent": 0.7049040096152805,
+      "gateway_cpu_seconds": 1.31,
+      "gateway_cpu_seconds_per_gbit": 28.05875563402678,
+      "gateway_cpu_percent": 24.18375016147188,
+      "gateway_rss_mib": 23.0703125,
+      "wall_seconds": 5.416860458999508,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 92096,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 92096,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 91189,
+          "NoPorts": 0,
+          "InErrors": 651,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 651,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 92097,
+          "NoPorts": 0,
+          "InErrors": 259,
+          "OutDatagrams": 184450,
+          "RcvbufErrors": 259,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 651
+      }
+    },
+    {
+      "run": "round-1-candidate",
+      "variant": "candidate",
+      "case": "aes256/udp-up-64",
+      "received_mbps": 9.921278816428094,
+      "received_bytes": 6249984,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 1.3399999999999999,
+      "gateway_cpu_seconds_per_gbit": 26.800068608175632,
+      "gateway_cpu_percent": 26.12802061262033,
+      "gateway_rss_mib": 22.84765625,
+      "wall_seconds": 5.1285936269996455,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97658,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97658,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97657,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 195315,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97659,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-1-candidate",
+      "variant": "candidate",
+      "case": "aes256/udp-down-64",
+      "received_mbps": 10.025996857469988,
+      "received_bytes": 6267584,
+      "loss_percent": 0.6643675829191602,
+      "gateway_cpu_seconds": 1.41,
+      "gateway_cpu_seconds_per_gbit": 28.120883581297036,
+      "gateway_cpu_percent": 27.50270440821491,
+      "gateway_rss_mib": 22.89453125,
+      "wall_seconds": 5.126768550000634,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 98592,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 98592,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97933,
+          "NoPorts": 0,
+          "InErrors": 655,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 655,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98593,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 197183,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 655
+      }
+    },
+    {
+      "run": "round-1-candidate",
+      "variant": "candidate",
+      "case": "chacha20/udp-up-64",
+      "received_mbps": 9.853263833403087,
+      "received_bytes": 6215360,
+      "loss_percent": 0.545838112403736,
+      "gateway_cpu_seconds": 1.14,
+      "gateway_cpu_seconds_per_gbit": 22.927070998300984,
+      "gateway_cpu_percent": 21.630968710897207,
+      "gateway_rss_mib": 24.53125,
+      "wall_seconds": 5.2702216679999765,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97650,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97650,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97649,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 194766,
+          "NoPorts": 0,
+          "InErrors": 365,
+          "OutDatagrams": 97483,
+          "RcvbufErrors": 365,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 365,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-1-candidate",
+      "variant": "candidate",
+      "case": "chacha20/udp-down-64",
+      "received_mbps": 9.822032041079126,
+      "received_bytes": 6140096,
+      "loss_percent": 2.58661820987341,
+      "gateway_cpu_seconds": 1.7400000000000002,
+      "gateway_cpu_seconds_per_gbit": 35.42289892535882,
+      "gateway_cpu_percent": 33.12800617950323,
+      "gateway_rss_mib": 29.015625,
+      "wall_seconds": 5.252353523999773,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 96529,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 96529,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 95941,
+          "NoPorts": 0,
+          "InErrors": 568,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 568,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 96530,
+          "NoPorts": 0,
+          "InErrors": 1980,
+          "OutDatagrams": 195037,
+          "RcvbufErrors": 1980,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 1980,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 568
+      }
+    },
+    {
+      "run": "round-1-main",
+      "variant": "main",
+      "case": "aes128/udp-up-64",
+      "received_mbps": 9.87322816217567,
+      "received_bytes": 6222528,
+      "loss_percent": 0.44133609125724466,
+      "gateway_cpu_seconds": 1.4,
+      "gateway_cpu_seconds_per_gbit": 28.123617925061968,
+      "gateway_cpu_percent": 26.887908350763794,
+      "gateway_rss_mib": 22.33203125,
+      "wall_seconds": 5.2068014429996765,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97410,
+          "NoPorts": 0,
+          "InErrors": 250,
+          "OutDatagrams": 97251,
+          "RcvbufErrors": 250,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97659,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 194479,
+          "NoPorts": 0,
+          "InErrors": 22,
+          "OutDatagrams": 97252,
+          "RcvbufErrors": 22,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 159.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 250,
+        "iperf_server": 22,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-1-main",
+      "variant": "main",
+      "case": "aes128/udp-down-64",
+      "received_mbps": 9.99118126711099,
+      "received_bytes": 6245952,
+      "loss_percent": 0.8421116788395315,
+      "gateway_cpu_seconds": 1.53,
+      "gateway_cpu_seconds_per_gbit": 30.619831852694354,
+      "gateway_cpu_percent": 29.64054206174895,
+      "gateway_rss_mib": 22.3828125,
+      "wall_seconds": 5.161848918999567,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 98109,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 98109,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97595,
+          "NoPorts": 0,
+          "InErrors": 493,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 493,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98110,
+          "NoPorts": 0,
+          "InErrors": 336,
+          "OutDatagrams": 196553,
+          "RcvbufErrors": 336,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 336,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 493
+      }
+    },
+    {
+      "run": "round-1-main",
+      "variant": "main",
+      "case": "aes256/udp-up-64",
+      "received_mbps": 9.854823752738916,
+      "received_bytes": 6212864,
+      "loss_percent": 0.594939430865171,
+      "gateway_cpu_seconds": 1.38,
+      "gateway_cpu_seconds_per_gbit": 27.76497280481272,
+      "gateway_cpu_percent": 26.45884641166602,
+      "gateway_rss_mib": 23.015625,
+      "wall_seconds": 5.215646890000244,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97659,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97659,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97658,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 194172,
+          "NoPorts": 0,
+          "InErrors": 581,
+          "OutDatagrams": 97096,
+          "RcvbufErrors": 581,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 564,
+        "gateway": 0,
+        "iperf_server": 17,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-1-main",
+      "variant": "main",
+      "case": "aes256/udp-down-64",
+      "received_mbps": 9.963590002407496,
+      "received_bytes": 6228544,
+      "loss_percent": 1.1768170095241963,
+      "gateway_cpu_seconds": 1.35,
+      "gateway_cpu_seconds_per_gbit": 27.093009216921324,
+      "gateway_cpu_percent": 26.185938382106176,
+      "gateway_rss_mib": 23.046875,
+      "wall_seconds": 5.155438695000157,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 98109,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 98109,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97323,
+          "NoPorts": 0,
+          "InErrors": 780,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 780,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98110,
+          "NoPorts": 0,
+          "InErrors": 379,
+          "OutDatagrams": 196596,
+          "RcvbufErrors": 379,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 780
+      }
+    },
+    {
+      "run": "round-1-main",
+      "variant": "main",
+      "case": "chacha20/udp-up-64",
+      "received_mbps": 9.803757302579914,
+      "received_bytes": 6184128,
+      "loss_percent": 1.0547118998126095,
+      "gateway_cpu_seconds": 2.1399999999999997,
+      "gateway_cpu_seconds_per_gbit": 43.255896385068354,
+      "gateway_cpu_percent": 41.237366372782354,
+      "gateway_rss_mib": 23.68359375,
+      "wall_seconds": 5.1894681650001075,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97322,
+          "NoPorts": 0,
+          "InErrors": 337,
+          "OutDatagrams": 97280,
+          "RcvbufErrors": 337,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97658,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 193291,
+          "NoPorts": 0,
+          "InErrors": 651,
+          "OutDatagrams": 96664,
+          "RcvbufErrors": 651,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 42.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 617,
+        "gateway": 337,
+        "iperf_server": 34,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-1-main",
+      "variant": "main",
+      "case": "chacha20/udp-down-64",
+      "received_mbps": 7.853728931262924,
+      "received_bytes": 4909632,
+      "loss_percent": 22.144321110412143,
+      "gateway_cpu_seconds": 2.87,
+      "gateway_cpu_seconds_per_gbit": 73.07064969431518,
+      "gateway_cpu_percent": 54.687670377930175,
+      "gateway_rss_mib": 27.26171875,
+      "wall_seconds": 5.247983650000606,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 77335,
+          "NoPorts": 0,
+          "InErrors": 21012,
+          "OutDatagrams": 77335,
+          "RcvbufErrors": 21012,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 76715,
+          "NoPorts": 0,
+          "InErrors": 600,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 600,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98348,
+          "NoPorts": 0,
+          "InErrors": 213,
+          "OutDatagrams": 196906,
+          "RcvbufErrors": 213,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 213,
+        "gateway": 21012,
+        "iperf_server": 0,
+        "iperf_client": 600
+      }
+    },
+    {
+      "run": "round-2-candidate",
+      "variant": "candidate",
+      "case": "aes128/udp-up-64",
+      "received_mbps": 9.887917636646426,
+      "received_bytes": 6232640,
+      "loss_percent": 0.27852586092138815,
+      "gateway_cpu_seconds": 1.31,
+      "gateway_cpu_seconds_per_gbit": 26.272975817631053,
+      "gateway_cpu_percent": 25.509013356339572,
+      "gateway_rss_mib": 23.20703125,
+      "wall_seconds": 5.135439703999509,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97488,
+          "NoPorts": 0,
+          "InErrors": 171,
+          "OutDatagrams": 97488,
+          "RcvbufErrors": 171,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97658,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 194874,
+          "NoPorts": 0,
+          "InErrors": 101,
+          "OutDatagrams": 97489,
+          "RcvbufErrors": 101,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 171,
+        "iperf_server": 101,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-2-candidate",
+      "variant": "candidate",
+      "case": "aes128/udp-down-64",
+      "received_mbps": 10.025846365492324,
+      "received_bytes": 6267520,
+      "loss_percent": 0.572571393764657,
+      "gateway_cpu_seconds": 1.44,
+      "gateway_cpu_seconds_per_gbit": 28.719493515776573,
+      "gateway_cpu_percent": 27.007599874463995,
+      "gateway_rss_mib": 23.3046875,
+      "wall_seconds": 5.331832545999532,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 98505,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 98505,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97932,
+          "NoPorts": 0,
+          "InErrors": 564,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 564,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98506,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 197009,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 564
+      }
+    },
+    {
+      "run": "round-2-candidate",
+      "variant": "candidate",
+      "case": "aes256/udp-up-64",
+      "received_mbps": 9.90546580201195,
+      "received_bytes": 6241408,
+      "loss_percent": 0.14028404960116322,
+      "gateway_cpu_seconds": 1.2999999999999998,
+      "gateway_cpu_seconds_per_gbit": 26.03579192387358,
+      "gateway_cpu_percent": 25.427268325777717,
+      "gateway_rss_mib": 22.6953125,
+      "wall_seconds": 5.112621549999858,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97524,
+          "NoPorts": 0,
+          "InErrors": 137,
+          "OutDatagrams": 97524,
+          "RcvbufErrors": 137,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97660,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 195047,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97525,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 137,
+        "iperf_server": 0,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-2-candidate",
+      "variant": "candidate",
+      "case": "aes256/udp-down-64",
+      "received_mbps": 9.970146221527433,
+      "received_bytes": 6232640,
+      "loss_percent": 1.1700238469734638,
+      "gateway_cpu_seconds": 1.3800000000000001,
+      "gateway_cpu_seconds_per_gbit": 27.67687528880218,
+      "gateway_cpu_percent": 26.991019542694296,
+      "gateway_rss_mib": 22.82421875,
+      "wall_seconds": 5.112811681000494,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97995,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97995,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97387,
+          "NoPorts": 0,
+          "InErrors": 601,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 601,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 97996,
+          "NoPorts": 0,
+          "InErrors": 552,
+          "OutDatagrams": 196541,
+          "RcvbufErrors": 552,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 552,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 601
+      }
+    },
+    {
+      "run": "round-2-candidate",
+      "variant": "candidate",
+      "case": "chacha20/udp-up-64",
+      "received_mbps": 9.91750686279177,
+      "received_bytes": 6250112,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 1.5699999999999998,
+      "gateway_cpu_seconds_per_gbit": 31.399437322083184,
+      "gateway_cpu_percent": 29.43746112231173,
+      "gateway_rss_mib": 24.828125,
+      "wall_seconds": 5.3333403770002406,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97660,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97660,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97659,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 195319,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97661,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "unknown": 0,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-2-candidate",
+      "variant": "candidate",
+      "case": "chacha20/udp-down-64",
+      "received_mbps": 10.025635457570642,
+      "received_bytes": 6267328,
+      "loss_percent": 0.573592414367221,
+      "gateway_cpu_seconds": 1.68,
+      "gateway_cpu_seconds_per_gbit": 33.507102229211554,
+      "gateway_cpu_percent": 32.628293356530676,
+      "gateway_rss_mib": 29.35546875,
+      "wall_seconds": 5.148905526999442,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 98504,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 98504,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97929,
+          "NoPorts": 0,
+          "InErrors": 565,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 565,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98505,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 197007,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 565
+      }
+    },
+    {
+      "run": "round-2-main",
+      "variant": "main",
+      "case": "aes128/udp-up-64",
+      "received_mbps": 9.918941839540924,
+      "received_bytes": 6250048,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 1.27,
+      "gateway_cpu_seconds_per_gbit": 25.399804929498142,
+      "gateway_cpu_percent": 24.54008261650248,
+      "gateway_rss_mib": 21.48828125,
+      "wall_seconds": 5.175206700999297,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97659,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97659,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97658,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 195317,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97660,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-2-main",
+      "variant": "main",
+      "case": "aes128/udp-down-64",
+      "received_mbps": 10.025770049131415,
+      "received_bytes": 6267456,
+      "loss_percent": 0.6350881108664996,
+      "gateway_cpu_seconds": 1.3699999999999999,
+      "gateway_cpu_seconds_per_gbit": 27.32368603784374,
+      "gateway_cpu_percent": 26.574183078332297,
+      "gateway_rss_mib": 21.58203125,
+      "wall_seconds": 5.155379550000362,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 98571,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 98571,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 97931,
+          "NoPorts": 0,
+          "InErrors": 626,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 626,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 98572,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 197141,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 626
+      }
+    },
+    {
+      "run": "round-2-main",
+      "variant": "main",
+      "case": "aes256/udp-up-64",
+      "received_mbps": 9.917890210328386,
+      "received_bytes": 6250304,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 1.34,
+      "gateway_cpu_seconds_per_gbit": 26.798696511401687,
+      "gateway_cpu_percent": 25.87685849577055,
+      "gateway_rss_mib": 23.01171875,
+      "wall_seconds": 5.178372020000097,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 97663,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97663,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97662,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 195325,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97664,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 0,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-2-main",
+      "variant": "main",
+      "case": "aes256/udp-down-64",
+      "received_mbps": 9.538678043853785,
+      "received_bytes": 5963008,
+      "loss_percent": 5.0779903044563,
+      "gateway_cpu_seconds": 2.2,
+      "gateway_cpu_seconds_per_gbit": 46.117664105095955,
+      "gateway_cpu_percent": 42.425270387375825,
+      "gateway_rss_mib": 23.0625,
+      "wall_seconds": 5.18558863599992,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 94234,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 94234,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 93174,
+          "NoPorts": 0,
+          "InErrors": 803,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 803,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 94235,
+          "NoPorts": 0,
+          "InErrors": 4370,
+          "OutDatagrams": 192837,
+          "RcvbufErrors": 4370,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 4370,
+        "gateway": 0,
+        "iperf_server": 0,
+        "iperf_client": 637
+      }
+    },
+    {
+      "run": "round-2-main",
+      "variant": "main",
+      "case": "chacha20/udp-up-64",
+      "received_mbps": 9.62898320289848,
+      "received_bytes": 6071104,
+      "loss_percent": 2.86805512891401,
+      "gateway_cpu_seconds": 1.9100000000000001,
+      "gateway_cpu_seconds_per_gbit": 39.325631713770676,
+      "gateway_cpu_percent": 36.971799726464745,
+      "gateway_rss_mib": 24.328125,
+      "wall_seconds": 5.166099605999989,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 95608,
+          "NoPorts": 0,
+          "InErrors": 2056,
+          "OutDatagrams": 95522,
+          "RcvbufErrors": 2056,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 1,
+          "NoPorts": 0,
+          "InErrors": 0,
+          "OutDatagrams": 97663,
+          "RcvbufErrors": 0,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 190145,
+          "NoPorts": 0,
+          "InErrors": 659,
+          "OutDatagrams": 95284,
+          "RcvbufErrors": 659,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 86.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 239,
+        "gateway": 2056,
+        "iperf_server": 420,
+        "iperf_client": 0
+      }
+    },
+    {
+      "run": "round-2-main",
+      "variant": "main",
+      "case": "chacha20/udp-down-64",
+      "received_mbps": 9.570030311997634,
+      "received_bytes": 5982848,
+      "loss_percent": 5.097577559698387,
+      "gateway_cpu_seconds": 2.69,
+      "gateway_cpu_seconds_per_gbit": 56.20233039515629,
+      "gateway_cpu_percent": 52.613728028722036,
+      "gateway_rss_mib": 28.71875,
+      "wall_seconds": 5.112734072999956,
+      "udp_namespace_deltas": {
+        "g": {
+          "InDatagrams": 94127,
+          "NoPorts": 0,
+          "InErrors": 3036,
+          "OutDatagrams": 94127,
+          "RcvbufErrors": 3036,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "c": {
+          "InDatagrams": 93484,
+          "NoPorts": 0,
+          "InErrors": 611,
+          "OutDatagrams": 1,
+          "RcvbufErrors": 611,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        },
+        "u": {
+          "InDatagrams": 97164,
+          "NoPorts": 0,
+          "InErrors": 1376,
+          "OutDatagrams": 195701,
+          "RcvbufErrors": 1376,
+          "SndbufErrors": 0,
+          "InCsumErrors": 0,
+          "IgnoredMulti": 0,
+          "MemErrors": 0
+        }
+      },
+      "application_drop_deltas": {
+        "xgateway_proxy_udp_dropped_total{reason=\"queue_full\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"invalid_encrypted_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"unexpected_response\"}": 0.0,
+        "xgateway_proxy_udp_dropped_total{reason=\"replay_or_session\"}": 0.0
+      },
+      "contention_deltas": {
+        "ingress_busy": 0,
+        "control_busy": 0
+      },
+      "sampled_socket_drop_deltas_by_owner": {
+        "ss_server": 1376,
+        "gateway": 3036,
+        "iperf_server": 0,
+        "iperf_client": 611
+      }
+    }
+  ],
+  "steady": [
+    {
+      "variant": "candidate",
+      "case": "direct/steady-down-20mbps/1",
+      "received_mbps": 20.009952814711763,
+      "received_bytes": 150077440,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 0.43,
+      "gateway_cpu_seconds_per_gbit": 0.3581484332355349,
+      "gateway_cpu_percent": 0.715082029134469,
+      "gateway_rss_mib": 19.203125,
+      "wall_seconds": 60.132961321999574,
+      "gateway_write_bytes": 401408,
+      "gateway_wchar": 375147,
+      "gateway_write_calls": 662,
+      "gateway_fds_end": 52,
+      "tcp_retransmits": 5
+    },
+    {
+      "variant": "candidate",
+      "case": "aes128/steady-down-20mbps/1",
+      "received_mbps": 20.02744978446545,
+      "received_bytes": 150208512,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 1.02,
+      "gateway_cpu_seconds_per_gbit": 0.8488200721940445,
+      "gateway_cpu_percent": 1.6979128582489893,
+      "gateway_rss_mib": 21.046875,
+      "wall_seconds": 60.073754377000114,
+      "gateway_write_bytes": 385024,
+      "gateway_wchar": 375219,
+      "gateway_write_calls": 671,
+      "gateway_fds_end": 54,
+      "tcp_retransmits": 1
+    },
+    {
+      "variant": "main",
+      "case": "direct/steady-down-20mbps/1",
+      "received_mbps": 20.009969489375916,
+      "received_bytes": 150077440,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 0.6499999999999999,
+      "gateway_cpu_seconds_per_gbit": 0.5413871665188318,
+      "gateway_cpu_percent": 1.0822900950067555,
+      "gateway_rss_mib": 19.19921875,
+      "wall_seconds": 60.057835048000015,
+      "gateway_write_bytes": 401408,
+      "gateway_wchar": 375187,
+      "gateway_write_calls": 667,
+      "gateway_fds_end": 52,
+      "tcp_retransmits": 3
+    },
+    {
+      "variant": "main",
+      "case": "aes128/steady-down-20mbps/1",
+      "received_mbps": 20.02744644661635,
+      "received_bytes": 150208512,
+      "loss_percent": 0,
+      "gateway_cpu_seconds": 0.99,
+      "gateway_cpu_seconds_per_gbit": 0.8238547759530432,
+      "gateway_cpu_percent": 1.648221819324008,
+      "gateway_rss_mib": 20.59765625,
+      "wall_seconds": 60.06473087500035,
+      "gateway_write_bytes": 405504,
+      "gateway_wchar": 375203,
+      "gateway_write_calls": 669,
+      "gateway_fds_end": 54,
+      "tcp_retransmits": 1
+    }
+  ],
+  "aes256_persistent_echo": {
+    "candidate": {
+      "n": 9,
+      "successes": 4500,
+      "requested": 4500,
+      "requests_per_second": 6098.185742206095,
+      "p50_ms": 0.11556200024642749,
+      "p95_ms": 0.3097180006079725,
+      "p99_ms": 0.602584999796818
+    },
+    "main": {
+      "n": 9,
+      "successes": 4500,
+      "requested": 4500,
+      "requests_per_second": 6496.37485395884,
+      "p50_ms": 0.11235799956921255,
+      "p95_ms": 0.2735400003075483,
+      "p99_ms": 0.5172350001885206
+    },
+    "change_percent": {
+      "requests_per_second": -6.129404794276782,
+      "p95_ms": 13.225853717828585,
+      "p99_ms": 16.501203433098908
+    },
+    "paired_rounds": [
+      {
+        "round": 1,
+        "candidate": {
+          "requests_per_second": 6377.786282627454,
+          "p95_ms": 0.25134000043181004,
+          "p99_ms": 0.645330999759608
+        },
+        "main": {
+          "requests_per_second": 7007.150067894714,
+          "p95_ms": 0.23111300015443703,
+          "p99_ms": 0.5172350001885206
+        },
+        "change_percent": {
+          "requests_per_second": -8.981736928268058,
+          "p95_ms": 8.751995891125407,
+          "p99_ms": 24.765532016278712
+        }
+      },
+      {
+        "round": 2,
+        "candidate": {
+          "requests_per_second": 5806.765590342494,
+          "p95_ms": 0.3979499997512903,
+          "p99_ms": 0.7601050001539988
+        },
+        "main": {
+          "requests_per_second": 6339.139554140419,
+          "p95_ms": 0.28165099956822814,
+          "p99_ms": 0.6384799999068491
+        },
+        "change_percent": {
+          "requests_per_second": -8.398205454401209,
+          "p95_ms": 41.291882635371046,
+          "p99_ms": 19.049148017932293
+        }
+      },
+      {
+        "round": 3,
+        "candidate": {
+          "requests_per_second": 6107.525477910449,
+          "p95_ms": 0.2923199999713688,
+          "p99_ms": 0.5773759994553984
+        },
+        "main": {
+          "requests_per_second": 6378.7509415786735,
+          "p95_ms": 0.27373400007491,
+          "p99_ms": 0.48734800020611146
+        },
+        "change_percent": {
+          "requests_per_second": -4.25201526368263,
+          "p95_ms": 6.789803199957833,
+          "p99_ms": 18.473041689144498
+        }
+      }
+    ]
+  },
+  "interpretation": [
+    "Small UDP has diagnostics enabled and two alternating pairs; general has diagnostics disabled and three pairs. They are separate experiments and were not pooled.",
+    "Two-sample medians are the arithmetic midpoint. Paired differences and raw endpoints must accompany these medians.",
+    "Namespace g/c/u means gateway/client/upstream. RcvbufErrors is the complete namespace counter delta; socket owner drops are periodic samples and may miss final increments or disappeared sockets.",
+    "Candidate AES128 upload retains an adverse signal: CPU/Gbit and loss are higher in both diagnostic pairs. Its first pair includes 1046 application queue_full drops, 1776 gateway kernel receive-buffer errors and 132 upstream errors.",
+    "ChaCha small-UDP diagnostic pairs improve CPU/Gbit and packet loss in both directions, whereas general upstream trials showed the opposite CPU/loss direction. Retain both observations; these data do not establish a configuration-independent improvement or regression.",
+    "All invalid_encrypted_response, unexpected_response and replay_or_session metric deltas are zero in all 24 diagnostic workloads; both BPF contention counters also remain zero. This does not mean packet loss is zero.",
+    "Steady is one 60-second observation per version/mode, candidate then baseline. Describe values only; it is insufficient for a sustained CPU improvement or memory-growth claim.",
+    "AES256 persistent echo reports medians of nine per-trial CPS/quantiles per version, not a pooled P99. Both versions completed 4500/4500 requests. All three round medians show lower candidate CPS and higher P99.",
+    "In-progress TCP confirmation was not read or included."
+  ],
+  "verified_zero_invalid_response_replay_and_bpf_busy": true
+}

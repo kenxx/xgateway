@@ -14,6 +14,7 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import { useServiceMutation } from '../hooks/useServiceMutation';
 import { useCollection, useQuery } from '../hooks/useQuery';
 import {
   CollectionView,
@@ -22,7 +23,6 @@ import {
   StatTile,
   counter,
   dateLabel,
-  useServiceMutation,
 } from './ServiceUi';
 import type { DhcpLease } from './serviceTypes';
 

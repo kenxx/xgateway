@@ -9,6 +9,16 @@ pub(super) async fn automatic_command(
     body: Value,
 ) -> api::ApiResult<Value> {
     let typed = api::commands::ControlCommand::parse("POST", path, &BTreeMap::new(), &body)?;
+    submit_automatic_command(api, actor, path, body, typed).await
+}
+
+async fn submit_automatic_command(
+    api: Arc<GatewayApi>,
+    actor: String,
+    path: &str,
+    body: Value,
+    typed: api::commands::ControlCommand,
+) -> api::ApiResult<Value> {
     let generation = api.selector.snapshot.load_full().generation;
     let request_id = candidates::opaque_id("req");
     let path = path.to_owned();
@@ -55,15 +65,19 @@ pub(super) async fn automatic_command(
 pub(super) async fn automatic_reload(
     api: Arc<GatewayApi>,
     actor: String,
-    providers_only: bool,
+    providers: BTreeSet<String>,
 ) -> Result<()> {
-    if providers_only {
+    if !providers.is_empty() {
         let generation = api.selector.snapshot.load_full().generation;
-        automatic_command(
+        submit_automatic_command(
             api,
             actor,
             "/rule-providers/update",
             json!({"expected_generation":generation}),
+            api::commands::ControlCommand::UpdateProviders {
+                names: Some(providers),
+                expected_generation: generation,
+            },
         )
         .await?;
     } else {

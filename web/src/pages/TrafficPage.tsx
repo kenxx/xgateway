@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Badge, Button, Card, ErrorState, PageHeader } from '../components';
 import { formatBytes } from '../api/format';
-import type { Traffic, TrafficPoint, System } from '../api/types';
+import type { Query, Traffic, TrafficPoint, System } from '../api/types';
 import { useQuery } from '../hooks/useQuery';
 
 const ranges = [
@@ -72,34 +72,31 @@ export default function TrafficPage() {
   const [ip, setIp] = useState('');
   const [client, setClient] = useState('');
   const [node, setNode] = useState('');
-  const [end, setEnd] = useState(() => Math.floor(Date.now() / 1000) + 1);
   const selectedRange = ranges[range];
   const query = useMemo(() => ({
-    from: end - selectedRange.seconds, to: end, interval: selectedRange.interval,
+    interval: selectedRange.interval,
     top: 200, lan, ip, client_id: client, node,
-  }), [end, selectedRange, lan, ip, client, node]);
-  const data = useQuery<Traffic>('/traffic', query);
+  }), [selectedRange, lan, ip, client, node]);
+  const prepareQuery = useCallback((parameters: Query) => {
+    const end = Math.floor(Date.now() / 1000) + 1;
+    return { ...parameters, from: end - selectedRange.seconds, to: end };
+  }, [selectedRange]);
+  const data = useQuery<Traffic>('/traffic', query, { prepareQuery, refreshIntervalMs: 15000 });
   const system = useQuery<System>('/system', undefined, { eventFamilies: ['config'] });
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') setEnd(Math.floor(Date.now() / 1000) + 1);
-    }, 15000);
-    return () => clearInterval(timer);
-  }, []);
   const report = data.data;
   function clear() { setLan(''); setIp(''); setIpDraft(''); setClient(''); setNode(''); }
   return <div className="space-y-3 animate-rise">
     <PageHeader eyebrow="TRAFFIC ACCOUNTING" title="流量统计"
       description="查看客户端和代理节点的历史用量、上下行趋势与持久累计。"
       actions={<Button variant="secondary" disabled={data.loading}
-        onClick={() => setEnd(Math.floor(Date.now() / 1000) + 1)}><RefreshCw size={14} />刷新</Button>} />
+        onClick={data.refresh}><RefreshCw size={14} />刷新</Button>} />
     <Card>
       <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
         event.preventDefault(); setClient(''); setIp(ipDraft.trim());
       }}>
         <div className="mr-2 flex">{ranges.map((value, index) =>
           <Button key={value.label} variant={range === index ? 'primary' : 'secondary'}
-            onClick={() => { setRange(index); setEnd(Math.floor(Date.now() / 1000) + 1); }}>{value.label}</Button>)}</div>
+            onClick={() => { if (range === index) data.refresh(); else setRange(index); }}>{value.label}</Button>)}</div>
         <select aria-label="LAN" className={inputClass} value={lan}
           onChange={(event) => { setLan(event.target.value); setClient(''); }}>
           <option value="">全部 LAN</option>{(system.data?.interfaces.lans ?? []).map((value) =>

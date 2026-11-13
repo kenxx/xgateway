@@ -1,5 +1,53 @@
 use super::*;
 
+#[test]
+fn event_cursor_has_one_wire_encoding_and_rejects_duplicate_epochs() {
+    let cursor = EventCursor {
+        epoch: "events_test".into(),
+        sequence: u64::MAX,
+    };
+    let wire = format!("events_test:{}", u64::MAX);
+    assert_eq!(cursor.to_string(), wire);
+    assert_eq!(EventCursor::parse(&wire).unwrap(), cursor);
+    assert_eq!(serde_json::to_value(&cursor).unwrap(), json!(wire));
+    assert_eq!(
+        serde_json::from_value::<EventCursor>(json!(wire)).unwrap(),
+        cursor
+    );
+    for invalid in [
+        "events_test:events_test:1",
+        "events_test:+1",
+        ":1",
+        "events_test:",
+        "events_test:18446744073709551616",
+    ] {
+        assert_eq!(EventCursor::parse(invalid).unwrap_err().http_status, 400);
+    }
+}
+
+#[tokio::test]
+async fn repeated_pure_reads_do_not_run_history_retention() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = ControlStore::open(
+        Store::open(directory.path().join("reads.db"))
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    store
+        .append_change(intent("host:old", 100), "observed", None)
+        .await
+        .unwrap();
+    for _ in 0..96 {
+        let metadata = store.metadata().await.unwrap();
+        assert_eq!(metadata.pruned_through, 0);
+    }
+    assert_eq!(store.events_after(0, vec![]).await.unwrap().len(), 1);
+    // Retention still runs explicitly; only unrelated reads lost that side effect.
+    assert_eq!(store.prune(crate::api::now()).await.unwrap(), 1);
+}
+
 #[tokio::test]
 async fn replay_epoch_range_filters_and_suppressed_rows_preserve_checkpoint() {
     let store = memory().await;

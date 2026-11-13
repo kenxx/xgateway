@@ -242,7 +242,7 @@ struct GroupState {
     explicit_override: bool,
     switched_at: Instant,
     round_robin: u64,
-    ring: Arc<[(u64, String)]>,
+    ring: Arc<[(u64, usize)]>,
 }
 
 #[derive(Clone)]
@@ -254,7 +254,7 @@ struct ProbeSchedule {
 #[derive(Clone)]
 struct Inner {
     nodes: HashMap<String, Arc<NodeConfig>>,
-    groups: HashMap<String, GroupConfig>,
+    groups: HashMap<String, Arc<GroupConfig>>,
     group_states: HashMap<String, GroupState>,
     health: HashMap<String, HealthState>,
     schedules: HashMap<String, ProbeSchedule>,
@@ -911,7 +911,7 @@ fn build_inner(
             || matches!(group.name.as_str(), "DIRECT" | "REJECT")
             || node_map.contains_key(&group.name)
             || group_map
-                .insert(group.name.clone(), group.clone())
+                .insert(group.name.clone(), Arc::new(group.clone()))
                 .is_some()
         {
             bail!("empty, duplicate, or colliding group name {:?}", group.name);
@@ -988,7 +988,17 @@ fn build_inner(
                     if persisted.get(&group.name).is_some_and(|member| members.contains(member))),
                 switched_at: now,
                 round_robin: 0,
-                ring: make_ring(members(&group.kind)),
+                ring: if matches!(
+                    group.kind,
+                    GroupKind::Lb {
+                        strategy: LbStrategy::ConsistentHashing,
+                        ..
+                    }
+                ) {
+                    make_ring(members(&group.kind))
+                } else {
+                    Arc::from([])
+                },
             },
         );
         if let Some(schedule) = schedule(&group.kind) {
@@ -1133,7 +1143,7 @@ fn schedule(kind: &GroupKind) -> Option<ProbeSchedule> {
 
 fn check_cycle(
     name: &str,
-    groups: &HashMap<String, GroupConfig>,
+    groups: &HashMap<String, Arc<GroupConfig>>,
     visiting: &mut Vec<String>,
     complete: &mut HashSet<String>,
 ) -> Result<()> {
@@ -1158,7 +1168,7 @@ fn check_cycle(
 
 fn leaf_targets(
     name: &str,
-    groups: &HashMap<String, GroupConfig>,
+    groups: &HashMap<String, Arc<GroupConfig>>,
     nodes: &HashMap<String, Arc<NodeConfig>>,
 ) -> HashSet<String> {
     let mut result = HashSet::new();
@@ -1248,13 +1258,14 @@ fn resolve_uncached(
         }
         bail!("node {name:?} is unavailable");
     }
-    let kind = inner
+    // Definitions are immutable; cloning an Arc leaves the member list shared
+    // while recursive selection mutates only the scheduler/health state.
+    let config = inner
         .groups
         .get(name)
         .context("unknown proxy member")?
-        .kind
         .clone();
-    match kind {
+    match &config.kind {
         GroupKind::Select { .. } => {
             let selected = inner.group_states[name]
                 .selected
@@ -1265,7 +1276,7 @@ fn resolve_uncached(
         GroupKind::Fallback { members, .. } => {
             for member in members {
                 if let Ok(target) =
-                    resolve_with_peeks(inner, &member, key, now, false, options, peeks)
+                    resolve_with_peeks(inner, member, key, now, false, options, peeks)
                 {
                     if consume {
                         inner
@@ -1273,7 +1284,7 @@ fn resolve_uncached(
                             .get_mut(name)
                             .expect("group state")
                             .selected = Some(member.clone());
-                        return resolve_with_peeks(inner, &member, key, now, true, options, peeks);
+                        return resolve_with_peeks(inner, member, key, now, true, options, peeks);
                     }
                     return Ok(target);
                 }
@@ -1286,7 +1297,7 @@ fn resolve_uncached(
             let mut candidates = Vec::new();
             for member in members {
                 if let Ok(target) =
-                    resolve_with_peeks(inner, &member, key, now, false, options, peeks)
+                    resolve_with_peeks(inner, member, key, now, false, options, peeks)
                 {
                     let rejected = matches!(target, ResolvedTarget::Reject);
                     let latency = inner
@@ -1314,7 +1325,7 @@ fn resolve_uncached(
                     observed_at: now,
                     minimum_dwell: options.minimum_dwell,
                 }),
-                tolerance,
+                *tolerance,
             )
             .map_err(|_| anyhow::anyhow!("all auto members are unavailable"))?;
             let selected = &candidates[selected];
@@ -1353,6 +1364,7 @@ fn resolve_uncached(
             bail!("all round-robin members are unavailable");
         }
         GroupKind::Lb {
+            members,
             strategy: LbStrategy::ConsistentHashing,
             ..
         } => {
@@ -1360,8 +1372,9 @@ fn resolve_uncached(
             let start = ring.partition_point(|(token, _)| *token < key) % ring.len();
             let mut attempted = HashSet::new();
             for offset in 0..ring.len() {
-                let member = &ring[(start + offset) % ring.len()].1;
-                if attempted.insert(member.clone())
+                let index = ring[(start + offset) % ring.len()].1;
+                let member = &members[index];
+                if attempted.insert(index)
                     && let Ok(target) =
                         resolve_with_peeks(inner, member, key, now, false, options, peeks)
                 {
@@ -1381,17 +1394,18 @@ fn resolve_uncached(
     }
 }
 
-pub(crate) fn make_ring(members: &[String]) -> Arc<[(u64, String)]> {
+pub(crate) fn make_ring(members: &[String]) -> Arc<[(u64, usize)]> {
     let mut ring = Vec::with_capacity(members.len() * RING_REPLICAS);
-    for member in members {
+    for (index, member) in members.iter().enumerate() {
         for replica in 0..RING_REPLICAS {
             let mut input = member.as_bytes().to_vec();
             input.push(0);
             input.extend_from_slice(&(replica as u32).to_be_bytes());
-            ring.push((stable_hash(&input), member.clone()));
+            ring.push((stable_hash(&input), index));
         }
     }
-    ring.sort_unstable();
+    // Preserve the old name-based tie break even if two tokens collide.
+    ring.sort_unstable_by(|a, b| (a.0, &members[a.1]).cmp(&(b.0, &members[b.1])));
     ring.into()
 }
 

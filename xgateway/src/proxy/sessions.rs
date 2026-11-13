@@ -126,6 +126,15 @@ pub struct SessionRegistry {
     name_overflow: Arc<Counters>,
     counters: Arc<Counters>,
 }
+
+/// Exact live attribution used by lifecycle management. Unlike presentation
+/// snapshots this never stops at a row limit or consults kernel capabilities.
+#[derive(Default)]
+pub struct SessionReferences {
+    pub targets: BTreeSet<u16>,
+    pub generations: BTreeSet<u32>,
+    pub unknown_generation: bool,
+}
 impl Rows {
     /// Tuple ownership is authoritative even while old entries are retained.
     fn owned_entries(&self) -> impl Iterator<Item = &Arc<Entry>> {

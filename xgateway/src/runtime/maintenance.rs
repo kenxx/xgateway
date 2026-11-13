@@ -114,20 +114,17 @@ pub(super) async fn safely_close_target(
     };
     // Authoritative owners do not cover queued SYNs or naturally closed FLOW
     // cache entries. Protect those incarnations before removing the cache.
-    let mut orphaned = Vec::new();
-    {
-        let mut maps = bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
-        let flows = maps.bounded_flows(10_000)?;
-        if !flows.complete {
-            tracing::warn!(target, "proxy group close delayed: incomplete FLOW scan");
-            return Ok(None);
-        }
+    let kernel = bpf.clone();
+    let orphaned = tokio::task::spawn_blocking(move || -> Result<Option<Vec<_>>> {
+        let mut maps = kernel.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
+        // Current rules no longer target this group. Withdraw any older DNS
+        // entries whose reverse metadata was evicted, before protecting FLOW.
+        // Otherwise they could classify new SYNs into an ID being retired.
+        maps.withdraw_target_dns(target)?;
+        let flows = maps.target_tcp_flows(target)?;
         maps.prepare_tcp_guard_batch()?;
-        for (key, flow) in flows
-            .items
-            .into_iter()
-            .filter(|(key, flow)| key.proto == 6 && flow.target == target)
-        {
+        let mut orphaned = Vec::new();
+        for (key, flow) in flows {
             match maps.reserve_tcp_guard_new_prepared(key, flow.cookie) {
                 Ok(installed) => {
                     orphaned.push((key, flow.cookie, installed));
@@ -143,7 +140,11 @@ pub(super) async fn safely_close_target(
                 }
             }
         }
-    }
+        Ok(Some(orphaned))
+    }).await.context("target protection sweep failed")??;
+    let Some(orphaned) = orphaned else {
+        return Ok(None);
+    };
     for id in &ids {
         if let Err(error) = selector.sessions.terminate(id).await {
             if let Ok(mut maps) = bpf.lock() {
@@ -167,6 +168,34 @@ pub(super) async fn safely_close_target(
     ))
 }
 
+/// Capture source maps and FLOW under one userspace writer lock. Session
+/// attribution is read on both sides: owners may close during the sweep, and
+/// an in-flight registration is covered either by its kernel proof or by its
+/// completed registry entry. Unknown attribution remains conservative.
+pub(super) async fn lifecycle_references(
+    selector: &Arc<Selector>,
+    bpf: &Arc<Mutex<Bpf>>,
+) -> Result<(crate::bpf::LifecycleReferences, bool)> {
+    let sessions = selector.sessions.clone();
+    let kernel = bpf.clone();
+    tokio::task::spawn_blocking(move || {
+        let before = sessions.lifecycle_references();
+        let mut references = kernel
+            .lock()
+            .map_err(|_| anyhow!("BPF lock poisoned"))?
+            .lifecycle_references(monotonic_ns()?)?;
+        let after = sessions.lifecycle_references();
+        let complete = !before.unknown_generation && !after.unknown_generation;
+        references.targets.extend(before.targets);
+        references.targets.extend(after.targets);
+        references.generations.extend(before.generations);
+        references.generations.extend(after.generations);
+        Ok((references, complete))
+    })
+    .await
+    .context("lifecycle reference sweep failed")?
+}
+
 pub(super) async fn maintenance(
     selector: &Arc<Selector>,
     dns: &Arc<DnsState>,
@@ -174,32 +203,21 @@ pub(super) async fn maintenance(
     listeners: &mut HashMap<u16, Listener>,
 ) -> Result<()> {
     let current = selector.snapshot.load_full();
-    let sample = {
+    {
         let mut maps = bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
         maps.cleanup(
             monotonic_ns()?,
             nanos(current.config.flow.tcp_idle),
             nanos(current.config.flow.udp_idle),
         )?;
-        maps.bounded_flows(10_000)?
-    };
-    let sessions = selector.sessions.bounded_snapshot(false, 10_000);
-    let mut active: BTreeSet<u16> = sample
-        .items
-        .into_iter()
-        .map(|(_, flow)| flow.target)
-        .collect();
-    active.extend(sessions.items.into_iter().map(|session| session.target));
-    if !sample.complete || !sessions.complete {
-        active.extend(
-            current
-                .registry
-                .all_entries()
-                .into_iter()
-                .map(|entry| entry.target),
-        );
     }
     dns.clean_expired()?;
+    // No full lifecycle sweep is needed during ordinary steady-state ticks.
+    if !current.registry.has_draining() {
+        return Ok(());
+    }
+    let (references, _) = lifecycle_references(selector, bpf).await?;
+    let active = references.targets;
     let mut registry = current.registry.clone();
     let released =
         registry.release_drained(&active, Instant::now(), current.config.flow.group_drain_max);
@@ -227,13 +245,19 @@ pub(super) async fn maintenance(
             listener.stop().await?
         }
         // Remove any recovery write raced with forced shutdown before ID reuse.
-        let mut maps = bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
-        for (key, cookie) in protection {
-            maps.close_tcp_guard(key, cookie)?;
-            maps.invalidate_flow(key, cookie)?;
-        }
-        maps.remove_target_flows(entry.target)?;
-        maps.set_group_port(entry.id as u32, 0)?;
+        let kernel = bpf.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut maps = kernel.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
+            for (key, cookie) in protection {
+                maps.close_tcp_guard(key, cookie)?;
+                maps.invalidate_flow(key, cookie)?;
+            }
+            maps.remove_target_flows(entry.target)?;
+            maps.set_group_port(entry.id as u32, 0)?;
+            Ok(())
+        })
+        .await
+        .context("target retirement sweep failed")??;
         retired.remove(&entry.name);
     }
     if closed.is_empty() {

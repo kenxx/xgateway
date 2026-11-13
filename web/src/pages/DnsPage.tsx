@@ -14,6 +14,7 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import { useServiceMutation } from '../hooks/useServiceMutation';
 import { useCollection } from '../hooks/useQuery';
 import {
   CollectionView,
@@ -23,7 +24,6 @@ import {
   dateLabel,
   durationLabel,
   targetLabel,
-  useServiceMutation,
 } from './ServiceUi';
 import type { DnsCache, DnsMapping, DnsUpstream } from './serviceTypes';
 import DnsUpstreamList from './DnsUpstreamList';

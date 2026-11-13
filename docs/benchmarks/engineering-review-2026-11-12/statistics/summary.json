@@ -1,0 +1,1100 @@
+[
+  {
+    "clients": 1,
+    "workload": "write",
+    "main": {
+      "cpu_ms": 83.01499999999999,
+      "wall_ms": 87.42684100000001,
+      "write_bytes": 5517312,
+      "wchar": 5509288,
+      "syscw": 2864,
+      "observed_commits": 120,
+      "rss_after_kib": 18632,
+      "sample_p95_ms": 0.7136170000000001,
+      "query_p95_ms": 0.0,
+      "metrics_p95_ms": 0.0
+    },
+    "candidate": {
+      "cpu_ms": 83.62199999999999,
+      "wall_ms": 91.237217,
+      "write_bytes": 5517312,
+      "wchar": 5509272,
+      "syscw": 2862,
+      "observed_commits": 120,
+      "rss_after_kib": 19292,
+      "sample_p95_ms": 0.680099,
+      "query_p95_ms": 0.0,
+      "metrics_p95_ms": 0.0
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.8471789284669471,
+              "wall_ms": 1.3115205749875647,
+              "write_bytes": 1.0,
+              "wchar": 1.00001887743174,
+              "syscw": 1.0045518207282913,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0062473969179508,
+              "sample_p95_ms": 0.8512782961892067,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0073119315786303,
+              "wall_ms": 1.0435835946537286,
+              "write_bytes": 1.0,
+              "wchar": 1.0000101646823754,
+              "syscw": 1.0024458420684836,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0369257191927865,
+              "sample_p95_ms": 0.966920631094831,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.220901581639837,
+              "wall_ms": 1.2171686748361714,
+              "write_bytes": 1.0,
+              "wchar": 0.9999956437202049,
+              "syscw": 0.9989525139664804,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.084471766848816,
+              "sample_p95_ms": 1.0883418176446735,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0236987352424327,
+              "wall_ms": 1.0119543763595669,
+              "write_bytes": 1.0,
+              "wchar": 0.9999956437265306,
+              "syscw": 0.9989528795811519,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0092069470600544,
+              "sample_p95_ms": 0.9579499525789742,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9653662807666114,
+              "wall_ms": 0.9660533448028957,
+              "write_bytes": 1.0,
+              "wchar": 0.9999956437265306,
+              "syscw": 0.9989528795811519,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.9098555100280353,
+              "sample_p95_ms": 0.9599130338652027,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 1.0073119315786303,
+          "wall_ms": 1.0435835946537286,
+          "write_bytes": 1.0,
+          "wchar": 0.9999956437265306,
+          "syscw": 0.9989528795811519,
+          "observed_commits": 1.0,
+          "rss_after_kib": 1.0092069470600544,
+          "sample_p95_ms": 0.9599130338652027,
+          "query_p95_ms": null,
+          "metrics_p95_ms": null
+        }
+      }
+    }
+  },
+  {
+    "clients": 1,
+    "workload": "mixed",
+    "main": {
+      "cpu_ms": 288.74399999999997,
+      "wall_ms": 292.486956,
+      "write_bytes": 5517312,
+      "wchar": 5516744,
+      "syscw": 3796,
+      "observed_commits": 120,
+      "rss_after_kib": 22236,
+      "sample_p95_ms": 0.903111,
+      "query_p95_ms": 0.945723,
+      "metrics_p95_ms": 0.296532
+    },
+    "candidate": {
+      "cpu_ms": 296.275,
+      "wall_ms": 300.473846,
+      "write_bytes": 5517312,
+      "wchar": 5516712,
+      "syscw": 3792,
+      "observed_commits": 120,
+      "rss_after_kib": 23332,
+      "sample_p95_ms": 0.882254,
+      "query_p95_ms": 0.897351,
+      "metrics_p95_ms": 0.361576
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9979486937659153,
+              "wall_ms": 0.8423364633673858,
+              "write_bytes": 1.0,
+              "wchar": 0.999966647767068,
+              "syscw": 0.9939664218258132,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0604575163398693,
+              "sample_p95_ms": 0.8428353336262573,
+              "query_p95_ms": 0.8794489374296813,
+              "metrics_p95_ms": 1.4715698461064604
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9549912725459233,
+              "wall_ms": 0.960840438299751,
+              "write_bytes": 1.0,
+              "wchar": 1.0000275524838564,
+              "syscw": 1.0050052687038988,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0216690544412608,
+              "sample_p95_ms": 1.018450751438628,
+              "query_p95_ms": 0.8620154655170104,
+              "metrics_p95_ms": 1.1858276491497743
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.02196812147456,
+              "wall_ms": 1.0242153768815254,
+              "write_bytes": 1.0,
+              "wchar": 1.0000116007262054,
+              "syscw": 1.002096985583224,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0225331637288753,
+              "sample_p95_ms": 0.9769053859381627,
+              "query_p95_ms": 1.031116713597849,
+              "metrics_p95_ms": 0.9731845109127171
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.952020030712114,
+              "wall_ms": 0.9484898208372929,
+              "write_bytes": 1.0,
+              "wchar": 1.000040605544687,
+              "syscw": 1.0074388947927737,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.995732331853875,
+              "sample_p95_ms": 1.084131741448367,
+              "query_p95_ms": 1.0784722376425233,
+              "metrics_p95_ms": 1.0619827647824776
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.2709420875032444,
+              "wall_ms": 1.4422457328613594,
+              "write_bytes": 1.0,
+              "wchar": 1.000013051517239,
+              "syscw": 1.0023822128110111,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.1545241949991005,
+              "sample_p95_ms": 1.188720720720721,
+              "query_p95_ms": 1.652108566581849,
+              "metrics_p95_ms": 1.5143121147127458
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 0.9979486937659153,
+          "wall_ms": 0.960840438299751,
+          "write_bytes": 1.0,
+          "wchar": 1.000013051517239,
+          "syscw": 1.0023822128110111,
+          "observed_commits": 1.0,
+          "rss_after_kib": 1.0225331637288753,
+          "sample_p95_ms": 1.018450751438628,
+          "query_p95_ms": 1.031116713597849,
+          "metrics_p95_ms": 1.1858276491497743
+        }
+      }
+    }
+  },
+  {
+    "clients": 1,
+    "workload": "query",
+    "main": {
+      "cpu_ms": 112.042,
+      "wall_ms": 112.037008,
+      "write_bytes": 0,
+      "wchar": 6344,
+      "syscw": 793,
+      "observed_commits": 0,
+      "rss_after_kib": 20396,
+      "sample_p95_ms": 0.0,
+      "query_p95_ms": 0.700762,
+      "metrics_p95_ms": 0.265354
+    },
+    "candidate": {
+      "cpu_ms": 114.351,
+      "wall_ms": 114.34604900000001,
+      "write_bytes": 0,
+      "wchar": 6320,
+      "syscw": 790,
+      "observed_commits": 0,
+      "rss_after_kib": 21316,
+      "sample_p95_ms": 0.0,
+      "query_p95_ms": 0.766927,
+      "metrics_p95_ms": 0.24099500000000001
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.7380105917876824,
+              "wall_ms": 0.7383904086801668,
+              "write_bytes": null,
+              "wchar": 0.9962168978562421,
+              "syscw": 0.9962168978562421,
+              "observed_commits": null,
+              "rss_after_kib": 0.9597678142514011,
+              "sample_p95_ms": null,
+              "query_p95_ms": 0.4772879952480188,
+              "metrics_p95_ms": 0.5614811294159311
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0288914882130644,
+              "wall_ms": 1.0289235129240184,
+              "write_bytes": null,
+              "wchar": 0.9886649874055415,
+              "syscw": 0.9886649874055415,
+              "observed_commits": null,
+              "rss_after_kib": 1.0480109739369,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.1514296652729088,
+              "metrics_p95_ms": 0.8097108720990082
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.066536985717331,
+              "wall_ms": 1.0665075220121139,
+              "write_bytes": null,
+              "wchar": 0.9936788874841972,
+              "syscw": 0.9936788874841972,
+              "observed_commits": null,
+              "rss_after_kib": 1.045106883702687,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.1508771879753754,
+              "metrics_p95_ms": 0.8204737821928443
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.1616082346285108,
+              "wall_ms": 1.1618550148978324,
+              "write_bytes": null,
+              "wchar": 0.9974747474747475,
+              "syscw": 0.9974747474747475,
+              "observed_commits": null,
+              "rss_after_kib": 1.0363636363636364,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.8167711330585583,
+              "metrics_p95_ms": 1.3949889341685109
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9592206493993324,
+              "wall_ms": 0.9591966254579023,
+              "write_bytes": null,
+              "wchar": 1.0075566750629723,
+              "syscw": 1.0075566750629723,
+              "observed_commits": null,
+              "rss_after_kib": 0.9976237623762376,
+              "sample_p95_ms": null,
+              "query_p95_ms": 0.9222131938801731,
+              "metrics_p95_ms": 0.8763879817112998
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 1.0288914882130644,
+          "wall_ms": 1.0289235129240184,
+          "write_bytes": null,
+          "wchar": 0.9962168978562421,
+          "syscw": 0.9962168978562421,
+          "observed_commits": null,
+          "rss_after_kib": 1.0363636363636364,
+          "sample_p95_ms": null,
+          "query_p95_ms": 1.1508771879753754,
+          "metrics_p95_ms": 0.8204737821928443
+        }
+      }
+    }
+  },
+  {
+    "clients": 32,
+    "workload": "write",
+    "main": {
+      "cpu_ms": 1114.209,
+      "wall_ms": 1168.791399,
+      "write_bytes": 33095680,
+      "wchar": 33055336,
+      "syscw": 15040,
+      "observed_commits": 120,
+      "rss_after_kib": 26228,
+      "sample_p95_ms": 9.46135,
+      "query_p95_ms": 0.0,
+      "metrics_p95_ms": 0.0
+    },
+    "candidate": {
+      "cpu_ms": 1126.1349999999998,
+      "wall_ms": 1205.184018,
+      "write_bytes": 33095680,
+      "wchar": 33055336,
+      "syscw": 15040,
+      "observed_commits": 120,
+      "rss_after_kib": 26472,
+      "sample_p95_ms": 9.786153,
+      "query_p95_ms": 0.0,
+      "metrics_p95_ms": 0.0
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.1474138171191224,
+              "wall_ms": 1.0863130995456758,
+              "write_bytes": 1.0,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.069316529326224,
+              "sample_p95_ms": 1.0771500186248337,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9721946241683562,
+              "wall_ms": 1.0508697623405416,
+              "write_bytes": 1.0,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0154198473282443,
+              "sample_p95_ms": 0.9567176150046851,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0025773654784371,
+              "wall_ms": 0.9422385260787507,
+              "write_bytes": 1.0,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0053329270150846,
+              "sample_p95_ms": 1.0243907111218347,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.025062356845076,
+              "wall_ms": 1.0904618647798312,
+              "write_bytes": 1.0,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.003338898163606,
+              "sample_p95_ms": 1.052797856542671,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9878541541039297,
+              "wall_ms": 0.9396968115436997,
+              "write_bytes": 1.0,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0161659295409486,
+              "sample_p95_ms": 0.9913680727091441,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 1.0025773654784371,
+          "wall_ms": 1.0508697623405416,
+          "write_bytes": 1.0,
+          "wchar": 1.0,
+          "syscw": 1.0,
+          "observed_commits": 1.0,
+          "rss_after_kib": 1.0154198473282443,
+          "sample_p95_ms": 1.0243907111218347,
+          "query_p95_ms": null,
+          "metrics_p95_ms": null
+        }
+      }
+    }
+  },
+  {
+    "clients": 32,
+    "workload": "mixed",
+    "main": {
+      "cpu_ms": 2876.84,
+      "wall_ms": 2978.300162,
+      "write_bytes": 33095680,
+      "wchar": 33062872,
+      "syscw": 15982,
+      "observed_commits": 120,
+      "rss_after_kib": 29572,
+      "sample_p95_ms": 9.680486,
+      "query_p95_ms": 9.065165,
+      "metrics_p95_ms": 0.789619
+    },
+    "candidate": {
+      "cpu_ms": 2850.627,
+      "wall_ms": 2947.817432,
+      "write_bytes": 33095680,
+      "wchar": 33062832,
+      "syscw": 15977,
+      "observed_commits": 120,
+      "rss_after_kib": 29000,
+      "sample_p95_ms": 9.675575,
+      "query_p95_ms": 9.18606,
+      "metrics_p95_ms": 0.758105
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0105621595355967,
+              "wall_ms": 0.999605406119035,
+              "write_bytes": 1.0,
+              "wchar": 1.0000033874994496,
+              "syscw": 1.000876918258691,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.9782226430407142,
+              "sample_p95_ms": 1.0246398786176645,
+              "query_p95_ms": 1.033310480283591,
+              "metrics_p95_ms": 1.076934265330777
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9908882662921816,
+              "wall_ms": 0.9897650578041367,
+              "write_bytes": 1.0,
+              "wchar": 0.9999983062572423,
+              "syscw": 0.9995620072581655,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.986069786313227,
+              "sample_p95_ms": 0.9819890068423567,
+              "query_p95_ms": 0.9855289335500782,
+              "metrics_p95_ms": 0.9962184293944295
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0540747223644964,
+              "wall_ms": 1.0546347106438791,
+              "write_bytes": 1.0,
+              "wchar": 1.0000009678530044,
+              "syscw": 1.0002502815667627,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0204081632653061,
+              "sample_p95_ms": 1.0186323009804805,
+              "query_p95_ms": 1.162502688641633,
+              "metrics_p95_ms": 1.0854183221298743
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.931683720538892,
+              "wall_ms": 0.918192694037066,
+              "write_bytes": 1.0,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.1108159952781467,
+              "sample_p95_ms": 0.9233821109378118,
+              "query_p95_ms": 0.872404552209735,
+              "metrics_p95_ms": 0.7938893117558347
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0196430178665978,
+              "wall_ms": 1.021966747707816,
+              "write_bytes": 1.0,
+              "wchar": 0.9999973384061699,
+              "syscw": 0.9993118548639349,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.9562218094985407,
+              "sample_p95_ms": 1.024017840903367,
+              "query_p95_ms": 1.0488020507351843,
+              "metrics_p95_ms": 1.1087579784451187
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 1.0105621595355967,
+          "wall_ms": 0.999605406119035,
+          "write_bytes": 1.0,
+          "wchar": 1.0,
+          "syscw": 1.0,
+          "observed_commits": 1.0,
+          "rss_after_kib": 0.986069786313227,
+          "sample_p95_ms": 1.0186323009804805,
+          "query_p95_ms": 1.033310480283591,
+          "metrics_p95_ms": 1.076934265330777
+        }
+      }
+    }
+  },
+  {
+    "clients": 32,
+    "workload": "query",
+    "main": {
+      "cpu_ms": 1240.655,
+      "wall_ms": 1240.739433,
+      "write_bytes": 0,
+      "wchar": 6312,
+      "syscw": 789,
+      "observed_commits": 0,
+      "rss_after_kib": 27024,
+      "sample_p95_ms": 0.0,
+      "query_p95_ms": 7.201331,
+      "metrics_p95_ms": 0.860811
+    },
+    "candidate": {
+      "cpu_ms": 1218.884,
+      "wall_ms": 1226.09433,
+      "write_bytes": 0,
+      "wchar": 6280,
+      "syscw": 785,
+      "observed_commits": 0,
+      "rss_after_kib": 27748,
+      "sample_p95_ms": 0.0,
+      "query_p95_ms": 7.245137,
+      "metrics_p95_ms": 0.801994
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.8723895863172971,
+              "wall_ms": 0.8883044441314931,
+              "write_bytes": null,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": null,
+              "rss_after_kib": 1.0212423088192206,
+              "sample_p95_ms": null,
+              "query_p95_ms": 0.7302578278570707,
+              "metrics_p95_ms": 1.0632454664798523
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.8164860358482703,
+              "wall_ms": 0.8166403770292856,
+              "write_bytes": null,
+              "wchar": 0.9873577749683944,
+              "syscw": 0.9873577749683944,
+              "observed_commits": null,
+              "rss_after_kib": 0.964015992892048,
+              "sample_p95_ms": null,
+              "query_p95_ms": 0.8512002501681867,
+              "metrics_p95_ms": 0.6266997991732501
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9781051138310005,
+              "wall_ms": 0.9780469909510807,
+              "write_bytes": null,
+              "wchar": 0.9974457215836526,
+              "syscw": 0.9974457215836526,
+              "observed_commits": null,
+              "rss_after_kib": 1.010929758088021,
+              "sample_p95_ms": null,
+              "query_p95_ms": 0.9303678722725007,
+              "metrics_p95_ms": 1.0286357864850706
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0093321984443853,
+              "wall_ms": 1.0149045880316268,
+              "write_bytes": null,
+              "wchar": 1.0012626262626263,
+              "syscw": 1.0012626262626263,
+              "observed_commits": null,
+              "rss_after_kib": 1.0524907063197027,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.0355907737110426,
+              "metrics_p95_ms": 0.8751147950637136
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0145732892949417,
+              "wall_ms": 1.0691316385563518,
+              "write_bytes": null,
+              "wchar": 1.0012755102040816,
+              "syscw": 1.0012755102040816,
+              "observed_commits": null,
+              "rss_after_kib": 1.0259029011249259,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.126211491129979,
+              "metrics_p95_ms": 1.0400065939821936
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 0.9781051138310005,
+          "wall_ms": 0.9780469909510807,
+          "write_bytes": null,
+          "wchar": 1.0,
+          "syscw": 1.0,
+          "observed_commits": null,
+          "rss_after_kib": 1.0212423088192206,
+          "sample_p95_ms": null,
+          "query_p95_ms": 0.9303678722725007,
+          "metrics_p95_ms": 1.0286357864850706
+        }
+      }
+    }
+  },
+  {
+    "clients": 256,
+    "workload": "write",
+    "main": {
+      "cpu_ms": 19408.922,
+      "wall_ms": 20175.506445,
+      "write_bytes": 265797632,
+      "wchar": 265608344,
+      "syscw": 105340,
+      "observed_commits": 120,
+      "rss_after_kib": 39704,
+      "sample_p95_ms": 192.76478799999998,
+      "query_p95_ms": 0.0,
+      "metrics_p95_ms": 0.0
+    },
+    "candidate": {
+      "cpu_ms": 19679.718,
+      "wall_ms": 20345.064142,
+      "write_bytes": 265797632,
+      "wchar": 265608344,
+      "syscw": 105340,
+      "observed_commits": 120,
+      "rss_after_kib": 39936,
+      "sample_p95_ms": 190.413271,
+      "query_p95_ms": 0.0,
+      "metrics_p95_ms": 0.0
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0139521401549247,
+              "wall_ms": 1.0084041358496862,
+              "write_bytes": 1.0,
+              "wchar": 0.9999999698804642,
+              "syscw": 0.9999905069299412,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.9874042724707779,
+              "sample_p95_ms": 0.9815951569532146,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.8304784632734016,
+              "wall_ms": 0.8165736893447103,
+              "write_bytes": 1.0,
+              "wchar": 0.9999999698804652,
+              "syscw": 0.9999905070200586,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0094729416507104,
+              "sample_p95_ms": 0.9642295823362929,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9852216101820125,
+              "wall_ms": 0.985261957568859,
+              "write_bytes": 1.0,
+              "wchar": 0.9999999698804652,
+              "syscw": 0.9999905070200586,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0126926563916592,
+              "sample_p95_ms": 0.9734626509902222,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.003691111033683,
+              "wall_ms": 1.0048574110915038,
+              "write_bytes": 1.0,
+              "wchar": 0.9999999698804642,
+              "syscw": 0.9999905069299412,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.922425952045134,
+              "sample_p95_ms": 1.0162525377819522,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0196463989928546,
+              "wall_ms": 1.021695522788322,
+              "write_bytes": 1.0000770511002897,
+              "wchar": 1.0,
+              "syscw": 1.0,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.004325520571371,
+              "sample_p95_ms": 1.0050610535195206,
+              "query_p95_ms": null,
+              "metrics_p95_ms": null
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 1.003691111033683,
+          "wall_ms": 1.0048574110915038,
+          "write_bytes": 1.0,
+          "wchar": 0.9999999698804652,
+          "syscw": 0.9999905070200586,
+          "observed_commits": 1.0,
+          "rss_after_kib": 1.004325520571371,
+          "sample_p95_ms": 0.9815951569532146,
+          "query_p95_ms": null,
+          "metrics_p95_ms": null
+        }
+      }
+    }
+  },
+  {
+    "clients": 256,
+    "workload": "mixed",
+    "main": {
+      "cpu_ms": 26113.259000000002,
+      "wall_ms": 26617.057256,
+      "write_bytes": 265797632,
+      "wchar": 265615856,
+      "syscw": 106279,
+      "observed_commits": 120,
+      "rss_after_kib": 44168,
+      "sample_p95_ms": 89.098107,
+      "query_p95_ms": 83.130036,
+      "metrics_p95_ms": 4.396827
+    },
+    "candidate": {
+      "cpu_ms": 25872.970999999998,
+      "wall_ms": 26732.624765,
+      "write_bytes": 265814016,
+      "wchar": 265615816,
+      "syscw": 106274,
+      "observed_commits": 120,
+      "rss_after_kib": 45484,
+      "sample_p95_ms": 86.70868700000001,
+      "query_p95_ms": 76.773295,
+      "metrics_p95_ms": 3.8934719999999996
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0666825492506544,
+              "wall_ms": 1.0643735041333988,
+              "write_bytes": 1.0000770511002897,
+              "wchar": 0.9999998494065806,
+              "syscw": 0.9999529540172565,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0983164356804018,
+              "sample_p95_ms": 1.110460769809499,
+              "query_p95_ms": 1.2165050072330301,
+              "metrics_p95_ms": 1.2229748184600147
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.062573592842025,
+              "wall_ms": 1.0785986523613922,
+              "write_bytes": 1.0000616408802319,
+              "wchar": 0.9999997289318777,
+              "syscw": 0.9999153204181289,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0925857617115455,
+              "sample_p95_ms": 1.055767234416093,
+              "query_p95_ms": 1.100422509994574,
+              "metrics_p95_ms": 1.0997592008575556
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9630258329686079,
+              "wall_ms": 0.9760235099296658,
+              "write_bytes": 0.9999229548361249,
+              "wchar": 1.0000001505934375,
+              "syscw": 1.0000470477534698,
+              "observed_commits": 1.0,
+              "rss_after_kib": 1.0228219525448288,
+              "sample_p95_ms": 0.9517901429712755,
+              "query_p95_ms": 0.8507622323175704,
+              "metrics_p95_ms": 0.8267605252606027
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.8931749128641185,
+              "wall_ms": 0.8782999869321579,
+              "write_bytes": 1.0000616408802319,
+              "wchar": 1.0000001807121468,
+              "syscw": 1.0000564594291952,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.9784872214095173,
+              "sample_p95_ms": 0.8990970296840186,
+              "query_p95_ms": 0.6564124097476299,
+              "metrics_p95_ms": 0.6983088048115049
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9005437984742095,
+              "wall_ms": 0.9137079344599474,
+              "write_bytes": 1.0,
+              "wchar": 0.9999998192878967,
+              "syscw": 0.9999435448207078,
+              "observed_commits": 1.0,
+              "rss_after_kib": 0.982705644807304,
+              "sample_p95_ms": 0.9906291949094063,
+              "query_p95_ms": 0.685164207711894,
+              "metrics_p95_ms": 0.619738490494763
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 0.9630258329686079,
+          "wall_ms": 0.9760235099296658,
+          "write_bytes": 1.0000616408802319,
+          "wchar": 0.9999998494065806,
+          "syscw": 0.9999529540172565,
+          "observed_commits": 1.0,
+          "rss_after_kib": 1.0228219525448288,
+          "sample_p95_ms": 0.9906291949094063,
+          "query_p95_ms": 0.8507622323175704,
+          "metrics_p95_ms": 0.8267605252606027
+        }
+      }
+    }
+  },
+  {
+    "clients": 256,
+    "workload": "query",
+    "main": {
+      "cpu_ms": 11365.464,
+      "wall_ms": 11479.461797999998,
+      "write_bytes": 0,
+      "wchar": 6368,
+      "syscw": 796,
+      "observed_commits": 0,
+      "rss_after_kib": 32500,
+      "sample_p95_ms": 0.0,
+      "query_p95_ms": 64.043067,
+      "metrics_p95_ms": 4.010854
+    },
+    "candidate": {
+      "cpu_ms": 11240.03,
+      "wall_ms": 11403.402806999999,
+      "write_bytes": 0,
+      "wchar": 6352,
+      "syscw": 794,
+      "observed_commits": 0,
+      "rss_after_kib": 33484,
+      "sample_p95_ms": 0.0,
+      "query_p95_ms": 67.954038,
+      "metrics_p95_ms": 3.774858
+    },
+    "paired_comparisons": {
+      "candidate": {
+        "baseline": "main",
+        "pairs": [
+          {
+            "repeat": 0,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9808180768826683,
+              "wall_ms": 0.9799043277449974,
+              "write_bytes": null,
+              "wchar": 0.989937106918239,
+              "syscw": 0.989937106918239,
+              "observed_commits": null,
+              "rss_after_kib": 1.0195859675220031,
+              "sample_p95_ms": null,
+              "query_p95_ms": 0.9200618581214999,
+              "metrics_p95_ms": 1.0513222371096032
+            }
+          },
+          {
+            "repeat": 1,
+            "candidate_over_baseline": {
+              "cpu_ms": 0.9786812927303276,
+              "wall_ms": 0.979570347797938,
+              "write_bytes": null,
+              "wchar": 1.0025188916876575,
+              "syscw": 1.0025188916876575,
+              "observed_commits": null,
+              "rss_after_kib": 1.0167384615384616,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.0648801458117438,
+              "metrics_p95_ms": 0.7924115411395938
+            }
+          },
+          {
+            "repeat": 2,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0194910107350226,
+              "wall_ms": 1.017647359505455,
+              "write_bytes": null,
+              "wchar": 0.99125,
+              "syscw": 0.99125,
+              "observed_commits": null,
+              "rss_after_kib": 1.0170454545454546,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.1169242517462015,
+              "metrics_p95_ms": 0.9495771769022203
+            }
+          },
+          {
+            "repeat": 3,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.0140827938817352,
+              "wall_ms": 1.0162731014733777,
+              "write_bytes": null,
+              "wchar": 0.9974874371859297,
+              "syscw": 0.9974874371859297,
+              "observed_commits": null,
+              "rss_after_kib": 1.0265475899192562,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.0555550220603895,
+              "metrics_p95_ms": 1.1303624991802692
+            }
+          },
+          {
+            "repeat": 4,
+            "candidate_over_baseline": {
+              "cpu_ms": 1.109430821705186,
+              "wall_ms": 1.0766502112627785,
+              "write_bytes": null,
+              "wchar": 0.998745294855709,
+              "syscw": 0.998745294855709,
+              "observed_commits": null,
+              "rss_after_kib": 1.0790152101056973,
+              "sample_p95_ms": null,
+              "query_p95_ms": 1.0756125662392664,
+              "metrics_p95_ms": 1.4305858548220425
+            }
+          }
+        ],
+        "median_ratio": {
+          "cpu_ms": 1.0140827938817352,
+          "wall_ms": 1.0162731014733777,
+          "write_bytes": null,
+          "wchar": 0.9974874371859297,
+          "syscw": 0.9974874371859297,
+          "observed_commits": null,
+          "rss_after_kib": 1.0195859675220031,
+          "sample_p95_ms": null,
+          "query_p95_ms": 1.0648801458117438,
+          "metrics_p95_ms": 1.0513222371096032
+        }
+      }
+    }
+  }
+]

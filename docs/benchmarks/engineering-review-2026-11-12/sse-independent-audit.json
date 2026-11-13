@@ -1,0 +1,279 @@
+{
+  "checks": "passed",
+  "sample_count": 18,
+  "baseline_invalid_cursor_trials": 9,
+  "candidate_valid_cursor_trials": 9,
+  "wall_ns_range": [
+    5000624663,
+    5001976134
+  ],
+  "results": [
+    {
+      "subscribers": 1,
+      "metrics": {
+        "cpu_ns": {
+          "baseline": [
+            30917000,
+            17005000,
+            16057000
+          ],
+          "candidate": [
+            22422000,
+            13940000,
+            13857000
+          ],
+          "baseline_median": 17005000,
+          "candidate_median": 13940000,
+          "paired_percent": [
+            -27.47679270304363,
+            -18.02411055571891,
+            -13.70118951236221
+          ],
+          "paired_median_percent": -18.02411055571891,
+          "ratio_of_medians_percent": -18.02411055571891
+        },
+        "wall_ns": {
+          "baseline": [
+            5000951501,
+            5000724685,
+            5000834304
+          ],
+          "candidate": [
+            5001027743,
+            5001560758,
+            5001825635
+          ],
+          "baseline_median": 5000834304,
+          "candidate_median": 5001560758,
+          "paired_percent": [
+            0.0015245498778515554,
+            0.016719036792967046,
+            0.019823312266264992
+          ],
+          "paired_median_percent": 0.016719036792967046,
+          "ratio_of_medians_percent": 0.014526656070557031
+        },
+        "rss_before_kib": {
+          "baseline": [
+            6584,
+            6600,
+            6564
+          ],
+          "candidate": [
+            6536,
+            6556,
+            6688
+          ],
+          "baseline_median": 6584,
+          "candidate_median": 6556,
+          "paired_percent": [
+            -0.7290400972053468,
+            -0.666666666666671,
+            1.8890920170627767
+          ],
+          "paired_median_percent": -0.666666666666671,
+          "ratio_of_medians_percent": -0.42527339003645137
+        },
+        "rss_after_kib": {
+          "baseline": [
+            6584,
+            6600,
+            6564
+          ],
+          "candidate": [
+            6536,
+            6556,
+            6688
+          ],
+          "baseline_median": 6584,
+          "candidate_median": 6556,
+          "paired_percent": [
+            -0.7290400972053468,
+            -0.666666666666671,
+            1.8890920170627767
+          ],
+          "paired_median_percent": -0.666666666666671,
+          "ratio_of_medians_percent": -0.42527339003645137
+        }
+      }
+    },
+    {
+      "subscribers": 4,
+      "metrics": {
+        "cpu_ns": {
+          "baseline": [
+            24458000,
+            24557000,
+            28206000
+          ],
+          "candidate": [
+            13246000,
+            14622000,
+            18305000
+          ],
+          "baseline_median": 24557000,
+          "candidate_median": 14622000,
+          "paired_percent": [
+            -45.84185133698585,
+            -40.45689620067597,
+            -35.102460469403674
+          ],
+          "paired_median_percent": -40.45689620067597,
+          "ratio_of_medians_percent": -40.45689620067597
+        },
+        "wall_ns": {
+          "baseline": [
+            5001415267,
+            5001814463,
+            5000817452
+          ],
+          "candidate": [
+            5000624663,
+            5001976134,
+            5001403491
+          ],
+          "baseline_median": 5001415267,
+          "candidate_median": 5001403491,
+          "paired_percent": [
+            -0.015807605603490593,
+            0.0032322470414625215,
+            0.011718864078225089
+          ],
+          "paired_median_percent": 0.0032322470414625215,
+          "ratio_of_medians_percent": -0.00023545335412489266
+        },
+        "rss_before_kib": {
+          "baseline": [
+            6552,
+            6572,
+            6672
+          ],
+          "candidate": [
+            6588,
+            6516,
+            6872
+          ],
+          "baseline_median": 6572,
+          "candidate_median": 6588,
+          "paired_percent": [
+            0.5494505494505475,
+            -0.8520998174071814,
+            2.9976019184652314
+          ],
+          "paired_median_percent": 0.5494505494505475,
+          "ratio_of_medians_percent": 0.24345709068775978
+        },
+        "rss_after_kib": {
+          "baseline": [
+            6552,
+            6580,
+            6708
+          ],
+          "candidate": [
+            6592,
+            6520,
+            6880
+          ],
+          "baseline_median": 6580,
+          "candidate_median": 6592,
+          "paired_percent": [
+            0.6105006105006083,
+            -0.911854103343468,
+            2.564102564102555
+          ],
+          "paired_median_percent": 0.6105006105006083,
+          "ratio_of_medians_percent": 0.18237082066869803
+        }
+      }
+    },
+    {
+      "subscribers": 32,
+      "metrics": {
+        "cpu_ns": {
+          "baseline": [
+            92702000,
+            141861000,
+            136216000
+          ],
+          "candidate": [
+            18440000,
+            14522000,
+            33771000
+          ],
+          "baseline_median": 136216000,
+          "candidate_median": 18440000,
+          "paired_percent": [
+            -80.10830402796057,
+            -89.76321892556798,
+            -75.20775826628297
+          ],
+          "paired_median_percent": -80.10830402796057,
+          "ratio_of_medians_percent": -86.46267692488401
+        },
+        "wall_ns": {
+          "baseline": [
+            5001586549,
+            5001025260,
+            5001096973
+          ],
+          "candidate": [
+            5000938071,
+            5001281388,
+            5001955172
+          ],
+          "baseline_median": 5001096973,
+          "candidate_median": 5001281388,
+          "paired_percent": [
+            -0.012965445936941045,
+            0.005121509824168591,
+            0.01716021514146515
+          ],
+          "paired_median_percent": 0.005121509824168591,
+          "ratio_of_medians_percent": 0.003687490984383146
+        },
+        "rss_before_kib": {
+          "baseline": [
+            6740,
+            6812,
+            6804
+          ],
+          "candidate": [
+            6636,
+            6828,
+            6624
+          ],
+          "baseline_median": 6804,
+          "candidate_median": 6636,
+          "paired_percent": [
+            -1.543026706231454,
+            0.23487962419259656,
+            -2.645502645502651
+          ],
+          "paired_median_percent": -1.543026706231454,
+          "ratio_of_medians_percent": -2.4691358024691357
+        },
+        "rss_after_kib": {
+          "baseline": [
+            6796,
+            6992,
+            7196
+          ],
+          "candidate": [
+            6636,
+            6828,
+            6624
+          ],
+          "baseline_median": 6992,
+          "candidate_median": 6636,
+          "paired_percent": [
+            -2.3543260741612726,
+            -2.345537757437066,
+            -7.948860478043363
+          ],
+          "paired_median_percent": -2.3543260741612726,
+          "ratio_of_medians_percent": -5.091533180778029
+        }
+      }
+    }
+  ]
+}

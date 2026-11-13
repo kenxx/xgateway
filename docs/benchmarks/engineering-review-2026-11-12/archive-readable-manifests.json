@@ -1,0 +1,285 @@
+{
+  "reason": "Make completed benchmark-generated runtime manifests readable for evidence archival; contents unchanged.",
+  "files": [
+    {
+      "path": "gateway-general/round-1-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-candidate/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-candidate/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/steady-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/steady-candidate/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-main/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-main/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-candidate/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-candidate/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/steady-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/steady-main/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-main/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-2-main/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-main/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-1-main/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-candidate/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-general/round-3-candidate/direct/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-1-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-1-candidate/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-1-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-2-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-2-candidate/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-2-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-2-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-2-main/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-2-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-1-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-1-main/aes256/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-small-udp/round-1-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-1-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-1-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-4-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-4-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-3-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-3-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-2-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-2-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-2-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-2-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-4-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-4-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-1-main/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-1-main/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-3-candidate/chacha20/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    },
+    {
+      "path": "gateway-tcp-confirmation/round-3-candidate/aes128/.config.yaml.xgateway-state.json",
+      "old_mode": "0o600",
+      "new_mode": "0o644"
+    }
+  ]
+}

@@ -1,0 +1,579 @@
+{
+  "source_directory": "/workspace/xgateway/target/engineering-review-bench/gateway-tcp-confirmation",
+  "metadata": {
+    "arguments": {
+      "output": "/workspace/xgateway/target/engineering-review-bench/gateway-tcp-confirmation",
+      "baseline_binaries": "/workspace/xgateway/target/engineering-review-bench/baseline",
+      "candidate_binaries": "/workspace/xgateway/target/engineering-review-bench/candidate",
+      "baseline_ref": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "candidate_ref": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "rounds": 4,
+      "seconds": 15,
+      "steady_seconds": 0,
+      "image": "xgateway-review-bench:20261112",
+      "ss_server": "/workspace/xgateway/target/engineering-review-bench/ss-fixed/ssserver",
+      "ss_single_threaded_implicit": true,
+      "gateway_cpus": "0,1",
+      "client_cpus": "2",
+      "server_cpus": "3",
+      "diagnostics": false,
+      "no_latency": true,
+      "latency_count": 500,
+      "latency_repeats": 3,
+      "cases": [
+        "tcp-down-1"
+      ],
+      "without_flowtable": true,
+      "modes": [
+        "aes128",
+        "chacha20"
+      ]
+    },
+    "variants": {
+      "main": {
+        "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+        "files": {
+          "xgatewayd": {
+            "path": "target/engineering-review-bench/baseline/xgatewayd",
+            "sha256": "30f3958744163145c21a8cca30c585bfb401568d1994a1bd7230233e683bd817"
+          },
+          "xgateway-ebpf": {
+            "path": "target/engineering-review-bench/baseline/xgateway-ebpf",
+            "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+          }
+        }
+      },
+      "candidate": {
+        "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+        "files": {
+          "xgatewayd": {
+            "path": "target/engineering-review-bench/candidate/xgatewayd",
+            "sha256": "c925d02b31c88d246775a309bf0c6cef4eacd5fff1c1ce072a1094caa5533606"
+          },
+          "xgateway-ebpf": {
+            "path": "target/engineering-review-bench/candidate/xgateway-ebpf",
+            "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+          }
+        }
+      }
+    },
+    "peer": {
+      "path": "target/engineering-review-bench/ss-fixed/ssserver",
+      "sha256": "84937c5b9da71cf749c93be0ba0d6c6dbbaf79e657f3dc49c2bc711813c9d2e6"
+    }
+  },
+  "validation": {
+    "resource_windows": 48,
+    "successful_business_trials": 16,
+    "failed_business_trials": 0,
+    "database_quick_checks": 16,
+    "expected_sources_and_binary_hashes_match": true,
+    "identical_image_kernel_peer_harness": true,
+    "identical_cpu_memory_affinity_offloads": true,
+    "identical_workload_parameters": true,
+    "official_summary_recomputed": true,
+    "echo": "not_run"
+  },
+  "run_source_records": [
+    {
+      "run": "round-1-main",
+      "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "trials_sha256": "6c357e72acc06a0fc475f0e830a833feced3df95060416897a0cff99fd1f4b81"
+    },
+    {
+      "run": "round-1-candidate",
+      "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "trials_sha256": "20b9e611699d084c7767637a7665325bfd9958d1296483b697732d0bcc228fd8"
+    },
+    {
+      "run": "round-2-main",
+      "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "trials_sha256": "1e1fd8f6ff41df1dbc68c6d0a7eca8122a709eb9924bb9e8bc7dba6fab603cda"
+    },
+    {
+      "run": "round-2-candidate",
+      "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "trials_sha256": "5125112ca1dca79330284d8645ac2562cfb9e4f91d8d0b1b11f24e9248f9d4e5"
+    },
+    {
+      "run": "round-3-main",
+      "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "trials_sha256": "fd42eaea8b0b984368ddda693489c590d4fe4874dbed502bf691c5dc8ba155a6"
+    },
+    {
+      "run": "round-3-candidate",
+      "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "trials_sha256": "23949f37bee89b4699e9f5d7606c593852dfdfe9ea1062b2aa6f2924884dbc14"
+    },
+    {
+      "run": "round-4-main",
+      "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "trials_sha256": "1b19f79014103feb0cac254628899cb0d960595b739214b4938d7a2989f28d3b"
+    },
+    {
+      "run": "round-4-candidate",
+      "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "trials_sha256": "2e6ee223b54573b4eaa590652814979a88e866d78c8100b676690e6a989ad59c"
+    }
+  ],
+  "common_image": "sha256:cd8664d4b3f1ad379142e6c103d8851ab65eb8d02554b94b674ee70cfdfbd741",
+  "common_kernel": "Linux 6.18.57 #1 SMP Tue Oct 20 21:56:04 UTC 2026 x86_64 GNU/Linux",
+  "common_peer_sha256": "84937c5b9da71cf749c93be0ba0d6c6dbbaf79e657f3dc49c2bc711813c9d2e6",
+  "common_harness_sha256": "ba8521a5c9ca8f5198ddb272ba85e2c24a1516b42c4955404af64f72a9ce2066",
+  "common_execution_context": {
+    "affinity": {
+      "client": "2",
+      "gateway": "0,1",
+      "ss_and_iperf_server": "3"
+    },
+    "cpu_identity": {
+      "Architecture:": "x86_64",
+      "CPU family:": "6",
+      "CPU(s):": "5",
+      "Core(s) per socket:": "5",
+      "Model name:": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "Model:": "207",
+      "Socket(s):": "1",
+      "Stepping:": "2",
+      "Thread(s) per core:": "1",
+      "Vendor ID:": "GenuineIntel"
+    },
+    "cpu_max": "400000 100000",
+    "memory_max": "17179869184",
+    "offloads": {
+      "xg-lan": "Features for xg-lan:\nrx-checksumming: on\ntx-checksumming: on\n\ttx-checksum-ipv4: off [fixed]\n\ttx-checksum-ip-generic: on\n\ttx-checksum-ipv6: off [fixed]\n\ttx-checksum-fcoe-crc: off [fixed]\n\ttx-checksum-sctp: on\nscatter-gather: on\n\ttx-scatter-gather: on\n\ttx-scatter-gather-fraglist: on\ntcp-segmentation-offload: off\n\ttx-tcp-segmentation: off\n\ttx-tcp-ecn-segmentation: off\n\ttx-tcp-mangleid-segmentation: off\n\ttx-tcp6-segmentation: off\n\ttx-tcp-accecn-segmentation: off\ngeneric-segmentation-offload: off\ngeneric-receive-offload: off\nlarge-receive-offload: off [fixed]\nrx-vlan-offload: on\ntx-vlan-offload: on\nntuple-filters: off [fixed]\nreceive-hashing: off [fixed]\nhighdma: on\nrx-vlan-filter: off [fixed]\nvlan-challenged: off [fixed]\ntx-gso-robust: off [fixed]\ntx-fcoe-segmentation: off [fixed]\ntx-gre-segmentation: on\ntx-gre-csum-segmentation: on\ntx-ipxip4-segmentation: on\ntx-ipxip6-segmentation: on\ntx-udp_tnl-segmentation: on\ntx-udp_tnl-csum-segmentation: on\ntx-gso-partial: off [fixed]\ntx-tunnel-remcsum-segmentation: off [fixed]\ntx-sctp-segmentation: on\ntx-esp-segmentation: off [fixed]\ntx-udp-segmentation: on\ntx-gso-list: on\ntx-nocache-copy: off\nloopback: off [fixed]\nrx-fcs: off [fixed]\nrx-all: off [fixed]\ntx-vlan-stag-hw-insert: on\nrx-vlan-stag-hw-parse: on\nrx-vlan-stag-filter: off [fixed]\nl2-fwd-offload: off [fixed]\nhw-tc-offload: off [fixed]\nesp-hw-offload: off [fixed]\nesp-tx-csum-hw-offload: off [fixed]\nrx-udp_tunnel-port-offload: off [fixed]\ntls-hw-tx-offload: off [fixed]\ntls-hw-rx-offload: off [fixed]\nrx-gro-hw: off [fixed]\ntls-hw-record: off [fixed]\nrx-gro-list: off\nmacsec-hw-offload: off [fixed]\nrx-udp-gro-forwarding: off\nhsr-tag-ins-offload: off [fixed]\nhsr-tag-rm-offload: off [fixed]\nhsr-fwd-offload: off [fixed]\nhsr-dup-offload: off [fixed]\n",
+      "xg-wan": "Features for xg-wan:\nrx-checksumming: on\ntx-checksumming: on\n\ttx-checksum-ipv4: off [fixed]\n\ttx-checksum-ip-generic: on\n\ttx-checksum-ipv6: off [fixed]\n\ttx-checksum-fcoe-crc: off [fixed]\n\ttx-checksum-sctp: on\nscatter-gather: on\n\ttx-scatter-gather: on\n\ttx-scatter-gather-fraglist: on\ntcp-segmentation-offload: off\n\ttx-tcp-segmentation: off\n\ttx-tcp-ecn-segmentation: off\n\ttx-tcp-mangleid-segmentation: off\n\ttx-tcp6-segmentation: off\n\ttx-tcp-accecn-segmentation: off\ngeneric-segmentation-offload: off\ngeneric-receive-offload: off\nlarge-receive-offload: off [fixed]\nrx-vlan-offload: on\ntx-vlan-offload: on\nntuple-filters: off [fixed]\nreceive-hashing: off [fixed]\nhighdma: on\nrx-vlan-filter: off [fixed]\nvlan-challenged: off [fixed]\ntx-gso-robust: off [fixed]\ntx-fcoe-segmentation: off [fixed]\ntx-gre-segmentation: on\ntx-gre-csum-segmentation: on\ntx-ipxip4-segmentation: on\ntx-ipxip6-segmentation: on\ntx-udp_tnl-segmentation: on\ntx-udp_tnl-csum-segmentation: on\ntx-gso-partial: off [fixed]\ntx-tunnel-remcsum-segmentation: off [fixed]\ntx-sctp-segmentation: on\ntx-esp-segmentation: off [fixed]\ntx-udp-segmentation: on\ntx-gso-list: on\ntx-nocache-copy: off\nloopback: off [fixed]\nrx-fcs: off [fixed]\nrx-all: off [fixed]\ntx-vlan-stag-hw-insert: on\nrx-vlan-stag-hw-parse: on\nrx-vlan-stag-filter: off [fixed]\nl2-fwd-offload: off [fixed]\nhw-tc-offload: off [fixed]\nesp-hw-offload: off [fixed]\nesp-tx-csum-hw-offload: off [fixed]\nrx-udp_tunnel-port-offload: off [fixed]\ntls-hw-tx-offload: off [fixed]\ntls-hw-rx-offload: off [fixed]\nrx-gro-hw: off [fixed]\ntls-hw-record: off [fixed]\nrx-gro-list: off\nmacsec-hw-offload: off [fixed]\nrx-udp-gro-forwarding: off\nhsr-tag-ins-offload: off [fixed]\nhsr-tag-rm-offload: off [fixed]\nhsr-fwd-offload: off [fixed]\nhsr-dup-offload: off [fixed]\n"
+    }
+  },
+  "expected_execution_order": [
+    "round-1-main",
+    "round-1-candidate",
+    "round-2-candidate",
+    "round-2-main",
+    "round-3-main",
+    "round-3-candidate",
+    "round-4-candidate",
+    "round-4-main"
+  ],
+  "comparisons": [
+    {
+      "case": "aes128/tcp-down-1",
+      "main": {
+        "throughput_gbps": {
+          "median": 2.56327733427108,
+          "range": [
+            1.416386085731797,
+            3.4839361212577256
+          ]
+        },
+        "gateway_cpu_seconds_per_gbit": {
+          "median": 0.3387946029514976,
+          "range": [
+            0.25562956677475823,
+            0.5953698910595204
+          ]
+        }
+      },
+      "candidate": {
+        "throughput_gbps": {
+          "median": 3.3077674381869104,
+          "range": [
+            2.091971560402148,
+            3.3877574261933647
+          ]
+        },
+        "gateway_cpu_seconds_per_gbit": {
+          "median": 0.2655013042938319,
+          "range": [
+            0.24911312767100907,
+            0.4212635145312291
+          ]
+        }
+      },
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "case": "aes128/tcp-down-1",
+            "round": 1,
+            "variant": "main",
+            "run": "round-1-main",
+            "throughput_gbps": 3.4839361212577256,
+            "gateway_cpu_seconds_per_gbit": 0.25562956677475823,
+            "gateway_cpu_seconds": 13.36,
+            "gateway_cpu_percent": 88.00807924549188,
+            "received_bytes": 6532890624,
+            "receiver_seconds": 15.001172,
+            "wall_seconds": 15.18042447300013,
+            "tcp_retransmits": 19
+          },
+          "candidate": {
+            "case": "aes128/tcp-down-1",
+            "round": 1,
+            "variant": "candidate",
+            "run": "round-1-candidate",
+            "throughput_gbps": 2.091971560402148,
+            "gateway_cpu_seconds_per_gbit": 0.4212635145312291,
+            "gateway_cpu_seconds": 13.219999999999999,
+            "gateway_cpu_percent": 87.40910159170295,
+            "received_bytes": 3922722816,
+            "receiver_seconds": 15.001056,
+            "wall_seconds": 15.124283123000168,
+            "tcp_retransmits": 66
+          },
+          "change_percent": {
+            "throughput_gbps": -39.953791126143514,
+            "gateway_cpu_seconds_per_gbit": 64.79451882121883
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "case": "aes128/tcp-down-1",
+            "round": 2,
+            "variant": "main",
+            "run": "round-2-main",
+            "throughput_gbps": 2.4589322237746813,
+            "gateway_cpu_seconds_per_gbit": 0.369758887884629,
+            "gateway_cpu_seconds": 13.639999999999999,
+            "gateway_cpu_percent": 89.1511144853564,
+            "received_bytes": 4611112960,
+            "receiver_seconds": 15.002001,
+            "wall_seconds": 15.29986481800006,
+            "tcp_retransmits": 70
+          },
+          "candidate": {
+            "case": "aes128/tcp-down-1",
+            "round": 2,
+            "variant": "candidate",
+            "run": "round-2-candidate",
+            "throughput_gbps": 3.3599503481744675,
+            "gateway_cpu_seconds_per_gbit": 0.26010381726067106,
+            "gateway_cpu_seconds": 13.11,
+            "gateway_cpu_percent": 85.83121178677035,
+            "received_bytes": 6300368896,
+            "receiver_seconds": 15.0011,
+            "wall_seconds": 15.274163940000108,
+            "tcp_retransmits": 26
+          },
+          "change_percent": {
+            "throughput_gbps": 36.64265796706842,
+            "gateway_cpu_seconds_per_gbit": -29.65583092573888
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "case": "aes128/tcp-down-1",
+            "round": 3,
+            "variant": "main",
+            "run": "round-3-main",
+            "throughput_gbps": 1.416386085731797,
+            "gateway_cpu_seconds_per_gbit": 0.5953698910595204,
+            "gateway_cpu_seconds": 12.649999999999999,
+            "gateway_cpu_percent": 83.56831143811267,
+            "received_bytes": 2655911936,
+            "receiver_seconds": 15.001062,
+            "wall_seconds": 15.1373167440006,
+            "tcp_retransmits": 127
+          },
+          "candidate": {
+            "case": "aes128/tcp-down-1",
+            "round": 3,
+            "variant": "candidate",
+            "run": "round-3-candidate",
+            "throughput_gbps": 3.3877574261933647,
+            "gateway_cpu_seconds_per_gbit": 0.24911312767100907,
+            "gateway_cpu_seconds": 12.66,
+            "gateway_cpu_percent": 83.46420120121361,
+            "received_bytes": 6352535552,
+            "receiver_seconds": 15.001158,
+            "wall_seconds": 15.168179672000406,
+            "tcp_retransmits": 43
+          },
+          "change_percent": {
+            "throughput_gbps": 139.18319025585663,
+            "gateway_cpu_seconds_per_gbit": -58.15825902319527
+          }
+        },
+        {
+          "round": 4,
+          "main": {
+            "case": "aes128/tcp-down-1",
+            "round": 4,
+            "variant": "main",
+            "run": "round-4-main",
+            "throughput_gbps": 2.6676224447674786,
+            "gateway_cpu_seconds_per_gbit": 0.3078303180183662,
+            "gateway_cpu_seconds": 12.32,
+            "gateway_cpu_percent": 81.14499640325175,
+            "received_bytes": 5002756096,
+            "receiver_seconds": 15.002891,
+            "wall_seconds": 15.182698312999491,
+            "tcp_retransmits": 47
+          },
+          "candidate": {
+            "case": "aes128/tcp-down-1",
+            "round": 4,
+            "variant": "candidate",
+            "run": "round-4-candidate",
+            "throughput_gbps": 3.2555845281993534,
+            "gateway_cpu_seconds_per_gbit": 0.27089879132699274,
+            "gateway_cpu_seconds": 13.23,
+            "gateway_cpu_percent": 86.85891827361245,
+            "received_bytes": 6104678400,
+            "receiver_seconds": 15.001124,
+            "wall_seconds": 15.23159655100062,
+            "tcp_retransmits": 29
+          },
+          "change_percent": {
+            "throughput_gbps": 22.040678379549483,
+            "gateway_cpu_seconds_per_gbit": -11.997364953886702
+          }
+        }
+      ],
+      "paired_change_summary": {
+        "throughput_gbps": {
+          "median_percent": 29.341668173308953,
+          "range_percent": [
+            -39.953791126143514,
+            139.18319025585663
+          ],
+          "positive_pairs": 3,
+          "negative_pairs": 1
+        },
+        "gateway_cpu_seconds_per_gbit": {
+          "median_percent": -20.826597939812793,
+          "range_percent": [
+            -58.15825902319527,
+            64.79451882121883
+          ],
+          "positive_pairs": 1,
+          "negative_pairs": 3
+        }
+      }
+    },
+    {
+      "case": "chacha20/tcp-down-1",
+      "main": {
+        "throughput_gbps": {
+          "median": 2.545469788815809,
+          "range": [
+            2.100000417835329,
+            2.745598122378819
+          ]
+        },
+        "gateway_cpu_seconds_per_gbit": {
+          "median": 0.35668710419813,
+          "range": [
+            0.3217033196461929,
+            0.4691710680186524
+          ]
+        }
+      },
+      "candidate": {
+        "throughput_gbps": {
+          "median": 2.3193058213842153,
+          "range": [
+            1.796643444834817,
+            2.7406381526999404
+          ]
+        },
+        "gateway_cpu_seconds_per_gbit": {
+          "median": 0.4075834106560142,
+          "range": [
+            0.3295829164278894,
+            0.5216768816352906
+          ]
+        }
+      },
+      "paired_rounds": [
+        {
+          "round": 1,
+          "main": {
+            "case": "chacha20/tcp-down-1",
+            "round": 1,
+            "variant": "main",
+            "run": "round-1-main",
+            "throughput_gbps": 2.5650413832548726,
+            "gateway_cpu_seconds_per_gbit": 0.3734548704697463,
+            "gateway_cpu_seconds": 14.37,
+            "gateway_cpu_percent": 94.2122217305406,
+            "received_bytes": 4809818112,
+            "receiver_seconds": 15.00114,
+            "wall_seconds": 15.25279813599991,
+            "tcp_retransmits": 59
+          },
+          "candidate": {
+            "case": "chacha20/tcp-down-1",
+            "round": 1,
+            "variant": "candidate",
+            "run": "round-1-candidate",
+            "throughput_gbps": 1.796643444834817,
+            "gateway_cpu_seconds_per_gbit": 0.5216768816352906,
+            "gateway_cpu_seconds": 14.059999999999999,
+            "gateway_cpu_percent": 92.56679657189045,
+            "received_bytes": 3368943616,
+            "receiver_seconds": 15.001056,
+            "wall_seconds": 15.189031619000161,
+            "tcp_retransmits": 61
+          },
+          "change_percent": {
+            "throughput_gbps": -29.956551322575862,
+            "gateway_cpu_seconds_per_gbit": 39.68940369665144
+          }
+        },
+        {
+          "round": 2,
+          "main": {
+            "case": "chacha20/tcp-down-1",
+            "round": 2,
+            "variant": "main",
+            "run": "round-2-main",
+            "throughput_gbps": 2.100000417835329,
+            "gateway_cpu_seconds_per_gbit": 0.4691710680186524,
+            "gateway_cpu_seconds": 14.78,
+            "gateway_cpu_percent": 97.62066426495902,
+            "received_bytes": 3937796096,
+            "receiver_seconds": 15.001125,
+            "wall_seconds": 15.140237071000229,
+            "tcp_retransmits": 45
+          },
+          "candidate": {
+            "case": "chacha20/tcp-down-1",
+            "round": 2,
+            "variant": "candidate",
+            "run": "round-2-candidate",
+            "throughput_gbps": 2.7406381526999404,
+            "gateway_cpu_seconds_per_gbit": 0.3295829164278894,
+            "gateway_cpu_seconds": 13.55,
+            "gateway_cpu_percent": 89.71846057984975,
+            "received_bytes": 5139070976,
+            "receiver_seconds": 15.001093,
+            "wall_seconds": 15.102800373999344,
+            "tcp_retransmits": 35
+          },
+          "change_percent": {
+            "throughput_gbps": 30.50655273321221,
+            "gateway_cpu_seconds_per_gbit": -29.752080020674576
+          }
+        },
+        {
+          "round": 3,
+          "main": {
+            "case": "chacha20/tcp-down-1",
+            "round": 3,
+            "variant": "main",
+            "run": "round-3-main",
+            "throughput_gbps": 2.745598122378819,
+            "gateway_cpu_seconds_per_gbit": 0.3217033196461929,
+            "gateway_cpu_seconds": 13.25,
+            "gateway_cpu_percent": 86.922484611216,
+            "received_bytes": 5148377088,
+            "receiver_seconds": 15.001109,
+            "wall_seconds": 15.24346670399973,
+            "tcp_retransmits": 34
+          },
+          "candidate": {
+            "case": "chacha20/tcp-down-1",
+            "round": 3,
+            "variant": "candidate",
+            "run": "round-3-candidate",
+            "throughput_gbps": 1.9658485021864538,
+            "gateway_cpu_seconds_per_gbit": 0.4567626597209567,
+            "gateway_cpu_seconds": 13.469999999999999,
+            "gateway_cpu_percent": 89.27121625769784,
+            "received_bytes": 3686268928,
+            "receiver_seconds": 15.001233,
+            "wall_seconds": 15.088850095999987,
+            "tcp_retransmits": 30
+          },
+          "change_percent": {
+            "throughput_gbps": -28.39999101969012,
+            "gateway_cpu_seconds_per_gbit": 41.982575816532176
+          }
+        },
+        {
+          "round": 4,
+          "main": {
+            "case": "chacha20/tcp-down-1",
+            "round": 4,
+            "variant": "main",
+            "run": "round-4-main",
+            "throughput_gbps": 2.5258981943767456,
+            "gateway_cpu_seconds_per_gbit": 0.3399193379265137,
+            "gateway_cpu_seconds": 12.879999999999999,
+            "gateway_cpu_percent": 85.35672780915094,
+            "received_bytes": 4736417792,
+            "receiver_seconds": 15.001136,
+            "wall_seconds": 15.089613122000628,
+            "tcp_retransmits": 35
+          },
+          "candidate": {
+            "case": "chacha20/tcp-down-1",
+            "round": 4,
+            "variant": "candidate",
+            "run": "round-4-candidate",
+            "throughput_gbps": 2.672763140581977,
+            "gateway_cpu_seconds_per_gbit": 0.3584041615910718,
+            "gateway_cpu_seconds": 14.370000000000001,
+            "gateway_cpu_percent": 94.17927978684286,
+            "received_bytes": 5011800064,
+            "receiver_seconds": 15.001105,
+            "wall_seconds": 15.258133246000398,
+            "tcp_retransmits": 42
+          },
+          "change_percent": {
+            "throughput_gbps": 5.814365223910767,
+            "gateway_cpu_seconds_per_gbit": 5.438002961912769
+          }
+        }
+      ],
+      "paired_change_summary": {
+        "throughput_gbps": {
+          "median_percent": -11.292812897889677,
+          "range_percent": [
+            -29.956551322575862,
+            30.50655273321221
+          ],
+          "positive_pairs": 2,
+          "negative_pairs": 2
+        },
+        "gateway_cpu_seconds_per_gbit": {
+          "median_percent": 22.563703329282106,
+          "range_percent": [
+            -29.752080020674576,
+            41.982575816532176
+          ],
+          "positive_pairs": 3,
+          "negative_pairs": 1
+        }
+      }
+    }
+  ],
+  "database_paths": [
+    "round-1-main/aes128/state.db",
+    "round-1-main/chacha20/state.db",
+    "round-1-candidate/aes128/state.db",
+    "round-1-candidate/chacha20/state.db",
+    "round-2-main/aes128/state.db",
+    "round-2-main/chacha20/state.db",
+    "round-2-candidate/aes128/state.db",
+    "round-2-candidate/chacha20/state.db",
+    "round-3-main/aes128/state.db",
+    "round-3-main/chacha20/state.db",
+    "round-3-candidate/aes128/state.db",
+    "round-3-candidate/chacha20/state.db",
+    "round-4-main/aes128/state.db",
+    "round-4-main/chacha20/state.db",
+    "round-4-candidate/aes128/state.db",
+    "round-4-candidate/chacha20/state.db"
+  ],
+  "interpretation": [
+    "All sixteen 15-second business trials and sixteen SQLite checks passed. Both source identities, binary hashes, peer, image, kernel, CPU limits/affinity and workload settings match.",
+    "AES128 throughput favors candidate in three pairs and baseline in one, with a large negative and large positive excursion. CPU/Gbit also changes sign. Its favorable median is not a stable improvement claim.",
+    "ChaCha throughput favors each version in two pairs. CPU/Gbit is worse for candidate in three pairs and better in one, with a large sign-changing range; the adverse aggregate must be reported without claiming a stable regression.",
+    "The longer confirmation preserves substantial variability and does not resolve the earlier general-run direction changes. Report all paired changes/ranges alongside medians.",
+    "General 5-second runs, diagnostics-enabled UDP followup and this 15-second confirmation remain separate experiments."
+  ]
+}
