@@ -1,13 +1,4 @@
-import {
-  Fragment,
-  useEffect,
-  useId,
-  useRef,
-  type ReactNode,
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
-  type SelectHTMLAttributes,
-} from 'react';
+import { Fragment, useEffect, useId, useRef, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -20,34 +11,10 @@ import {
 import { ApiError, OperationFailure, errorMessage } from '../api/client';
 import { formatDate } from '../api/format';
 import type { Meta, Snapshot } from '../api/types';
+import { Button, IconButton } from './controls';
 
-export function Button({
-  variant = 'primary',
-  size = 'md',
-  className = '',
-  type = 'button',
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
-  size?: 'sm' | 'md';
-}) {
-  const styles = {
-    primary: 'border-[#126577] bg-[#126577] text-white hover:border-[#0c4f60] hover:bg-[#0c4f60]',
-    secondary: 'border-[#c9d4dd] bg-white text-[#264156] hover:bg-[#edf3f6]',
-    danger: 'border-rose-700 bg-rose-700 text-white hover:bg-rose-800',
-    ghost: 'border-transparent text-[#466075] hover:bg-[#e8eff3]',
-  };
-  return (
-    <button
-      type={type}
-      className={`inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 border font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${size === 'sm' ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'} ${styles[variant]} ${className}`}
-      {...props}
-    >
-      {children}
-    </button>
-  );
-}
+export { Button, Checkbox, Field, IconButton, Input, Select } from './controls';
+
 export function Badge({
   tone = 'neutral',
   children,
@@ -131,31 +98,6 @@ export function PageHeader({
       {actions}
     </header>
   );
-}
-export function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: ReactNode;
-  hint?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <label className="block min-w-0">
-      <span className="mb-1 block text-[11px] font-semibold text-[#486075]">{label}</span>
-      {children}
-      {hint && <span className="mt-1 block text-[10px] leading-4 text-slate-500">{hint}</span>}
-    </label>
-  );
-}
-const inputStyle =
-  'min-h-8 w-full border border-[#c9d4dd] bg-white px-2.5 py-1.5 text-xs text-[#213447] transition-colors placeholder:text-slate-400 focus:border-[#087e8b] disabled:bg-[#f0f3f5] disabled:text-slate-400';
-export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={`${inputStyle} ${className}`} {...props} />;
-}
-export function Select({ className = '', ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select className={`${inputStyle} ${className}`} {...props} />;
 }
 export function EmptyState({
   title,
@@ -418,14 +360,14 @@ export function ConfirmDialog({
         <h2 id={heading} className="text-lg font-semibold text-slate-900">
           {title}
         </h2>
-        <button
+        <IconButton
           aria-label="关闭"
           onClick={onClose}
           disabled={busy}
-          className="rounded-none p-1 text-slate-400 hover:bg-slate-100"
+          className="text-slate-400 hover:bg-slate-100"
         >
           <X size={18} />
-        </button>
+        </IconButton>
       </div>
       {description && <p className="mt-2 text-xs leading-5 text-slate-500">{description}</p>}
       {children && <div className="mt-4">{children}</div>}

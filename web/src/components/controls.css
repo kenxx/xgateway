@@ -1,0 +1,148 @@
+@layer components {
+  /* A shared scale keeps controls independent of their surrounding text size. */
+  .control {
+    min-height: var(--control-height);
+    padding: 6px 10px;
+    font-family: var(--font-sans);
+    font-size: var(--control-font-size);
+    line-height: var(--control-line-height);
+    font-weight: 400;
+    transition: border-color 150ms, background-color 150ms, color 150ms;
+  }
+  .control-md {
+    --control-height: 34px;
+    --control-font-size: 13px;
+    --control-line-height: 20px;
+  }
+  .control-sm {
+    --control-height: 32px;
+    --control-font-size: 12px;
+    --control-line-height: 18px;
+  }
+  .control:disabled {
+    cursor: not-allowed;
+  }
+  .form-control {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid #c9d4dd;
+    background-color: #fff;
+    color: #213447;
+  }
+  .form-control::placeholder {
+    color: #8294a5;
+    opacity: 1;
+  }
+  .form-control:hover:not(:disabled):not(:focus) {
+    border-color: #91a8b8;
+  }
+  .form-control:focus {
+    border-color: #087e8b;
+  }
+  .form-control:disabled {
+    border-color: #d5dfe6;
+    background-color: #f0f3f5;
+    color: #8294a5;
+  }
+  .select-control {
+    appearance: none;
+    padding-right: 36px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235c7181' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 14px 14px;
+    text-overflow: ellipsis;
+  }
+  .select-control:disabled {
+    opacity: 0.7;
+  }
+  .button-control {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid transparent;
+    padding-inline: 12px;
+    font-weight: 500;
+  }
+  .button-control.control-sm {
+    padding-inline: 10px;
+  }
+  .button-control > svg {
+    flex-shrink: 0;
+  }
+  .button-control:disabled {
+    opacity: 0.45;
+  }
+  .button-primary {
+    border-color: #126577;
+    background-color: #126577;
+    color: #fff;
+  }
+  .button-primary:hover:not(:disabled) {
+    border-color: #0c4f60;
+    background-color: #0c4f60;
+  }
+  .button-secondary {
+    border-color: #c9d4dd;
+    background-color: #fff;
+    color: #264156;
+  }
+  .button-secondary:hover:not(:disabled) {
+    background-color: #edf3f6;
+  }
+  .button-danger {
+    border-color: var(--color-rose-700);
+    background-color: var(--color-rose-700);
+    color: #fff;
+  }
+  .button-danger:hover:not(:disabled) {
+    border-color: var(--color-rose-800);
+    background-color: var(--color-rose-800);
+  }
+  .button-ghost {
+    color: #466075;
+  }
+  .button-ghost:hover:not(:disabled) {
+    background-color: #e8eff3;
+  }
+  .button-control.icon-control {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+  .control-label {
+    display: block;
+    margin-bottom: 4px;
+    color: #486075;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+  .control-hint {
+    display: block;
+    margin-top: 4px;
+    color: var(--color-slate-500);
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .checkbox-control {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    accent-color: #126577;
+    cursor: pointer;
+  }
+  .checkbox-control:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  @media (forced-colors: active) {
+    .select-control {
+      appearance: auto;
+      padding-right: 10px;
+      background-image: none;
+    }
+  }
+}
