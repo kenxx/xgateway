@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   ErrorState,
   Field,
   Input,
@@ -161,9 +162,7 @@ export default function RuleMatchPreview() {
           <div className="flex flex-col justify-end gap-3">
             {connection.role === 'admin' && (
               <label className="flex items-center gap-2 text-xs text-slate-500">
-                <input
-                  className="accent-[#126577]"
-                  type="checkbox"
+                <Checkbox
                   checked={draft.resolve}
                   disabled={busy}
                   onChange={(event) =>

@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useGateway } from './hooks/useGateway';
-import { Badge, Button, Card, PageHeader } from './components';
+import { Badge, Button, Card, IconButton, PageHeader } from './components';
 import OverviewPage from './pages/OverviewPage';
 import ConnectPage from './pages/ConnectPage';
 import GroupsPage from './pages/GroupsPage';
@@ -134,13 +134,13 @@ export default function App() {
             <span className="block text-[13px] font-semibold tracking-tight text-white">xgateway</span>
             <span className="mt-1 block font-mono text-[9px] tracking-[0.14em] text-[#7ea1ae]">CONTROL PLANE</span>
           </div>
-          <button
+          <IconButton
             aria-label="关闭导航"
-            className="ml-auto text-slate-400 lg:hidden"
+            className="ml-auto text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
             onClick={() => setMobileOpen(false)}
           >
             <X size={18} />
-          </button>
+          </IconButton>
         </div>
         <nav aria-label="主导航" className="scrollbar-thin flex-1 overflow-y-auto px-2 py-2">
           {sections.map((section) => (
@@ -196,13 +196,13 @@ export default function App() {
       <div className="min-w-0 lg:ml-52">
         <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-2 border-b border-[#cbd6de] bg-white px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
-            <button
+            <IconButton
               aria-label="打开导航"
               onClick={() => setMobileOpen(true)}
-              className="text-slate-500 lg:hidden"
+              className="text-slate-500 hover:text-[#126577] lg:hidden"
             >
               <Menu size={21} />
-            </button>
+            </IconButton>
             <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] text-[#678091] sm:inline">工作台</span>
             <ChevronRight size={12} className="hidden text-[#b5c5cf] sm:inline" />
             <span className="truncate text-xs font-semibold text-[#20394c]">
@@ -223,14 +223,14 @@ export default function App() {
             >
               <CircleHelp size={18} />
             </a>
-            <button
+            <IconButton
               onClick={disconnect}
               aria-label="断开连接"
               title="断开连接"
               className="text-[#657c8c] hover:text-rose-700"
             >
               <LogOut size={17} />
-            </button>
+            </IconButton>
           </div>
         </header>
         <main className="mx-auto max-w-[1920px] p-3 sm:p-4">
