@@ -147,6 +147,33 @@ export type Traffic = {
   node_count: number;
   clients_truncated: boolean;
   nodes_truncated: boolean;
+  destinations: TrafficDestinations;
+};
+
+export type TrafficDestination = {
+  client_id: string;
+  lan_id: string;
+  ip: string;
+  destination_ip: string;
+  domain: string | null;
+  domain_source: "dns_mapping_observed_at_collection" | null;
+  upload_bytes: Decimal;
+  download_bytes: Decimal;
+  total_bytes: Decimal;
+};
+
+export type TrafficDestinations = {
+  items: Array<TrafficDestination>;
+  count: number;
+  truncated: boolean;
+  upload_bytes: Decimal;
+  download_bytes: Decimal;
+  total_bytes: Decimal;
+  started_at: number | null;
+  unattributed_upload_bytes: Decimal;
+  unattributed_download_bytes: Decimal;
+  available: boolean;
+  complete: boolean;
 };
 
 export type Page<T> = Omit<PageEnvelope, 'items'> & { items: T[] };

@@ -1,5 +1,8 @@
 //! Durable client and node traffic. L3 and proxy payload are separate measures.
 pub(crate) mod buffer;
+#[cfg(test)]
+mod destination_tests;
+mod destinations;
 mod persistence;
 mod query;
 #[cfg(test)]
@@ -51,7 +54,22 @@ pub struct Batch {
     pub active_sources: Option<BTreeSet<String>>,
     pub l3_lost: (u64, u64),
     pub proxy_lost: (u64, u64),
+    pub destinations: Vec<DestinationReading>,
+    pub destination_lost: Option<(u64, u64)>,
     pub attachments_complete: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct DestinationReading {
+    pub source: String,
+    /// None keeps a per-source checkpoint for an interface no longer configured.
+    pub lan: Option<String>,
+    pub ip: String,
+    pub destination_ip: String,
+    /// DNS candidate observed at collection time; never an asserted hostname.
+    pub domain: Option<String>,
+    pub upload: u64,
+    pub download: u64,
 }
 
 #[derive(Clone, Copy, Default)]

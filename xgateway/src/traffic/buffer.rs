@@ -122,10 +122,11 @@ pub(super) fn validate(batch: &Batch) -> Result<usize> {
     );
     if let Some(active) = &batch.active_sources {
         ensure!(
-            active.len() + 2 <= 65_538,
+            active.len() + 2 + usize::from(batch.destination_lost.is_some()) <= 65_538,
             "traffic source snapshot exceeds checkpoint capacity"
         );
     }
+    destinations::validate(batch)?;
     for reading in &batch.readings {
         reading.ip.parse::<std::net::Ipv4Addr>()?;
         crate::store::validate_lan_id(&reading.lan)?;
@@ -153,6 +154,18 @@ pub(super) fn validate(batch: &Batch) -> Result<usize> {
 fn memory_bytes(batch: &Batch) -> usize {
     batch.epoch.len()
         + std::mem::size_of::<Batch>()
+        + batch
+            .destinations
+            .iter()
+            .map(|r| {
+                std::mem::size_of::<DestinationReading>()
+                    + r.source.len()
+                    + r.lan.as_ref().map_or(0, String::len)
+                    + r.ip.len()
+                    + r.destination_ip.len()
+                    + r.domain.as_ref().map_or(0, String::len)
+            })
+            .sum::<usize>()
         + batch.active_sources.as_ref().map_or(0, |active| {
             active.iter().map(|s| s.len() + 64).sum::<usize>()
         })
@@ -176,7 +189,9 @@ pub(super) fn reserve(batches: &[Batch]) -> u64 {
     // the entire batch rather than underestimating a burst of new identities.
     batches.iter().fold(1024 * 1024, |total, batch| {
         total
-            .saturating_add((batch.readings.len() as u64).saturating_mul(2048))
+            .saturating_add(
+                ((batch.readings.len() + batch.destinations.len()) as u64).saturating_mul(2048),
+            )
             .saturating_add((memory_bytes(batch) as u64).saturating_mul(12))
     })
 }

@@ -21,3 +21,12 @@ test('traffic rejects numeric counters, malformed health and missing identity fi
   Object.assign(wrongStatus.status, { complete: 'true' });
   assert.throws(() => trafficValue(wrongStatus), /契约/);
 });
+
+test('traffic validates destination attribution and decimal byte counts', () => {
+  const value = report();
+  Object.assign(value.destinations.items[0], { upload_bytes: 123 });
+  assert.throws(() => trafficValue(value), /契约/);
+  const unknown = report();
+  Object.assign(unknown.destinations.items[0], { domain: null, domain_source: null });
+  assert.doesNotThrow(() => trafficValue(unknown));
+});

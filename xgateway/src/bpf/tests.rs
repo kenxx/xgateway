@@ -465,6 +465,22 @@ fn verify_client_traffic(bpf: &mut Bpf) {
     );
     assert!(values.iter().all(|value| value.mac == [2, 0, 0, 0, 0, 2]));
     assert_eq!(bpf.client_traffic_lost().unwrap(), (0, 0));
+    let destinations = bpf.destination_traffic().unwrap();
+    let counters: Vec<_> = destinations
+        .iter()
+        .filter(|(key, _)| {
+            key.ip == ipv4_key([10, 88, 0, 2]) && key.destination == ipv4_key([198, 51, 100, 2])
+        })
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(
+        (
+            counters.iter().map(|v| v.upload).sum::<u64>(),
+            counters.iter().map(|v| v.download).sum::<u64>()
+        ),
+        (80, 40)
+    );
+    assert_eq!(bpf.destination_traffic_lost().unwrap(), (0, 0));
 }
 
 fn verify_expiry_race_and_guard_fragments(bpf: &mut Bpf) {
@@ -1049,6 +1065,15 @@ fn bpf_object_schema() {
             0,
         ),
         ("CLIENT_TRAFFIC_LOST", 6, 4, 32, 1, 0),
+        (
+            "DEST_TRAFFIC",
+            5,
+            12,
+            32,
+            xgateway_common::traffic::DESTINATION_TRAFFIC_CAPACITY,
+            0,
+        ),
+        ("DEST_LOST", 6, 4, 32, 1, 0),
         ("TCP_GUARD", 1, 16, 32, 65_536, 1),
         ("GUARD_META", 2, 4, 16, 1, 0),
         ("CONTROL", 2, 4, 80, 1, 0),

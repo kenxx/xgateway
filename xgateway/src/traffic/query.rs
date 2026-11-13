@@ -15,6 +15,8 @@ pub struct TrafficQuery {
     pub client: Option<String>,
     pub node: Option<String>,
     pub user: Option<String>,
+    pub destination_ip: Option<String>,
+    pub domain: Option<String>,
 }
 impl TrafficQuery {
     pub fn parse(
@@ -31,6 +33,8 @@ impl TrafficQuery {
             "client_id",
             "node",
             "user_id",
+            "destination_ip",
+            "domain",
         ];
         if query.keys().any(|k| !allowed.contains(&k.as_str())) {
             return Err(ViewError::invalid("unknown traffic query parameter"));
@@ -88,6 +92,17 @@ impl TrafficQuery {
             ip.parse::<std::net::Ipv4Addr>()
                 .map_err(|_| ViewError::invalid("invalid client IPv4 address"))?;
         }
+        if let Some(ip) = query.get("destination_ip") {
+            ip.parse::<std::net::Ipv4Addr>()
+                .map_err(|_| ViewError::invalid("invalid destination IPv4 address"))?;
+        }
+        if let Some(domain) = query.get("domain")
+            && (domain.trim_end_matches('.').is_empty()
+                || domain.len() > 253
+                || domain.chars().any(char::is_control))
+        {
+            return Err(ViewError::invalid("invalid domain"));
+        }
         for key in ["lan", "client_id", "node", "user_id"] {
             if query
                 .get(key)
@@ -106,6 +121,10 @@ impl TrafficQuery {
             client: query.get("client_id").cloned(),
             node: query.get("node").cloned(),
             user: query.get("user_id").cloned(),
+            destination_ip: query.get("destination_ip").cloned(),
+            domain: query
+                .get("domain")
+                .map(|d| d.trim_end_matches('.').to_ascii_lowercase()),
         })
     }
 }
@@ -332,6 +351,14 @@ pub(super) fn read(
         bucket += q.interval;
     }
     let history_complete = history_complete(&status, q);
+    let mut destinations = destinations::read(tx, q, &overlay.destinations)?;
+    destinations["complete"] = json!(
+        destinations["complete"] == true
+            && history_complete
+            && status["stale"] == false
+            && status["attachments_complete"] == true
+            && destinations["available"] == true
+    );
     status["history_complete"] = json!(history_complete);
     status["complete"] = json!(status["complete"] == true && history_complete);
     Ok(
@@ -339,6 +366,7 @@ pub(super) fn read(
         "minute_retention_hours":MINUTE_RETENTION_HOURS,
         "sample_seconds":SAMPLE_SECONDS,"identity_kind":"lan_ip",
         "measures":{"total":"lan_ipv4_l3","proxy":"client_payload","node":"client_payload"},
+        "destinations":destinations,
         "status":status,"totals":aggregated.period.json(),"lifetime":aggregated.lifetime.json(),"series":series,
         "clients":clients.into_iter().take(q.top).map(|(_,v)|v).collect::<Vec<_>>(),
         "nodes":nodes.into_iter().take(q.top).map(|(_,v)|v).collect::<Vec<_>>(),

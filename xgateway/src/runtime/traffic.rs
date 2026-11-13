@@ -1,6 +1,6 @@
 //! Periodic collection is independent of API reads, metrics scrapes and pruning.
 use super::*;
-use crate::traffic::{Batch, Reading, SAMPLE_SECONDS};
+use crate::traffic::{Batch, DestinationReading, Reading, SAMPLE_SECONDS};
 
 pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
     let config = api.selector.snapshot.load_full().config.clone();
@@ -15,12 +15,14 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             ))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
-    let (clients, mut l3_lost, attachments_complete) = {
+    let (clients, mut l3_lost, attachments_complete, targets, destination_lost) = {
         let bpf = api.bpf.lock().map_err(|_| anyhow!("BPF lock poisoned"))?;
         (
             bpf.client_traffic()?,
             bpf.client_traffic_lost()?,
             bpf.traffic_attachments_complete()?,
+            bpf.destination_traffic()?,
+            bpf.destination_traffic_lost()?,
         )
     };
     let mut readings = Vec::new();
@@ -47,6 +49,31 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             }),
             node: None,
             user_id: None,
+            upload: value.upload,
+            download: value.download,
+        });
+    }
+    let dns = api
+        .selector
+        .dns
+        .lock()
+        .map_err(|_| anyhow!("DNS selector lock poisoned"))?
+        .upgrade();
+    let mut destinations = Vec::new();
+    for (key, value) in targets {
+        let source = format!("destination:{}:{}:{}", key.ifindex, key.ip, key.destination);
+        active_sources.insert(source.clone());
+        let target = Ipv4Addr::from(key.destination.to_ne_bytes());
+        destinations.push(DestinationReading {
+            source,
+            lan: interfaces.get(&key.ifindex).cloned(),
+            ip: Ipv4Addr::from(key.ip.to_ne_bytes()).to_string(),
+            destination_ip: target.to_string(),
+            domain: dns
+                .as_ref()
+                .map(|dns| dns.domain_for_ip(target))
+                .transpose()?
+                .flatten(),
             upload: value.upload,
             download: value.download,
         });
@@ -85,6 +112,8 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             active_sources: Some(active_sources),
             l3_lost,
             proxy_lost,
+            destinations,
+            destination_lost: Some(destination_lost),
             attachments_complete,
         })
         .await?;

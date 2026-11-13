@@ -2,6 +2,14 @@
 
 后台「流量统计」提供最近 1 小时的分钟趋势，以及 24 小时、7 天、30 天上下行趋势、客户端明细和节点排行。可按 LAN、IPv4、客户端 ID 和节点筛选，点击 IP 或节点名称查看对应趋势。范围汇总和永久累计均保留上下行。
 
+「访问目标用量」按 **LAN + 客户端 IPv4 + 目标 IPv4 + DNS 域名推测** 列出上传、下载和总量，按总量降序排列。可筛选客户端、完整域名或目标 IPv4，点击表中的 IP 或域名继续筛选。目标明细和客户端总量使用同一 LAN 边界 IPv4 L3 口径，覆盖内核直连、软件 flowtable、策略路由和透明代理，不额外叠加到客户端总量。
+
+域名取自**采样时仍有效的 DNS 反向关联**，保存在当时的历史记录中，不随之后的 DNS 变化重写。它只是候选域名：共享 IP、CDN、不同客户端的查询、加密 DNS、缓存过期以及一次采样期间的映射变化都可能造成误判或无法识别，不能据此断言实际访问了某个网站。不识别 URL 路径，也不解密 HTTPS。没有域名时仍保留目标 IP 的字节。按域名筛选得到的是该 DNS 候选对应的流量估计。
+
+目标统计从升级后首次采集开始，`destinations.started_at` 标明起点，旧汇总无法补算访问目标。明细独立保存分钟和小时表，分别最多 48 小时 / 120,000 行和 31 天 / 50,000 行，采用相同的缓冲、事务、重试和容量清理机制，不保存永久目标累计。目标表容量清理也会使 `status.history_complete=false`；起点早于首次目标采集、采集延迟、采集点缺失、容量清理或目标未归属字节均会使 `destinations.complete=false`。该标志描述 IP 字节覆盖，不表示域名推测准确。
+
+内核目标计数使用独立的 16,384 条 LAN/客户端/目标 IPv4 map，保留计数直到 daemon 重启，达到容量时不淘汰已有条目，新组合的字节进入目标未归属计数。该限制不会挤占客户端总量 map。API 明确返回累计 `destinations.unattributed_upload_bytes` / `unattributed_download_bytes`。daemon 与 eBPF 对象必须同时升级，以提供新增 `DEST_TRAFFIC` 和 `DEST_LOST` map。
+
 ## 字节口径
 
 | 数据 | 含义 |
@@ -47,7 +55,10 @@
 | `lan`, `ip`, `client_id` | 按 LAN、IPv4、稳定地址身份筛选 |
 | `node` | 只选该代理节点的有效载荷记录，该筛选下 L3 总量为零 |
 | `user_id` | 按采样时保存的用户归属筛选，预留未来认证 |
-| `top` | 客户端、节点排行各返回 1..1000 条，默认 100；不裁剪汇总 |
+| `destination_ip`, `domain` | 仅筛选 `destinations` 目标明细，精确匹配目标 IPv4 / 完整域名；域名忽略 ASCII 大小写和结尾的点。不影响客户端/节点汇总和趋势 |
+| `top` | 客户端、节点排行及目标明细各返回 1..1000 条，默认 100；不裁剪汇总 |
+
+`destinations` 返回 `items`、完整匹配用量 `upload_bytes` / `download_bytes` / `total_bytes`、匹配行数 `count` 和 `truncated`；`top` 同时限制目标明细行数，不裁剪其匹配用量。每行包含 `client_id`、`lan_id`、`ip`、`destination_ip`、可空 `domain` / `domain_source` 和十进制字符串字节数。`domain_source=dns_mapping_observed_at_collection` 明确标明推测来源。目标 L3 计数无法按代理节点或用户拆分，使用 `node` / `user_id` 时返回 `destinations.available=false` 和空目标明细。
 
 响应包括所选时间 `totals`、永久 `lifetime`、显式零值时间桶、客户端/节点上下行，以及采集状态。`minute_retention_hours=48` 和 `retention_days=31` 分别标明分钟和小时保留时间上限，实际范围还受行数与数据库容量限制。`status.minute_pruned_through` / `status.hour_pruned_through` 标明容量清理涉及的最后时间桶；所选范围不完整时 `history_complete` 和 `complete` 均为 false。排行截断时 `clients_truncated` / `nodes_truncated` 为 true，可进一步筛选；不使用游标分页。
 

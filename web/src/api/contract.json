@@ -718,7 +718,8 @@
       "client_count",
       "node_count",
       "clients_truncated",
-      "nodes_truncated"
+      "nodes_truncated",
+      "destinations"
     ],
     "properties": {
       "meta": {
@@ -822,6 +823,134 @@
         "type": "boolean"
       },
       "nodes_truncated": {
+        "type": "boolean"
+      },
+      "destinations": {
+        "$ref": "#/components/schemas/TrafficDestinations"
+      }
+    },
+    "additionalProperties": false
+  },
+  "TrafficDestination": {
+    "type": "object",
+    "required": [
+      "client_id",
+      "lan_id",
+      "ip",
+      "destination_ip",
+      "domain",
+      "domain_source",
+      "upload_bytes",
+      "download_bytes",
+      "total_bytes"
+    ],
+    "properties": {
+      "client_id": {
+        "type": "string"
+      },
+      "lan_id": {
+        "type": "string"
+      },
+      "ip": {
+        "type": "string"
+      },
+      "destination_ip": {
+        "type": "string"
+      },
+      "domain": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "domain_source": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "dns_mapping_observed_at_collection"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "total_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      }
+    },
+    "additionalProperties": false
+  },
+  "TrafficDestinations": {
+    "type": "object",
+    "required": [
+      "items",
+      "count",
+      "truncated",
+      "upload_bytes",
+      "download_bytes",
+      "total_bytes",
+      "started_at",
+      "unattributed_upload_bytes",
+      "unattributed_download_bytes",
+      "available",
+      "complete"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/TrafficDestination"
+        }
+      },
+      "count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "total_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "started_at": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "unattributed_upload_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "unattributed_download_bytes": {
+        "$ref": "#/components/schemas/Decimal"
+      },
+      "available": {
+        "type": "boolean"
+      },
+      "complete": {
         "type": "boolean"
       }
     },

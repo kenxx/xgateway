@@ -15,6 +15,8 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
         "STATS_LOST",
         "CLIENT_TRAFFIC",
         "CLIENT_TRAFFIC_LOST",
+        "DEST_TRAFFIC",
+        "DEST_LOST",
         "TCP_GUARD",
         "GUARD_META",
         "CONTROL",
@@ -25,6 +27,15 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
         ensure!(ebpf.map(name).is_some(), "missing eBPF map {name}");
     }
     for (name, map_type, key_size, value_size, max_entries, map_flags) in [
+        (
+            "DEST_TRAFFIC",
+            aya::maps::MapType::PerCpuHash,
+            12,
+            32,
+            xgateway_common::traffic::DESTINATION_TRAFFIC_CAPACITY,
+            0,
+        ),
+        ("DEST_LOST", aya::maps::MapType::PerCpuArray, 4, 32, 1, 0),
         (
             "CLIENT_TRAFFIC",
             aya::maps::MapType::PerCpuHash,
