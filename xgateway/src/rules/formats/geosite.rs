@@ -22,7 +22,6 @@ pub fn parse_geosite_dat(bytes: &[u8]) -> Result<RuleSet> {
             "duplicate GeoSite category {code}"
         );
         let mut entries = Vec::new();
-        let mut all_attributes = BTreeSet::new();
         for domain in entry.domain {
             ensure!(!domain.value.is_empty(), "empty GeoSite domain value");
             let matcher = match Type::try_from(domain.r#type)
@@ -51,7 +50,6 @@ pub fn parse_geosite_dat(bytes: &[u8]) -> Result<RuleSet> {
                     .all(|attr| !attr.is_empty() && !attr.contains('@')),
                 "invalid GeoSite attribute key"
             );
-            all_attributes.extend(attributes.iter().cloned());
             crate::rules::model::charge_matcher(&matcher)?;
             crate::rules::model::charge_parse(
                 std::mem::size_of::<GeositeEntry>()
@@ -72,17 +70,7 @@ pub fn parse_geosite_dat(bytes: &[u8]) -> Result<RuleSet> {
             set.rules.try_push_shared(matcher.clone())?;
         }
         set.categories.insert(code.clone(), rules);
-        for attr in all_attributes {
-            set.categories.insert(
-                format!("{code}@{attr}"),
-                crate::rules::model::MatcherList::try_from_shared(
-                    entries
-                        .iter()
-                        .filter(|entry| entry.attributes.contains(&attr))
-                        .map(|entry| entry.matcher.clone()),
-                )?,
-            );
-        }
+        // Attribute filters are derived lazily from entries, without eager views.
         set.geosite_entries.insert(code, entries);
     }
     Ok(set)
@@ -139,7 +127,7 @@ mod tests {
         let set = parse_geosite_dat(&fixture()).unwrap();
         let code = "geolocation-!cn";
         assert_eq!(
-            set.categories[code],
+            set.category(code).unwrap(),
             vec![
                 Matcher::DomainKeyword("keyword".into()),
                 Matcher::DomainRegex("^www\\..+$".into()),
@@ -148,11 +136,22 @@ mod tests {
             ]
         );
         assert_eq!(
-            set.categories["geolocation-!cn@ads"],
+            set.category("geolocation-!cn@ads").unwrap(),
             vec![Matcher::DomainSuffix("example.com".into())]
         );
         assert!(set.category("geolocation-!cn@!cn").unwrap().is_empty());
         assert!(set.geosite_entries[code][2].attributes.contains("ads"));
+        // Category and attribute metadata reference the sole matcher pool.
+        assert_eq!(set.rules.len(), 4);
+        assert_eq!(set.categories.len(), 1);
+        for (pooled, categorized) in set.rules.shared().zip(set.categories[code].shared()) {
+            assert!(std::sync::Arc::ptr_eq(pooled, categorized));
+        }
+        let selected = set.category("geolocation-!cn@ads").unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            selected.shared().next().unwrap(),
+            &set.geosite_entries[code][2].matcher,
+        ));
     }
 
     #[test]

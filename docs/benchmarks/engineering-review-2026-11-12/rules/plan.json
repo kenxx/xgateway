@@ -1,0 +1,129 @@
+{
+  "cases": [
+    {
+      "case": "geosite-parse",
+      "count": 10000,
+      "queries": 20000
+    },
+    {
+      "case": "geosite-parse",
+      "count": 100000,
+      "queries": 20000
+    },
+    {
+      "case": "provider-prepare",
+      "count": 10000,
+      "queries": 20000
+    },
+    {
+      "case": "provider-prepare",
+      "count": 100000,
+      "queries": 20000
+    },
+    {
+      "case": "provider-update",
+      "count": 10000,
+      "queries": 20000
+    },
+    {
+      "case": "provider-update",
+      "count": 100000,
+      "queries": 20000
+    },
+    {
+      "case": "group-select",
+      "count": 100,
+      "queries": 20000
+    },
+    {
+      "case": "group-select",
+      "count": 1000,
+      "queries": 20000
+    },
+    {
+      "case": "group-round-robin",
+      "count": 100,
+      "queries": 20000
+    },
+    {
+      "case": "group-round-robin",
+      "count": 1000,
+      "queries": 20000
+    },
+    {
+      "case": "group-consistent-hashing",
+      "count": 100,
+      "queries": 20000
+    },
+    {
+      "case": "group-consistent-hashing",
+      "count": 1000,
+      "queries": 20000
+    }
+  ],
+  "harness_sha256": "b949b501c6ac76e7133b33981f0e5abe8724926ffae4e7ed4cd5078869f60c40",
+  "host": {
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "cpu": 0,
+    "cpu_max": "400000 100000",
+    "governor": null,
+    "kernel": "6.18.57",
+    "memory_max": "17179869184",
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41"
+  },
+  "modes": {
+    "metered": {
+      "rounds": 1
+    },
+    "plain": {
+      "rounds": 5
+    }
+  },
+  "notes": [
+    "Production parse_provider, candidates::prepare/update_effective, Rules::compile and GroupManager methods are called unchanged.",
+    "Network responses are deterministic in-memory protobuf/text fixtures; no networking, BPF or database publication is measured.",
+    "Requested allocation bytes exclude allocator overhead; absolute RSS/HWM includes input generation, retained allocator pages and executor threads.",
+    "Provider-update retains the old Inputs and old compiled Rules while preparing the new provider map and new Rules; it is not the full runtime commit pipeline.",
+    "Plain binaries provide timing comparisons; metered binaries provide allocation comparisons separately. Metered CPU/latency is diagnostic only and must not replace plain results.",
+    "One fresh process per trial, one pinned CPU, serial workloads, alternating revision order; compile phases must finish before measurements.",
+    "Each source revision uses a separate Cargo target directory; this prevents cross-worktree freshness reuse from substituting the baseline package into candidate binaries."
+  ],
+  "profile": {
+    "codegen_units": 16,
+    "lto": false,
+    "release": true,
+    "rustflags": null
+  },
+  "runner_sha256": "eeb4edcf7ef653e4f163a18da2e8effbee846c03d9744bcdd025c21f40a2790e",
+  "schema": 1,
+  "source_repo": "/workspace/xgateway-bench-frozen",
+  "superseded_preparation": {
+    "harness_sha256": "fda2ffe4b4c7b6923d1fd242fffe96fa0cd4ce679e4b199dab026873836740eb",
+    "reason": "Made Config and root YAML fixture identical before compilation or measurement; waiting-only initial build queue was stopped."
+  },
+  "superseded_shared_target_dir": "/workspace/xgateway/target/engineering-bench-build",
+  "target_dir": "/workspace/xgateway/target/engineering-bench-variants",
+  "target_dirs": {
+    "baseline": "/workspace/xgateway/target/engineering-bench-variants/0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "/workspace/xgateway/target/engineering-bench-variants/883db67b3e7a4812c36e150c3f644101b4224a47"
+  },
+  "timeout_seconds": 300,
+  "trees": {
+    "baseline": {
+      "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "harness_sha256": "b949b501c6ac76e7133b33981f0e5abe8724926ffae4e7ed4cd5078869f60c40",
+      "path": "/workspace/xgateway/target/engineering-rules-20261112/worktree-baseline"
+    },
+    "candidate": {
+      "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "harness_sha256": "b949b501c6ac76e7133b33981f0e5abe8724926ffae4e7ed4cd5078869f60c40",
+      "path": "/workspace/xgateway/target/engineering-rules-20261112/worktree-candidate"
+    }
+  }
+}

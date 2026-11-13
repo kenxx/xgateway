@@ -6,13 +6,14 @@ import { invalidationRevision } from '../api/invalidations';
 import { refreshQueue } from './refreshQueue';
 import { pageValue, trafficValue } from '../api/contract';
 
-interface QueryOptions {
+interface ReadOptions {
   enabled?: boolean;
   eventFamilies?: string[];
 }
-interface PollingQueryOptions extends QueryOptions {
-  prepareQuery?: (query: Query) => Query;
+interface QueryOptions extends ReadOptions {
   refreshIntervalMs?: number;
+  /** Keep this callback stable; changing it starts a new query identity. */
+  prepareQuery?: (query: Query) => Query;
 }
 function queryKey(query?: Query): string {
   return JSON.stringify(
@@ -47,17 +48,19 @@ function useEventRefresh(
   );
 }
 
-export function useQuery<T>(path: string, query?: Query, options: PollingQueryOptions = {}) {
+export function useQuery<T>(path: string, query?: Query, options: QueryOptions = {}) {
   const { client, invalidations } = useGateway();
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const refreshRequest = useRef<() => void>(() => undefined);
-  const { prepareQuery, refreshIntervalMs } = options;
-  const source = useRef<{ client: object; path: string; key: string; prepareQuery: PollingQueryOptions['prepareQuery'] } | null>(null);
+  const source = useRef<{
+    client: object; path: string; key: string; prepareQuery: QueryOptions['prepareQuery'];
+  } | null>(null);
   const key = queryKey(query);
   const stableQuery = useMemo(() => Object.fromEntries(JSON.parse(key)) as Query, [key]);
   const enabled = options.enabled !== false;
+  const { prepareQuery, refreshIntervalMs } = options;
   const refresh = useCallback(() => refreshRequest.current(), []);
   const familyKey = JSON.stringify(options.eventFamilies ?? null);
   const families = useMemo(() => JSON.parse(familyKey) as string[] | undefined, [familyKey]);
@@ -92,7 +95,7 @@ export function useQuery<T>(path: string, query?: Query, options: PollingQueryOp
     });
     refreshRequest.current = () => { void queue.refresh(); };
     void queue.refresh();
-    const timer = refreshIntervalMs ? setInterval(() => {
+    const timer = refreshIntervalMs && refreshIntervalMs > 0 ? setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible')
         void queue.refresh();
     }, refreshIntervalMs) : undefined;
@@ -107,7 +110,8 @@ export function useQuery<T>(path: string, query?: Query, options: PollingQueryOp
     source.current !== null &&
     source.current.client === client &&
     source.current.path === path &&
-    source.current.key === key && source.current.prepareQuery === prepareQuery;
+    source.current.key === key &&
+    source.current.prepareQuery === prepareQuery;
   return {
     data: enabled && current ? data : undefined,
     loading: !!client && enabled && (!current || loading),
@@ -116,7 +120,7 @@ export function useQuery<T>(path: string, query?: Query, options: PollingQueryOp
   };
 }
 
-export function useCollection<T>(path: string, query?: Query, options: QueryOptions = {}) {
+export function useCollection<T>(path: string, query?: Query, options: ReadOptions = {}) {
   const { client, invalidations } = useGateway();
   const [data, setData] = useState<Page<T>>();
   const [loading, setLoading] = useState(false);

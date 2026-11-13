@@ -1,5 +1,9 @@
 //! Authenticated SSE quotas and bounded durable/live replay.
-use super::super::{auth::Identity, map_error, now, persistence::ApiError};
+use super::super::{
+    auth::Identity,
+    map_error, now,
+    persistence::{ApiError, ControlMetadata, ControlStore, EventCursor},
+};
 use super::{App, audit::ReplayLease, routing::Transport};
 use axum::response::{
     IntoResponse, Response, Sse,
@@ -10,9 +14,96 @@ use serde_json::json;
 use std::{
     collections::BTreeMap,
     convert::Infallible,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex, Weak, atomic::Ordering},
     time::Duration,
 };
+use tokio::sync::watch;
+
+#[derive(Clone)]
+enum PublicationUpdate {
+    Pending,
+    Ready(ControlMetadata),
+    Unavailable,
+}
+
+/// All subscribers share one publication-watermark poll. Durable rows remain
+/// authoritative; notifications only decide when a subscriber needs to catch up.
+#[derive(Default)]
+pub(super) struct EventUpdates {
+    sender: Mutex<Weak<watch::Sender<PublicationUpdate>>>,
+    #[cfg(test)]
+    polls: Arc<std::sync::atomic::AtomicUsize>,
+}
+impl EventUpdates {
+    fn subscribe(self: &Arc<Self>, control: ControlStore) -> watch::Receiver<PublicationUpdate> {
+        let mut existing = self.sender.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(sender) = existing.upgrade()
+            && sender.receiver_count() > 0
+        {
+            return sender.subscribe();
+        }
+        let (sender, receiver) = watch::channel(PublicationUpdate::Pending);
+        let sender = Arc::new(sender);
+        *existing = Arc::downgrade(&sender);
+        #[cfg(test)]
+        let polls = self.polls.clone();
+        let owner = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let update = tokio::select! {
+                    biased;
+                    _ = sender.closed() => {
+                        if owner.retire_if_idle(&sender) { return; }
+                        continue;
+                    },
+                    result = control.metadata() => match result {
+                        Ok(metadata) => PublicationUpdate::Ready(metadata),
+                        Err(_) => PublicationUpdate::Unavailable,
+                    },
+                };
+                #[cfg(test)]
+                polls.fetch_add(1, Ordering::Relaxed);
+                // Wake idle streams too so token revocation and shutdown are
+                // checked promptly, without an extra database query per stream.
+                sender.send_replace(update);
+                tokio::select! {
+                    _ = sender.closed() => {
+                        if owner.retire_if_idle(&sender) { return; }
+                    },
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {},
+                }
+            }
+        });
+        receiver
+    }
+    fn retire_if_idle(&self, sender: &Arc<watch::Sender<PublicationUpdate>>) -> bool {
+        // `closed()` can complete during a transient zero-receiver gap. Make
+        // the final exit decision atomic with registration of new subscribers.
+        let mut existing = self.sender.lock().unwrap_or_else(|p| p.into_inner());
+        if sender.receiver_count() != 0 {
+            return false;
+        }
+        if existing
+            .upgrade()
+            .is_some_and(|current| Arc::ptr_eq(&current, sender))
+        {
+            *existing = Weak::new();
+        }
+        true
+    }
+    #[cfg(test)]
+    pub(super) fn poll_count(&self) -> usize {
+        self.polls.load(Ordering::Relaxed)
+    }
+}
+
+fn cursor(epoch: &str, sequence: u64) -> String {
+    EventCursor {
+        epoch: epoch.into(),
+        sequence,
+    }
+    .to_string()
+}
 struct StreamLease {
     principal: String,
     streams: Arc<Mutex<BTreeMap<String, usize>>>,
@@ -53,21 +144,7 @@ pub(super) async fn event_stream(
     if !query.is_empty() || types.iter().any(|v| !families.contains(&v.as_str())) {
         return Err(ApiError::new("invalid_argument", "unknown event type", 400));
     }
-    let (epoch, last) = match last {
-        Some(last) => {
-            let (epoch, id) = last
-                .split_once(':')
-                .ok_or_else(|| ApiError::new("invalid_argument", "invalid event ID", 400))?;
-            (
-                Some(epoch),
-                Some(
-                    id.parse::<u64>()
-                        .map_err(|_| ApiError::new("invalid_argument", "invalid event ID", 400))?,
-                ),
-            )
-        }
-        None => (None, None),
-    };
+    let last = last.map(EventCursor::parse).transpose()?;
     let lease = {
         let mut streams = transport
             .app
@@ -90,14 +167,25 @@ pub(super) async fn event_stream(
         }
     };
     // The quota lease is released if replay preparation fails. No mutex crosses await.
+    // Register before capturing the replay frontier: a publication between
+    // replay and live delivery is still present in the shared watermark.
+    let updates = transport
+        .app
+        .event_updates
+        .subscribe(transport.app.control.clone());
     let replay = transport
         .app
         .control
-        .open_replay(epoch, last, types.clone(), now())
+        .open_replay(
+            last.as_ref().map(|id| id.epoch.as_str()),
+            last.as_ref().map(|id| id.sequence),
+            types.clone(),
+            now(),
+        )
         .await
         .map_err(map_error)?;
     let app = transport.app.clone();
-    let stream = event_generator(app, identity, types, replay, lease);
+    let stream = event_generator(app, identity, types, replay, lease, updates);
     Ok(Sse::new(stream)
         .keep_alive(
             KeepAlive::new()
@@ -112,6 +200,7 @@ fn event_generator(
     types: Vec<String>,
     replay: super::super::persistence::ReplaySnapshot,
     lease: StreamLease,
+    updates: watch::Receiver<PublicationUpdate>,
 ) -> impl Stream<Item = Result<Event, Infallible>> + Send + 'static {
     struct Cursor {
         app: App,
@@ -127,6 +216,7 @@ fn event_generator(
         _lease: StreamLease,
         closed: bool,
         overflow: bool,
+        updates: watch::Receiver<PublicationUpdate>,
     }
     let overflow = replay
         .events
@@ -139,7 +229,7 @@ fn event_generator(
         queue.push_back(
             Event::default()
                 .event(&event.event_type)
-                .id(format!("{}:{}", replay.event_epoch, event.id))
+                .id(event.id.to_string())
                 .json_data(&event.data)
                 .expect("serializable event"),
         );
@@ -161,6 +251,7 @@ fn event_generator(
         _lease: lease,
         closed: false,
         overflow,
+        updates,
     };
     futures::stream::unfold(state, |mut state| async move {
         loop {
@@ -191,7 +282,7 @@ fn event_generator(
                 if state.ready {
                     let _ = state.app.control.release_pin(&pin).await;
                     state.pin.pin = None;
-                    let event=Event::default().event("stream.ready").id(format!("{}:{}",state.epoch,state.watermark))
+                    let event=Event::default().event("stream.ready").id(cursor(&state.epoch,state.watermark))
                         .json_data(json!({"event_epoch":state.epoch,"watermark":state.watermark.to_string()})).expect("ready");
                     return Some((Ok(event), state));
                 }
@@ -221,7 +312,7 @@ fn event_generator(
                             state.queue.push_back(
                                 Event::default()
                                     .event(event.event_type)
-                                    .id(format!("{}:{}", state.epoch, event.id))
+                                    .id(event.id.to_string())
                                     .json_data(event.data)
                                     .expect("event"),
                             );
@@ -236,7 +327,28 @@ fn event_generator(
                     }
                 }
             } else {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                let update = state.updates.borrow_and_update().clone();
+                match update {
+                    PublicationUpdate::Ready(metadata)
+                        if metadata.event_epoch != state.epoch
+                            || metadata.pruned_through > state.position =>
+                    {
+                        state.overflow = true;
+                        continue;
+                    }
+                    PublicationUpdate::Ready(metadata)
+                        if metadata.published_frontier > state.position => {}
+                    PublicationUpdate::Unavailable => {
+                        state.overflow = true;
+                        continue;
+                    }
+                    _ => {
+                        if state.updates.changed().await.is_err() {
+                            return None;
+                        }
+                        continue;
+                    }
+                }
                 match state
                     .app
                     .control
@@ -262,7 +374,7 @@ fn event_generator(
                                 state.queue.push_back(
                                     Event::default()
                                         .event(event.event_type)
-                                        .id(format!("{}:{}", state.epoch, event.id))
+                                        .id(event.id.to_string())
                                         .json_data(event.data)
                                         .expect("event"),
                                 );
@@ -270,7 +382,7 @@ fn event_generator(
                             state.queue.push_back(
                                 Event::default()
                                     .event("stream.checkpoint")
-                                    .id(format!("{}:{}", state.epoch, state.position))
+                                    .id(cursor(&state.epoch, state.position))
                                     .data("{}"),
                             );
                         }
@@ -286,4 +398,27 @@ fn event_generator(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_completed_close_notification_cannot_retire_a_new_subscriber() {
+        let updates = EventUpdates::default();
+        let (sender, receiver) = watch::channel(PublicationUpdate::Pending);
+        let sender = Arc::new(sender);
+        *updates.sender.lock().unwrap() = Arc::downgrade(&sender);
+        drop(receiver);
+        sender.closed().await;
+        // Reproduce registration racing after closed() completed but before
+        // the publisher decides to exit.
+        let replacement = sender.subscribe();
+        assert!(!updates.retire_if_idle(&sender));
+        assert!(updates.sender.lock().unwrap().upgrade().is_some());
+        drop(replacement);
+        assert!(updates.retire_if_idle(&sender));
+        assert!(updates.sender.lock().unwrap().upgrade().is_none());
+    }
 }

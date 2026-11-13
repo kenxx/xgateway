@@ -24,6 +24,27 @@ fn batch(at: i64, readings: Vec<Reading>) -> Batch {
         ..Default::default()
     }
 }
+fn proxy_batch(at: i64, meter: &ProxyMeter) -> Batch {
+    let mut batch = batch(
+        at,
+        meter
+            .snapshot()
+            .into_iter()
+            .map(|sample| Reading {
+                source: sample.source,
+                lan: "office".into(),
+                ip: sample.ip.to_string(),
+                mac: None,
+                node: Some(sample.node),
+                user_id: None,
+                upload: sample.upload,
+                download: sample.download,
+            })
+            .collect(),
+    );
+    batch.active_sources = Some(batch.readings.iter().map(|v| v.source.clone()).collect());
+    batch
+}
 fn query(parameters: &[(&str, &str)]) -> TrafficQuery {
     let mut q = BTreeMap::from([
         ("from".into(), AT.to_string()),
@@ -53,13 +74,16 @@ async fn pending_reports_match_commits_across_minutes_filters_and_overflow() {
     let mut new_user = reading("proxy-b", Some("node-b"), 30, 60);
     new_user.user_id = Some("bob".into());
     assert!(
-        !store
+        store
             .sample_traffic(batch(
                 AT + 55,
                 vec![reading("l3", None, 150, 300), old_user]
             ))
             .await
             .unwrap()
+            .unwrap()
+            .proxy
+            .is_empty()
     );
     let mut next = batch(AT + 65, vec![reading("l3", None, 180, 350), new_user]);
     next.l3_lost = (3, 4);
@@ -115,6 +139,7 @@ async fn sampling_does_not_write_until_deadline_and_commits_every_thirty_seconds
         }
     };
     let initial = version().await;
+    let mut previous: Option<Arc<CommittedTraffic>> = None;
     for step in 0..=12 {
         if step != 0 {
             tokio::time::advance(Duration::from_secs(5)).await;
@@ -126,10 +151,133 @@ async fn sampling_does_not_write_until_deadline_and_commits_every_thirty_seconds
             ))
             .await
             .unwrap();
-        assert_eq!(committed, step == 6 || step == 12);
+        let changed = match (&previous, &committed) {
+            (None, None) => false,
+            (Some(previous), Some(committed)) => !Arc::ptr_eq(previous, committed),
+            _ => true,
+        };
+        assert_eq!(changed, step == 6 || step == 12);
+        previous = committed;
         let expected_commits = step / 6;
         assert_eq!(version().await, initial + expected_commits);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn capacity_flush_receipts_retire_only_durable_proxy_counters() {
+    let store = Store::open(":memory:").await.unwrap();
+    let meter = ProxyMeter::default();
+    let counters = (0..10_000)
+        .map(|index| {
+            let ip = std::net::Ipv4Addr::from(0x0a00_0001 + index);
+            let counter = meter.counter(ip.into(), "node");
+            counter.record(10, true);
+            counter
+        })
+        .collect::<Vec<_>>();
+    let initial = proxy_batch(AT, &meter);
+    assert!(reserve(std::slice::from_ref(&initial)) * 2 > MAX_BUFFER_RESERVE);
+    assert!(store.sample_traffic(initial).await.unwrap().is_none());
+    counters[0].record(3, true);
+    drop(counters);
+    tokio::time::advance(Duration::from_secs(5)).await;
+    store
+        .with_connection(|connection| {
+            connection.execute_batch(
+                "CREATE TRIGGER fail_capacity_flush BEFORE INSERT ON traffic_checkpoints
+                 BEGIN SELECT RAISE(ABORT,'injected write failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        store
+            .sample_traffic(proxy_batch(AT + 5, &meter))
+            .await
+            .is_err()
+    );
+    assert!(store.traffic_buffer.lock().await.committed.is_none());
+    assert_eq!(meter.snapshot().len(), 10_000);
+    store
+        .with_connection(|connection| {
+            connection.execute_batch("DROP TRIGGER fail_capacity_flush")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let early = store
+        .sample_traffic(proxy_batch(AT + 5, &meter))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.traffic_buffer.lock().await.pending.len(), 1);
+    early.acknowledge("another-boot", &meter);
+    assert_eq!(meter.snapshot().len(), 10_000);
+    early.acknowledge("boot", &meter);
+    assert_eq!(meter.snapshot().len(), 1);
+    assert_eq!(
+        meter.snapshot()[0].upload,
+        13,
+        "uncommitted bytes stay alive"
+    );
+
+    let new_ip = "10.1.0.1".parse().unwrap();
+    let new_counter = meter.counter(new_ip, "new-node");
+    new_counter.record(7, true);
+    drop(new_counter);
+    tokio::time::advance(Duration::from_secs(30)).await;
+    let timed = store
+        .sample_traffic(proxy_batch(AT + 35, &meter))
+        .await
+        .unwrap()
+        .unwrap();
+    timed.acknowledge("boot", &meter);
+    assert!(meter.snapshot().is_empty());
+    assert_eq!(meter.lost(), (0, 0));
+    let new_client = client_id("office", "10.1.0.1");
+    let attributed: String = store
+        .with_connection(move |connection| {
+            Ok(connection.query_row(
+                "SELECT upload FROM traffic_totals WHERE client_id=?1 AND node='new-node'",
+                [new_client],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(attributed, "7");
+
+    let replacement = meter.counter("10.0.0.1".parse().unwrap(), "node");
+    replacement.record(10, true);
+    drop(replacement);
+    early.acknowledge("boot", &meter);
+    assert_eq!(
+        meter.snapshot().len(),
+        1,
+        "old receipts cannot retire a new incarnation"
+    );
+}
+
+#[tokio::test]
+async fn direct_commits_leave_receipts_for_the_next_collection() {
+    let store = Store::open(":memory:").await.unwrap();
+    let meter = ProxyMeter::default();
+    let counter = meter.counter("10.0.0.2".parse().unwrap(), "node");
+    counter.record(11, true);
+    store.record_traffic(proxy_batch(AT, &meter)).await.unwrap();
+    drop(counter);
+    let committed = store
+        .sample_traffic(proxy_batch(AT + 5, &meter))
+        .await
+        .unwrap()
+        .unwrap();
+    committed.acknowledge("boot", &meter);
+    assert!(meter.snapshot().is_empty());
+    // The repeated pending sample has the same source/checkpoint and adds no bytes.
+    store.flush_traffic().await.unwrap();
+    let report = store.traffic(query(&[])).await.unwrap();
+    assert_eq!(report["lifetime"]["proxy_upload_bytes"], "11");
 }
 
 #[tokio::test]
@@ -244,10 +392,11 @@ async fn stale_writer_is_reported_even_when_sampling_continues() {
 #[tokio::test]
 async fn cancelled_flush_still_finishes_commit_and_clears_the_buffer() {
     let store = Store::open(":memory:").await.unwrap();
-    store
-        .sample_traffic(batch(AT, vec![reading("l3", None, 100, 0)]))
-        .await
-        .unwrap();
+    let meter = ProxyMeter::default();
+    let counter = meter.counter("10.0.0.2".parse().unwrap(), "node");
+    counter.record(100, true);
+    drop(counter);
+    store.sample_traffic(proxy_batch(AT, &meter)).await.unwrap();
     let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let holder_store = store.clone();
@@ -275,8 +424,15 @@ async fn cancelled_flush_still_finishes_commit_and_clears_the_buffer() {
     release_tx.send(()).unwrap();
     holder.await.unwrap().unwrap();
     let report = store.traffic(query(&[])).await.unwrap();
-    assert_eq!(report["lifetime"]["upload_bytes"], "100");
+    assert_eq!(report["lifetime"]["proxy_upload_bytes"], "100");
     assert!(store.traffic_buffer.lock().await.pending.is_empty());
+    let receipt = store
+        .sample_traffic(proxy_batch(AT, &meter))
+        .await
+        .unwrap()
+        .unwrap();
+    receipt.acknowledge("boot", &meter);
+    assert!(meter.snapshot().is_empty());
     store.flush_traffic().await.unwrap();
     assert_eq!(report, store.traffic(query(&[])).await.unwrap());
 }

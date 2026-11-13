@@ -80,6 +80,7 @@ impl Bpf {
             owner: 0,
             history_scan: Default::default(),
             flow_cleanup_cursor: Default::default(),
+            dns_cleanup_cursor: Default::default(),
             guard_reclaim_cursor: Default::default(),
             session_reclaim_cursor: Default::default(),
             _owner_lock: owner_lock,

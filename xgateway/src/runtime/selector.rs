@@ -47,12 +47,12 @@ impl Selector {
         // Prepared groups already have listeners before a map can reference
         // them. A query using next DNS upstream policy can select them as well.
         if let Some(staging) = self.staging.load_full()
-            && staging.registry.target_map().contains_key(group)
+            && staging.registry.active_target(group).is_some()
         {
             return Ok(staging.groups.clone());
         }
         let snapshot = self.snapshot.load_full();
-        if snapshot.registry.target_map().contains_key(group) {
+        if snapshot.registry.active_target(group).is_some() {
             Ok(snapshot.groups.clone())
         } else {
             snapshot
@@ -131,9 +131,8 @@ impl NodeSelector for Selector {
         let groups = historical
             .as_ref()
             .filter(|snapshot| {
-                evidence.is_some_and(|flow| {
-                    snapshot.registry.target_map().get(group) == Some(&flow.target)
-                })
+                evidence
+                    .is_some_and(|flow| snapshot.registry.active_target(group) == Some(flow.target))
             })
             .map_or_else(
                 || self.groups_for(group),

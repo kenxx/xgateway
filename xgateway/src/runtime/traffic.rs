@@ -52,7 +52,6 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
         });
     }
     let captured = api.selector.sessions.traffic.snapshot();
-    let mut acknowledged = Vec::new();
     let mut proxy_lost = api.selector.sessions.traffic.lost();
     for sample in captured {
         active_sources.insert(sample.source.clone());
@@ -67,16 +66,15 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             continue;
         };
         readings.push(Reading {
-            source: sample.source.clone(),
+            source: sample.source,
             lan: lan.name.clone(),
             ip: sample.ip.to_string(),
             mac: None,
-            node: Some(sample.node.clone()),
+            node: Some(sample.node),
             user_id: None,
             upload: sample.upload,
             download: sample.download,
         });
-        acknowledged.push(sample);
     }
     let committed = api
         .store
@@ -90,8 +88,11 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
             attachments_complete,
         })
         .await?;
-    if committed {
-        api.selector.sessions.traffic.acknowledge(&acknowledged);
+    if let Some(committed) = committed {
+        committed.acknowledge(
+            api.selector.sessions.instance_id(),
+            &api.selector.sessions.traffic,
+        );
     }
     Ok(())
 }

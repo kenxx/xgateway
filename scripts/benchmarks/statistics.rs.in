@@ -100,6 +100,7 @@ fn latency(values: &[f64]) -> Value {
 fn assert_lifetime(report: &Value, clients: usize, step: u64) {
     assert_eq!(report["lifetime"]["upload_bytes"], ((UP + step * 160_000) * clients as u64).to_string());
     assert_eq!(report["lifetime"]["download_bytes"], ((DOWN + step * 10_000_000) * clients as u64).to_string());
+    assert_eq!(report["lifetime"]["proxy_upload_bytes"], ((UP + step * 160_000) / 10 * 7 * clients as u64).to_string());
     assert_eq!(report["lifetime"]["proxy_download_bytes"], ((DOWN + step * 10_000_000) / 10 * 7 * clients as u64).to_string());
 }
 
@@ -108,11 +109,13 @@ fn assert_lifetime(report: &Value, clients: usize, step: u64) {
 async fn run() {
     let clients: usize = std::env::var("XG_BENCH_CLIENTS").unwrap().parse().unwrap();
     let workload = std::env::var("XG_BENCH_WORKLOAD").unwrap();
+    let write_samples: u64 = std::env::var("XG_BENCH_WRITE_SAMPLES").unwrap().parse().unwrap();
+    let query_pairs: u64 = std::env::var("XG_BENCH_QUERY_PAIRS").unwrap().parse().unwrap();
     let root = std::env::var("XG_BENCH_DATA").unwrap();
     let directory = tempfile::tempdir_in(root).unwrap();
     let path = directory.path().join("traffic.db");
     let store = Store::open(&path).await.unwrap();
-    let at = chrono::Utc::now().timestamp() / 3600 * 3600;
+    let at: i64 = std::env::var("XG_BENCH_AT").unwrap().parse().unwrap();
     let (minute_rows, hour_rows) = seed(&store, clients, at).await;
     let probe = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let version = || probe.pragma_query_value(None, "data_version", |r| r.get::<_,i64>(0)).unwrap();
@@ -125,8 +128,8 @@ async fn run() {
     assert_lifetime(&store.traffic(query(at)).await.unwrap(), clients, 0);
     store.traffic_metrics(at).await.unwrap();
     if workload == "query" {
-        // Five fresh samples exercise the pending-overlay path at identical
-        // lifetime totals. Baseline has already persisted those same samples.
+        // Both buffered revisions exercise the same five-sample pending overlay.
+        // Only an explicitly selected historical immediate mode has persisted it.
         for step in 1..=5 {
             tokio::time::advance(Duration::from_secs(5)).await;
             collect(&store, batch(clients, at + step * 5, step as u64)).await;
@@ -137,13 +140,13 @@ async fn run() {
     let io_before = process_values("/proc/self/io");
     let cpu_before = cpu_ms();
     let wall = Instant::now();
-    let steps = if workload == "query" { 200 } else { 720 };
+    let steps = if workload == "query" { query_pairs } else { write_samples };
     for step in 1..=steps {
-        let current = if workload == "query" { at + 25 } else { at + step * 5 };
+        let current = if workload == "query" { at + 25 } else { at + (step * 5) as i64 };
         if workload != "query" {
             tokio::time::advance(Duration::from_secs(5)).await;
             let started = Instant::now();
-            collect(&store, batch(clients, current, step as u64)).await;
+            collect(&store, batch(clients, current, step)).await;
             samples.push(started.elapsed().as_secs_f64() * 1000.0);
             let next = version();
             commits += u64::from(next != previous_version);
@@ -153,7 +156,7 @@ async fn run() {
             let started = Instant::now();
             let report = store.traffic(query(current)).await.unwrap();
             queries.push(started.elapsed().as_secs_f64() * 1000.0);
-            assert_lifetime(&report, clients, if workload == "query" { 5 } else { step as u64 });
+            assert_lifetime(&report, clients, if workload == "query" { 5 } else { step });
             let started = Instant::now();
             std::hint::black_box(store.traffic_metrics(current).await.unwrap());
             metrics.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -171,10 +174,14 @@ async fn run() {
     // Query-only timing excludes its final persistence; all runs still verify
     // the same durable totals, independent of the batching implementation.
     flush(&store).await;
-    let report = store.traffic(query(at + 3600)).await.unwrap();
-    assert_lifetime(&report, clients, if workload == "query" { 5 } else { 720 });
+    drop(store);
+    let reopened = Store::open(&path).await.unwrap();
+    let last_step = if workload == "query" { 5 } else { write_samples };
+    let report = reopened.traffic(query(at + (last_step * 5) as i64)).await.unwrap();
+    assert_lifetime(&report, clients, last_step);
     println!("BENCH_RESULT={}", json!({"clients":clients,"workload":workload,
-        "logical_seconds":if workload=="query"{0}else{3600},"minute_rows_seeded":minute_rows,
+        "logical_seconds":if workload=="query"{0}else{write_samples*5},"minute_rows_seeded":minute_rows,
+        "write_samples":if workload=="query"{0}else{write_samples},"query_pairs":queries.len(),
         "hour_rows_seeded":hour_rows,"wall_ms":wall_ms,"cpu_ms":cpu_ms,
         "write_bytes":io_after["write_bytes"]-io_before["write_bytes"],
         "wchar":io_after["wchar"]-io_before["wchar"],

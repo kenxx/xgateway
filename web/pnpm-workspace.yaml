@@ -1,3 +1,5 @@
+allowBuilds:
+  esbuild: false
 enableGlobalVirtualStore: false
 minimumReleaseAgeExclude:
   - lucide-react@1.57.0

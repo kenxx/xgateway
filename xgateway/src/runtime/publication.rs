@@ -18,7 +18,7 @@ pub(super) async fn apply_candidate(
             && request.candidate.principal == request.command.identity.actor,
         "candidate_expired"
     );
-    request.candidate.inputs.verify_sources()?;
+    request.candidate.inputs.verify_sources_async().await?;
     reload_compatible(&current.config, &request.candidate.inputs.config)?;
     let inputs = request.candidate.inputs.clone();
     let previous_inputs = api
@@ -26,18 +26,21 @@ pub(super) async fn apply_candidate(
         .lock()
         .map_err(|_| anyhow!("input lock poisoned"))?
         .clone();
-    if !inputs.changed_from(&previous_inputs) {
-        context.manager.mark_checked(&inputs.checked_providers);
+    let comparison = inputs.clone();
+    let comparison_previous = previous_inputs.clone();
+    let previous_source_sha = previous_inputs.root.sha256.clone();
+    let changed =
+        candidates::blocking(move || Ok(comparison.changed_from(&comparison_previous))).await?;
+    if !changed {
+        context
+            .manager
+            .publish_frozen(
+                &inputs.config.rule_providers,
+                &inputs.provider_bytes,
+                &inputs.refreshed_providers,
+            )
+            .await?;
         api.mark_providers_applied(&inputs, &previous_inputs)?;
-        {
-            let mut effective = api
-                .effective
-                .lock()
-                .map_err(|_| anyhow!("input lock poisoned"))?;
-            for name in &inputs.checked_providers {
-                effective.provider_errors.remove(name);
-            }
-        }
         let result = json!({"changed":false,"config_generation":current.generation,"source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest});
         api.control
             .append_change(
@@ -56,6 +59,9 @@ pub(super) async fn apply_candidate(
                 None,
             )
             .await?;
+        // A byte-identical reload can still recover a provider that previously
+        // fell back to its cache. Keep shared payloads and publish its new status.
+        publish_provider_observations(api, &inputs)?;
         if !request.staged.as_os_str().is_empty() {
             let _ = tokio::fs::remove_dir_all(&request.staged).await;
         }
@@ -73,13 +79,16 @@ pub(super) async fn apply_candidate(
         prepared = api.prepare_candidate(&inputs, true).await?;
     }
     let host = Arc::new(HostManager::open(&prepared.next.config, api.metrics_addr).await?);
-    let token_set = candidates::token_set(&inputs)?;
-    let mut record = staged_record(
-        &inputs,
-        request.staged.clone(),
-        0,
-        prepared.next.registry.target_map(),
-    )?;
+    let record_inputs = inputs.clone();
+    let staged = request.staged.clone();
+    let targets = prepared.next.registry.target_map();
+    let (token_set, mut record) = candidates::blocking(move || {
+        Ok((
+            candidates::token_set(&record_inputs)?,
+            staged_record(&record_inputs, staged, 0, targets)?,
+        ))
+    })
+    .await?;
     let invalidated_overrides =
         invalid_overrides(&prepared.next.config, api.store.load_selections().await?);
     let mut reservation = api
@@ -98,7 +107,7 @@ pub(super) async fn apply_candidate(
     });
     let next = prepared.next.clone();
     let mut intent_request = api.new_intent(&request.command,"config","config","reloaded",json!({"config":api.config_path}),
-        json!({"config_generation":current.generation,"source_sha256":previous_inputs.root.sha256}),
+        json!({"config_generation":current.generation,"source_sha256":previous_source_sha}),
         json!({"config_generation":generation,"source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest,"staging_path":request.staged,"manifest_sha256":record.manifest_sha256,"invalidated_overrides":invalidated_overrides,"group_targets":next.registry.target_map()}),Some("config.reloaded"),true);
     intent_request.target_generation = Some(generation);
     request
@@ -218,7 +227,8 @@ pub(super) async fn apply_candidate(
         api.resources.track_history(&historical);
         api.selector.history.lock().map_err(|_| anyhow!("history lock poisoned"))?
             .insert(generation, historical);
-        context.manager.publish_selected(&inputs.config.rule_providers,&inputs.provider_bytes,&inputs.checked_providers).await?;
+        context.manager.publish_frozen(&inputs.config.rule_providers,&inputs.provider_bytes,&inputs.refreshed_providers).await?;
+        publish_provider_observations(api, &inputs)?;
         let result = json!({"changed":true,"config_generation":generation,"control_revision":intent.control_revision.to_string(),
             "source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest,"change_ids":[intent.change_id.to_string()],"restart_required":false});
         api.control.publish_intent_with(&intent.id,result.clone(),api::now(),move|tx| {
@@ -304,3 +314,44 @@ fn confirm_publication(result: Result<Value>, generation: u32) -> Result<Value> 
 #[cfg(test)]
 #[path = "publication/tests.rs"]
 mod tests;
+
+/// Reconcile transport observations with the candidate actually accepted by the
+/// publisher, including successful refreshes whose bytes did not change.
+fn publish_provider_observations(api: &GatewayApi, inputs: &Inputs) -> Result<()> {
+    let mut effective = api
+        .effective
+        .lock()
+        .map_err(|_| anyhow!("input lock poisoned"))?;
+    let mut observations = api
+        .provider_observations
+        .lock()
+        .map_err(|_| anyhow!("provider observation lock poisoned"))?;
+    reconcile_provider_status(&mut effective, &mut observations, inputs);
+    Ok(())
+}
+
+fn reconcile_provider_status(
+    effective: &mut Inputs,
+    observations: &mut BTreeMap<String, Value>,
+    inputs: &Inputs,
+) {
+    effective
+        .provider_errors
+        .clone_from(&inputs.provider_errors);
+    observations.retain(|name, _| inputs.config.rule_providers.contains_key(name));
+    for name in inputs.refreshed_providers.keys() {
+        let observation = observations
+            .entry(name.clone())
+            .or_insert_with(|| json!({}));
+        observation["status"] = json!("ok");
+        observation["last_error"] = Value::Null;
+    }
+    for name in inputs.provider_errors.keys() {
+        let observation = observations
+            .entry(name.clone())
+            .or_insert_with(|| json!({}));
+        observation["status"] = json!("stale");
+        observation["last_error"] =
+            json!("provider download failed; validated previous content retained");
+    }
+}

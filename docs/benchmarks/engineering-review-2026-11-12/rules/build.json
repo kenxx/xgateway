@@ -1,0 +1,100 @@
+{
+  "binaries": {
+    "metered": {
+      "baseline": {
+        "command": [
+          "/workspace/.xgateway-cargo/bin/cargo",
+          "rustc",
+          "-p",
+          "xgateway",
+          "--example",
+          "engineering-rules",
+          "--release",
+          "--locked",
+          "--message-format=json",
+          "--",
+          "--check-cfg",
+          "cfg(engineering_allocation_counts)",
+          "--cfg",
+          "engineering_allocation_counts"
+        ],
+        "path": "/workspace/xgateway/target/engineering-rules-20261112/bench-baseline-metered",
+        "sha256": "42067da77eca241800be18b8fa1a2c8d874c839919b4c85d20f0edc99d6e9225",
+        "source_commit": "0d70bbc261675462d0a78ac223d8592467d92320"
+      },
+      "candidate": {
+        "command": [
+          "/workspace/.xgateway-cargo/bin/cargo",
+          "rustc",
+          "-p",
+          "xgateway",
+          "--example",
+          "engineering-rules",
+          "--release",
+          "--locked",
+          "--message-format=json",
+          "--",
+          "--check-cfg",
+          "cfg(engineering_allocation_counts)",
+          "--cfg",
+          "engineering_allocation_counts"
+        ],
+        "path": "/workspace/xgateway/target/engineering-rules-20261112/bench-candidate-metered",
+        "sha256": "f76aaf80d6dcc52b1aee7c6046336583be0fcde187206d0568df88414a082f9d",
+        "source_commit": "883db67b3e7a4812c36e150c3f644101b4224a47"
+      }
+    },
+    "plain": {
+      "baseline": {
+        "command": [
+          "/workspace/.xgateway-cargo/bin/cargo",
+          "rustc",
+          "-p",
+          "xgateway",
+          "--example",
+          "engineering-rules",
+          "--release",
+          "--locked",
+          "--message-format=json",
+          "--",
+          "--check-cfg",
+          "cfg(engineering_allocation_counts)"
+        ],
+        "path": "/workspace/xgateway/target/engineering-rules-20261112/bench-baseline-plain",
+        "sha256": "e8b554c550755fb14b7a2324a4539b14bd119b0b11e09f0eafc6cffc16f911d7",
+        "source_commit": "0d70bbc261675462d0a78ac223d8592467d92320"
+      },
+      "candidate": {
+        "command": [
+          "/workspace/.xgateway-cargo/bin/cargo",
+          "rustc",
+          "-p",
+          "xgateway",
+          "--example",
+          "engineering-rules",
+          "--release",
+          "--locked",
+          "--message-format=json",
+          "--",
+          "--check-cfg",
+          "cfg(engineering_allocation_counts)"
+        ],
+        "path": "/workspace/xgateway/target/engineering-rules-20261112/bench-candidate-plain",
+        "sha256": "6c3229fa6151faae7fe658526dc0f7e3625b12e10f602f4310f954a41f0a0c71",
+        "source_commit": "883db67b3e7a4812c36e150c3f644101b4224a47"
+      }
+    }
+  },
+  "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+  "profile": {
+    "codegen_units": 16,
+    "lto": false,
+    "release": true,
+    "rustflags": null
+  },
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1",
+  "target_dirs": {
+    "baseline": "/workspace/xgateway/target/engineering-bench-variants/0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate": "/workspace/xgateway/target/engineering-bench-variants/883db67b3e7a4812c36e150c3f644101b4224a47"
+  }
+}

@@ -7,14 +7,24 @@ use xgateway_common::FlowKey;
 /// Hash batch cursors are bucket positions, not the last key. Concurrent LRU
 /// eviction cannot restart a scan at its first key and stall the control plane.
 #[derive(Default)]
-pub(super) struct BatchCursor<V> {
+pub(super) struct BatchCursor<V, K = FlowKey> {
     cursor: u64,
     started: bool,
     done: bool,
-    rows: std::collections::VecDeque<(FlowKey, V)>,
+    rows: std::collections::VecDeque<(K, V)>,
 }
-impl<V: aya::Pod + Default> BatchCursor<V> {
-    fn next(&mut self, map: &MapData) -> Option<Result<(FlowKey, V)>> {
+impl<V: aya::Pod + Default, K: aya::Pod + Default> BatchCursor<V, K> {
+    pub fn complete(&self) -> bool {
+        self.done && self.rows.is_empty()
+    }
+
+    /// One bounded step of a sweep; unlike periodic maintenance, a caller
+    /// observing completion must not silently start a second sweep.
+    pub fn read(&mut self, map: &MapData, budget: usize) -> Result<Vec<(K, V)>> {
+        std::iter::from_fn(|| self.next(map)).take(budget).collect()
+    }
+
+    fn next(&mut self, map: &MapData) -> Option<Result<(K, V)>> {
         if let Some(row) = self.rows.pop_front() {
             return Some(Ok(row));
         }
@@ -32,7 +42,7 @@ impl<V: aya::Pod + Default> BatchCursor<V> {
             elem_flags: u64,
             flags: u64,
         }
-        let mut keys = vec![FlowKey::default(); 256];
+        let mut keys = vec![K::default(); 256];
         let mut values = vec![V::default(); 256];
         loop {
             let mut output = 0u64;
@@ -61,7 +71,7 @@ impl<V: aya::Pod + Default> BatchCursor<V> {
             let error = std::io::Error::last_os_error();
             if result != 0 && error.raw_os_error() == Some(libc::ENOSPC) && keys.len() < 262_144 {
                 // A bucket must fit in one batch; grow for a pathological collision.
-                keys.resize(keys.len() * 2, FlowKey::default());
+                keys.resize(keys.len() * 2, K::default());
                 values.resize(keys.len(), V::default());
                 continue;
             }
@@ -105,17 +115,15 @@ impl<V: aya::Pod + Default> Iterator for MapBatches<'_, V> {
     }
 }
 
-pub(super) fn scan_budget<V: aya::Pod + Default>(
+pub(super) fn scan_budget<V: aya::Pod + Default, K: aya::Pod + Default>(
     map: &MapData,
-    cursor: &mut BatchCursor<V>,
+    cursor: &mut BatchCursor<V, K>,
     budget: usize,
-) -> Result<Vec<(FlowKey, V)>> {
-    if cursor.done && cursor.rows.is_empty() {
+) -> Result<Vec<(K, V)>> {
+    if cursor.complete() {
         *cursor = BatchCursor::default();
     }
-    std::iter::from_fn(|| cursor.next(map))
-        .take(budget)
-        .collect()
+    cursor.read(map, budget)
 }
 
 /// Independent bucket scans accumulate generation identities, not full rows.

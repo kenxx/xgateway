@@ -16,6 +16,8 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import { useServiceMutation } from '../hooks/useServiceMutation';
+import { MutationStatus } from './ServiceUi';
 import { useCollection } from '../hooks/useQuery';
 import {
   canTerminate,
@@ -62,7 +64,8 @@ function stateTone(flow: Flow): 'success' | 'warning' | 'neutral' | 'info' {
 }
 
 export default function FlowsPage() {
-  const { connection, execute } = useGateway();
+  const { connection } = useGateway();
+  const mutation = useServiceMutation();
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [applied, setApplied] = useState<Filters>(emptyFilters);
   const query = useMemo<Query>(() => {
@@ -77,7 +80,7 @@ export default function FlowsPage() {
   const collection = useCollection<Flow>('/flows', query, { eventFamilies: ['flow', 'config'] });
   const [selected, setSelected] = useState<Flow | null>(null);
   const [pending, setPending] = useState<Flow | null>(null);
-  const [busy, setBusy] = useState(false);
+  const busy = mutation.busy;
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState('');
   const data = collection.data;
@@ -106,23 +109,16 @@ export default function FlowsPage() {
 
   async function terminate() {
     if (!pending || !isAdmin || !canTerminate(pending) || busy) return;
-    setBusy(true);
     setError(null);
     setNotice('');
-    try {
-      await execute({ method: 'DELETE', path: `/flows/${encodeURIComponent(pending.id)}` });
+    setPending(null);
+    await mutation.run({ method: 'DELETE', path: `/flows/${encodeURIComponent(pending.id)}` }, () => {
       setNotice(
         `代理会话 ${endpoint(pending, 'client')} → ${endpoint(pending, 'destination')} 的终止操作已完成。`,
       );
-      setPending(null);
       if (selected?.id === pending.id) setSelected(null);
-      await collection.refresh();
-    } catch (reason) {
-      setError(reason);
-      setPending(null);
-    } finally {
-      setBusy(false);
-    }
+      collection.refresh();
+    });
   }
 
   return (
@@ -287,6 +283,8 @@ export default function FlowsPage() {
           }}
         />
       )}
+      <MutationStatus mutation={mutation} showSuccess={false} />
+      {busy && <p role="status" className="text-xs text-slate-500">正在终止代理会话…</p>}
       {collection.error != null && (
         <ErrorState error={collection.error} onRetry={() => void collection.refresh()} />
       )}

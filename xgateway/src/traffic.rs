@@ -191,10 +191,13 @@ impl Store {
         buffer::validate(&batch)?;
         let guard = self.traffic_buffer.clone().lock_owned().await;
         let guard = self.flush_traffic_locked(guard).await?;
+        let committed = Arc::new(buffer::CommittedTraffic::capture(&batch)?);
         let reserve = buffer::reserve(std::slice::from_ref(&batch));
         self.with_traffic_writer(batch.at, reserve, move |connection| {
-            let _guard = guard;
-            persistence::record(connection, batch)
+            let mut guard = guard;
+            persistence::record(connection, batch)?;
+            guard.committed = Some(committed);
+            Ok(())
         })
         .await
     }

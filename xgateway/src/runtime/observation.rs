@@ -181,14 +181,28 @@ pub(super) fn archive_targets(snapshot: &Snapshot) -> BTreeMap<u16, String> {
 pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
     let commit = api.commit_gate.lock().await;
     let snapshot = api.selector.snapshot.load_full();
-    let (mut referenced, flows_complete) = api
-        .bpf
-        .lock()
-        .map_err(|_| anyhow!("BPF map lock poisoned"))?
-        .generation_references(snapshot.generation)?;
-    let (sessions, sessions_complete) = api.selector.sessions.generation_references();
-    referenced.extend(sessions);
-    let complete = flows_complete && sessions_complete;
+    let sync_archive = api.resources.should_sync_archive();
+    if !sync_archive
+        && !snapshot.registry.has_draining()
+        && snapshot.retired.is_empty()
+        && api.selector.staging.load().is_none()
+    {
+        let history = api
+            .selector
+            .history
+            .lock()
+            .map_err(|_| anyhow!("history lock poisoned"))?;
+        // Publication holds the same commit gate, so no old generation can be
+        // introduced between this check and the early return. Nothing is
+        // collected here: old kernel references still receive a complete sweep
+        // at the archive interval, and any retained/draining generation keeps
+        // the one-second collection cadence.
+        if history.len() == 1 && history.contains_key(&snapshot.generation) {
+            return Ok(());
+        }
+    }
+    let (references, complete) = lifecycle_references(&api.selector, &api.bpf).await?;
+    let referenced = references.generations;
     api.resources.note_reference_scan(complete);
     if !complete {
         return Ok(());
@@ -208,7 +222,7 @@ pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
         );
     }
     drop(commit);
-    if api.resources.should_sync_archive() {
+    if sync_archive {
         api.control
             .sync_archived_references(snapshot.generation, referenced, complete, api::now())
             .await?;

@@ -1,0 +1,478 @@
+{
+  "round-1-main/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2391260398",
+        "1554003879"
+      ]
+    ]
+  },
+  "round-1-main/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1693349044",
+        "2410051239"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1525615228",
+        "2316056590"
+      ]
+    ]
+  },
+  "round-1-main/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1528712397",
+        "2111112994"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1457562397",
+        "2030180051"
+      ]
+    ]
+  },
+  "round-1-main/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1570257394",
+        "1404964997"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1502080890",
+        "1349814612"
+      ]
+    ]
+  },
+  "round-1-candidate/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2434199262",
+        "1563032957"
+      ]
+    ]
+  },
+  "round-1-candidate/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1462588949",
+        "1423985946"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1398986977",
+        "1357275307"
+      ]
+    ]
+  },
+  "round-1-candidate/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2078327087",
+        "2434933400"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1965352051",
+        "2333535496"
+      ]
+    ]
+  },
+  "round-1-candidate/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1954061612",
+        "1791747536"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1874159308",
+        "1711604837"
+      ]
+    ]
+  },
+  "round-2-main/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2307910527",
+        "1411215677"
+      ]
+    ]
+  },
+  "round-2-main/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1458732577",
+        "1138228665"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1386567257",
+        "1088289597"
+      ]
+    ]
+  },
+  "round-2-main/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1827537866",
+        "2148959212"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1734680518",
+        "2064374792"
+      ]
+    ]
+  },
+  "round-2-main/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1281084952",
+        "1569436185"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1157939284",
+        "1507846871"
+      ]
+    ]
+  },
+  "round-2-candidate/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2375991409",
+        "1555651269"
+      ]
+    ]
+  },
+  "round-2-candidate/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1806991662",
+        "2360430910"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1640327378",
+        "2268101975"
+      ]
+    ]
+  },
+  "round-2-candidate/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1503539391",
+        "2206049875"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1433154159",
+        "2120744328"
+      ]
+    ]
+  },
+  "round-2-candidate/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1035559050",
+        "486285633"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "992078522",
+        "457439565"
+      ]
+    ]
+  },
+  "round-3-main/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2227391783",
+        "1590563557"
+      ]
+    ]
+  },
+  "round-3-main/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1890592459",
+        "2302316281"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1780766427",
+        "2204958527"
+      ]
+    ]
+  },
+  "round-3-main/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1714814066",
+        "2085236601"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1610193342",
+        "1999264039"
+      ]
+    ]
+  },
+  "round-3-main/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1897051396",
+        "1566607609"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1709798028",
+        "1499856926"
+      ]
+    ]
+  },
+  "round-3-candidate/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "2360520978",
+        "1613608558"
+      ]
+    ]
+  },
+  "round-3-candidate/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1744137071",
+        "2386300089"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1617692155",
+        "2292550229"
+      ]
+    ]
+  },
+  "round-3-candidate/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1467190405",
+        "1363711283"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1387866789",
+        "1309281827"
+      ]
+    ]
+  },
+  "round-3-candidate/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "1881481130",
+        "1883725126"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "1779731786",
+        "1802405289"
+      ]
+    ]
+  },
+  "steady-main/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "187247",
+        "155500724"
+      ]
+    ]
+  },
+  "steady-main/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "191023",
+        "155751494"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "571",
+        "150208848"
+      ]
+    ]
+  },
+  "steady-candidate/direct": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "195332",
+        "155501580"
+      ]
+    ]
+  },
+  "steady-candidate/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "195970",
+        "155752293"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "570",
+        "150208848"
+      ]
+    ]
+  }
+}

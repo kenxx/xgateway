@@ -1,0 +1,230 @@
+{
+  "round-1-main/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987241",
+        "9027735"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6224957",
+        "6279523"
+      ]
+    ]
+  },
+  "round-1-main/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8986997",
+        "9027635"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6251073",
+        "6279527"
+      ]
+    ]
+  },
+  "round-1-main/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987359",
+        "7116635"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6226815",
+        "4949991"
+      ]
+    ]
+  },
+  "round-1-candidate/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987468",
+        "8474594"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6070720",
+        "5894694"
+      ]
+    ]
+  },
+  "round-1-candidate/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987007",
+        "9072066"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6251007",
+        "6310434"
+      ]
+    ]
+  },
+  "round-1-candidate/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8986321",
+        "8882326"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6250493",
+        "6178406"
+      ]
+    ]
+  },
+  "round-2-main/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987094",
+        "9070131"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6251066",
+        "6309087"
+      ]
+    ]
+  },
+  "round-2-main/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987621",
+        "8671231"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6251325",
+        "6031519"
+      ]
+    ]
+  },
+  "round-2-main/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987557",
+        "8661345"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6114301",
+        "6024681"
+      ]
+    ]
+  },
+  "round-2-candidate/aes128": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987095",
+        "9064114"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6240123",
+        "6304866"
+      ]
+    ]
+  },
+  "round-2-candidate/aes256": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987179",
+        "9017198"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6242431",
+        "6272230"
+      ]
+    ]
+  },
+  "round-2-candidate/chacha20": {
+    "quick_check": "ok",
+    "traffic_totals": [
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "",
+        "",
+        "8987243",
+        "9064021"
+      ],
+      [
+        "cip_9cb0c3cf1fdae3880b0e40dc847b04295b7fdf19430fcb4802cfe3ac0ae8d93a",
+        "node",
+        "",
+        "6251135",
+        "6304801"
+      ]
+    ]
+  }
+}

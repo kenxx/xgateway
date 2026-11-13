@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use std::time::Duration;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -110,6 +110,8 @@ fn parse_uncached(spec: &ProviderConfig, bytes: &[u8]) -> Result<RuleSet> {
         other => bail!("unsupported provider {other}"),
     }
 }
+/// Publication cache and per-provider refresh clocks. Input loading belongs to
+/// the frozen candidate pipeline; this object never owns a downloader.
 pub struct ProviderManager {
     cache: PathBuf,
     last: BTreeMap<String, Instant>,
@@ -148,66 +150,35 @@ impl ProviderManager {
         tokio::task::spawn_blocking(move || std::fs::File::open(directory)?.sync_all()).await??;
         Ok(())
     }
-    /// Called only after runtime publication. Preparation never replaces the
-    /// effective cache, including when two immutable candidates coexist.
+    /// Only successful fetches advance a provider's refresh clock. Publishing a
+    /// different provider or a local configuration cannot postpone its deadline.
+    /// On startup, restored cache entries start a fresh scheduling interval.
     pub async fn publish_frozen(
         &mut self,
         specs: &BTreeMap<String, ProviderConfig>,
         bytes: &BTreeMap<String, Arc<Vec<u8>>>,
+        refreshed: &BTreeMap<String, Instant>,
     ) -> Result<()> {
+        self.last
+            .retain(|name, _| specs.get(name).is_some_and(|spec| spec.url.is_some()));
+        self.failures
+            .retain(|name, _| specs.get(name).is_some_and(|spec| spec.url.is_some()));
         for (name, spec) in specs {
-            if spec.url.is_some() {
+            if spec.url.is_some() && (refreshed.contains_key(name) || !self.last.contains_key(name))
+            {
                 self.save(name, bytes.get(name).context("prepared provider missing")?)
                     .await?;
-            }
-            self.last.insert(name.clone(), Instant::now());
-            self.failures.remove(name);
-        }
-        Ok(())
-    }
-    pub fn inherit_schedule(
-        &mut self,
-        previous: &Self,
-        before: &BTreeMap<String, ProviderConfig>,
-        after: &BTreeMap<String, ProviderConfig>,
-    ) {
-        for (name, spec) in after {
-            if before.get(name).is_some_and(|old| {
-                old.provider_type == spec.provider_type
-                    && old.behavior == spec.behavior
-                    && old.url == spec.url
-                    && old.path == spec.path
-                    && old.via == spec.via
-            }) {
-                if let Some(time) = previous.last.get(name) {
-                    self.last.insert(name.clone(), *time);
-                }
-                if let Some(failure) = previous.failures.get(name) {
-                    self.failures.insert(name.clone(), *failure);
+                let fetched_at = refreshed.get(name).copied().unwrap_or_else(Instant::now);
+                self.last
+                    .entry(name.clone())
+                    .and_modify(|last| *last = (*last).max(fetched_at))
+                    .or_insert(fetched_at);
+                if refreshed.contains_key(name) {
+                    self.failures.remove(name);
                 }
             }
         }
-    }
-    pub async fn publish_selected(
-        &mut self,
-        specs: &BTreeMap<String, ProviderConfig>,
-        bytes: &BTreeMap<String, Arc<Vec<u8>>>,
-        checked: &std::collections::BTreeSet<String>,
-    ) -> Result<()> {
-        for (name, spec) in specs {
-            if spec.url.is_some() {
-                self.save(name, bytes.get(name).context("prepared provider missing")?)
-                    .await?;
-            }
-        }
-        self.mark_checked(checked);
         Ok(())
-    }
-    pub fn mark_checked(&mut self, names: &std::collections::BTreeSet<String>) {
-        for name in names {
-            self.last.insert(name.clone(), Instant::now());
-            self.failures.remove(name);
-        }
     }
     pub fn record_failure(
         &mut self,
@@ -241,10 +212,8 @@ impl ProviderManager {
         }
         delay
     }
-    pub fn due_names(
-        &self,
-        specs: &BTreeMap<String, ProviderConfig>,
-    ) -> std::collections::BTreeSet<String> {
+    pub fn due_names(&self, specs: &BTreeMap<String, ProviderConfig>) -> BTreeSet<String> {
+        let now = Instant::now();
         specs
             .iter()
             .filter(|(name, spec)| {
@@ -252,11 +221,11 @@ impl ProviderManager {
                     && self
                         .last
                         .get(*name)
-                        .is_none_or(|time| time.elapsed() >= spec.interval)
+                        .is_none_or(|time| now.saturating_duration_since(*time) >= spec.interval)
                     && self
                         .failures
                         .get(*name)
-                        .is_none_or(|(_, next)| Instant::now() >= *next)
+                        .is_none_or(|(_, next)| now >= *next)
             })
             .map(|(name, _)| name.clone())
             .collect()
@@ -371,24 +340,47 @@ mod tests {
         different.behavior = Some("ipcidr".into());
         assert!(parse_provider(&different, b"cache-sharing.example").is_err());
     }
-    #[test]
-    fn due_selection_and_retry_state_survive_other_provider_updates() {
+    #[tokio::test]
+    async fn due_selection_and_retry_state_survive_other_provider_updates() {
         let temp = tempfile::tempdir().unwrap();
         let specs = BTreeMap::from([("a".into(), spec(None)), ("b".into(), spec(None))]);
-        let mut old = ProviderManager::new(temp.path());
-        old.mark_checked(&BTreeSet::from(["a".into()]));
-        assert_eq!(old.due_names(&specs), BTreeSet::from(["b".into()]));
+        let bytes = BTreeMap::from([
+            ("a".into(), Arc::new(b"a.example".to_vec())),
+            ("b".into(), Arc::new(b"b.example".to_vec())),
+        ]);
+        let mut manager = ProviderManager::new(temp.path());
+        manager
+            .publish_frozen(&specs, &bytes, &BTreeMap::new())
+            .await
+            .unwrap();
+        manager
+            .last
+            .insert("b".into(), Instant::now() - Duration::from_secs(2));
+        assert_eq!(manager.due_names(&specs), BTreeSet::from(["b".into()]));
         let maximum = Duration::from_secs(1800);
         assert_eq!(
-            old.record_failure(&BTreeSet::from(["b".into()]), maximum, true),
+            manager.record_failure(&BTreeSet::from(["b".into()]), maximum, true),
             maximum
         );
-        assert!(old.due_names(&specs).is_empty());
-        let mut new = ProviderManager::new(temp.path());
-        new.inherit_schedule(&old, &specs, &specs);
-        new.mark_checked(&BTreeSet::from(["a".into()]));
-        assert!(new.due_names(&specs).is_empty());
-        assert!(new.failures.contains_key("b"));
+        manager
+            .publish_frozen(
+                &specs,
+                &bytes,
+                &BTreeMap::from([("a".into(), Instant::now())]),
+            )
+            .await
+            .unwrap();
+        assert!(manager.due_names(&specs).is_empty());
+        assert!(manager.failures.contains_key("b"));
+        manager
+            .publish_frozen(
+                &specs,
+                &bytes,
+                &BTreeMap::from([("b".into(), Instant::now())]),
+            )
+            .await
+            .unwrap();
+        assert!(!manager.failures.contains_key("b"));
     }
     #[tokio::test]
     async fn preparation_uses_published_cache_when_network_fails_without_writing_it() {
@@ -403,7 +395,7 @@ mod tests {
         let cache = manager.cache_path("domains").unwrap();
         assert!(!cache.exists(), "preparation must not publish a cache");
         manager
-            .publish_frozen(&specs, &first.provider_bytes)
+            .publish_frozen(&specs, &first.provider_bytes, &first.refreshed_providers)
             .await
             .unwrap();
         *download.0.lock().unwrap() = None;
@@ -443,7 +435,11 @@ mod tests {
         let original = prepare(&path, download.clone()).await;
         let mut manager = ProviderManager::new(temp.path());
         manager
-            .publish_frozen(&specs, &original.provider_bytes)
+            .publish_frozen(
+                &specs,
+                &original.provider_bytes,
+                &original.refreshed_providers,
+            )
             .await
             .unwrap();
         let cache = manager.cache_path("domains").unwrap();
@@ -463,5 +459,73 @@ mod tests {
         assert_eq!(original.providers, fallback.providers);
         assert_eq!(std::fs::read(cache).unwrap(), cached);
         assert_eq!(*original.provider_bytes["domains"], cached);
+    }
+    #[tokio::test]
+    async fn refresh_clocks_and_cache_writes_are_per_provider() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut manager = ProviderManager::new(temp.path());
+        let spec = |seconds| ProviderConfig {
+            provider_type: "clash".into(),
+            behavior: Some("domain".into()),
+            path: None,
+            url: Some("https://example.invalid/list".into()),
+            interval: Duration::from_secs(seconds),
+            via: "DIRECT".into(),
+        };
+        let specs = BTreeMap::from([("fast".into(), spec(300)), ("slow".into(), spec(86400))]);
+        let bytes = BTreeMap::from([
+            ("fast".into(), Arc::new(b"fast.example\n".to_vec())),
+            ("slow".into(), Arc::new(b"slow.example\n".to_vec())),
+        ]);
+        manager
+            .publish_frozen(&specs, &bytes, &BTreeMap::new())
+            .await
+            .unwrap();
+        let now = Instant::now();
+        manager
+            .last
+            .insert("fast".into(), now - Duration::from_secs(301));
+        manager
+            .last
+            .insert("slow".into(), now - Duration::from_secs(86399));
+        assert_eq!(manager.due_names(&specs), BTreeSet::from(["fast".into()]));
+        let slow_clock = manager.last["slow"];
+        let slow_metadata = std::fs::metadata(manager.cache_path("slow").unwrap())
+            .unwrap()
+            .modified()
+            .unwrap();
+        manager
+            .publish_frozen(&specs, &bytes, &BTreeMap::from([("fast".into(), now)]))
+            .await
+            .unwrap();
+        assert_eq!(
+            manager.last["fast"], now,
+            "publication must keep the fetch timestamp"
+        );
+        assert_eq!(manager.last["slow"], slow_clock);
+        manager
+            .publish_frozen(
+                &specs,
+                &bytes,
+                &BTreeMap::from([("fast".into(), now - Duration::from_secs(120))]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            manager.last["fast"], now,
+            "an older no-op candidate cannot rewind a later successful refresh"
+        );
+        assert_eq!(
+            std::fs::metadata(manager.cache_path("slow").unwrap())
+                .unwrap()
+                .modified()
+                .unwrap(),
+            slow_metadata
+        );
+        manager
+            .last
+            .insert("slow".into(), now - Duration::from_secs(86401));
+        assert_eq!(manager.due_names(&specs), BTreeSet::from(["slow".into()]));
+        assert!(manager.cache_path("../../escape").is_err());
     }
 }

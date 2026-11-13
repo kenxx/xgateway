@@ -1,0 +1,7 @@
+{"resource_windows": 48, "business_samples": 24, "echo_trials": 0, "database_checks": 12, "identical_image_kernel_peer_harness": true, "identical_cpu_memory_limits_affinity_offloads": true, "identical_workload_parameters": true, "echo_validation": "not_run", "all_echo_requests_succeeded": null, "echo_successes": 0, "echo_failures": 0, "echo_skipped": 0, "echo_setup_error_trials": 0}
+aes128/udp-down-64 Mbps 10.01 -> 9.68 CPU/Gbps delta % -3.17
+aes128/udp-up-64 Mbps 9.9 -> 9.75 CPU/Gbps delta % 9.97
+aes256/udp-down-64 Mbps 9.75 -> 10.0 CPU/Gbps delta % -13.73
+aes256/udp-up-64 Mbps 9.89 -> 9.91 CPU/Gbps delta % -1.66
+chacha20/udp-down-64 Mbps 8.71 -> 9.92 CPU/Gbps delta % -30.23
+chacha20/udp-up-64 Mbps 9.72 -> 9.89 CPU/Gbps delta % 2.87

@@ -1,7 +1,7 @@
 //! Shared command adaptation for HTTP and automatic management clients.
 use super::{ApiResult, persistence::ApiError};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandRoute {
@@ -68,8 +68,7 @@ pub enum ControlCommand {
         expected_generation: u32,
     },
     UpdateProviders {
-        name: Option<String>,
-        names: Option<std::collections::BTreeSet<String>>,
+        names: Option<BTreeSet<String>>,
         expected_generation: u32,
     },
     Mutation(CommandRoute),
@@ -99,8 +98,7 @@ impl ControlCommand {
                     .expect("validated generation") as u32,
             },
             CommandRoute::UpdateProviders(name) => Self::UpdateProviders {
-                name,
-                names: None,
+                names: name.map(|name| BTreeSet::from([name])),
                 expected_generation: body["expected_generation"]
                     .as_u64()
                     .expect("validated generation") as u32,
@@ -133,13 +131,17 @@ mod tests {
             )
             .unwrap();
             assert_eq!(command.operation_type(), "rule_provider.update");
-            assert!(matches!(
-                command,
+            match command {
                 ControlCommand::UpdateProviders {
+                    names,
                     expected_generation: 7,
-                    ..
-                }
-            ));
+                } => assert_eq!(
+                    names,
+                    (path == "/rule-providers/remote/update")
+                        .then(|| BTreeSet::from(["remote".into()])),
+                ),
+                _ => panic!("expected a provider update command"),
+            }
             assert_eq!(
                 ControlCommand::parse(
                     "POST",

@@ -1,0 +1,337 @@
+//! Real API SSE + file-backed ControlStore benchmark. The unused Backend is a
+//! stub; no event, persistence, pagination, or stream implementation is copied.
+use anyhow::{Context, Result, ensure};
+use arc_swap::ArcSwap;
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use futures::future::BoxFuture;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, watch};
+use tower::ServiceExt;
+use xgateway::{
+    api::{
+        ApiResult, Backend, Command,
+        auth::{TokenSet, TokenSnapshot},
+        persistence::{ApiError, ControlStore, NewIntent},
+        server::{App, router},
+        snapshots::SnapshotCache,
+        views::ReadView,
+    },
+    config::ApiRole,
+    store::Store,
+};
+
+struct UnusedBackend;
+impl Backend for UnusedBackend {
+    fn read_view(
+        &self,
+        _: String,
+        _: BTreeMap<String, String>,
+    ) -> BoxFuture<'_, ApiResult<ReadView>> {
+        Box::pin(async {
+            Err(ApiError::new(
+                "unexpected_backend",
+                "SSE must read its ControlStore",
+                500,
+            ))
+        })
+    }
+    fn execute(&self, _: Command) -> BoxFuture<'_, ApiResult<Value>> {
+        Box::pin(async {
+            Err(ApiError::new(
+                "unexpected_backend",
+                "no commands in this workload",
+                500,
+            ))
+        })
+    }
+    fn resolve_preview(
+        &self,
+        _: String,
+        _: u32,
+        _: u64,
+    ) -> BoxFuture<'_, ApiResult<xgateway::dns::DnsPreviewAnswer>> {
+        Box::pin(async {
+            Err(ApiError::new(
+                "unexpected_backend",
+                "no DNS in this workload",
+                500,
+            ))
+        })
+    }
+    fn metrics(&self) -> BoxFuture<'_, ApiResult<String>> {
+        Box::pin(async {
+            Err(ApiError::new(
+                "unexpected_backend",
+                "no metrics in this workload",
+                500,
+            ))
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Frame {
+    subscriber: usize,
+    event: String,
+    id: Option<String>,
+    data: Value,
+}
+
+async fn drain(
+    mut body: Body,
+    subscriber: usize,
+    sender: mpsc::UnboundedSender<Frame>,
+    mut stop: watch::Receiver<bool>,
+) -> Result<()> {
+    let mut buffered = String::new();
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return Ok(()),
+            frame = body.frame() => {
+                let frame = frame.context("SSE ended unexpectedly")??;
+                let Ok(bytes) = frame.into_data() else { continue };
+                buffered.push_str(std::str::from_utf8(&bytes)?);
+                while let Some(end) = buffered.find("\n\n") {
+                    let text: String = buffered.drain(..end + 2).collect();
+                    let mut event = String::new();
+                    let mut id = None;
+                    let mut data = Vec::new();
+                    for line in text.lines() {
+                        let Some((field, value)) = line.split_once(':') else { continue };
+                        let value = value.strip_prefix(' ').unwrap_or(value);
+                        match field {
+                            "event" => event = value.to_owned(),
+                            "id" => id = Some(value.to_owned()),
+                            "data" => data.push(value),
+                            _ => {},
+                        }
+                    }
+                    if data.is_empty() { continue; }
+                    let data = serde_json::from_str(&data.join("\n"))?;
+                    sender.send(Frame { subscriber, event, id, data })?;
+                }
+            }
+        }
+    }
+}
+
+fn cpu_ns() -> u64 {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+    ((usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) as u64 * 1_000_000
+        + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) as u64)
+        * 1000
+}
+fn rss_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("VmRSS:")
+                .map(|tail| tail.split_whitespace().next().unwrap().parse().unwrap())
+        })
+        .unwrap()
+}
+async fn change(control: &ControlStore, event: bool) -> Result<()> {
+    control
+        .append_change(
+            NewIntent {
+                domain: "host:bench".into(),
+                kind: "host".into(),
+                action: "host.drift".into(),
+                operation_id: None,
+                expected_generation: 1,
+                target_generation: None,
+                advance_revision: false,
+                actor: "system:bench".into(),
+                credential_revision: None,
+                request_id: None,
+                target: Value::Null,
+                before: Value::Null,
+                after: json!({"in_sync":false}),
+                event_type: event.then(|| "host.drift".into()),
+                now: chrono::Utc::now().timestamp(),
+            },
+            "applied",
+            None,
+        )
+        .await?;
+    Ok(())
+}
+async fn next_frame(receiver: &mut mpsc::UnboundedReceiver<Frame>) -> Result<Frame> {
+    tokio::time::timeout(Duration::from_secs(10), receiver.recv())
+        .await?
+        .context("all SSE drains stopped")
+}
+
+async fn run(subscribers: usize, seconds: u64, directory: PathBuf) -> Result<Value> {
+    ensure!(
+        (1..=128).contains(&subscribers) && seconds > 0,
+        "invalid workload"
+    );
+    std::fs::create_dir_all(&directory)?;
+    let database = directory.join("sse.db");
+    ensure!(!database.exists(), "each trial requires a fresh database");
+    let control = ControlStore::open(Store::open(&database).await?).await?;
+    const SEED_CHANGES: usize = 256;
+    for _ in 0..SEED_CHANGES {
+        change(&control, false).await?;
+    }
+    let metadata = control.metadata().await?;
+    let ready_id = format!("{}:{}", metadata.event_epoch, metadata.published_frontier);
+    let probe_id = format!(
+        "{}:{}",
+        metadata.event_epoch,
+        metadata.published_frontier + 1
+    );
+    let secrets = (0..subscribers.div_ceil(4))
+        .map(|n| format!("engineering-sse-reader-{n:04}-0123456789abcdef"))
+        .collect::<Vec<_>>();
+    let snapshots = secrets
+        .iter()
+        .enumerate()
+        .map(|(n, secret)| {
+            TokenSnapshot::from_frozen(
+                format!("reader-{n}"),
+                ApiRole::Read,
+                PathBuf::from(format!("/unused-reader-{n}")),
+                secret.as_bytes().to_vec(),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let app = App::new(
+        Arc::new(UnusedBackend),
+        control.clone(),
+        Arc::new(ArcSwap::from_pointee(TokenSet::from_snapshots(&snapshots)?)),
+        SnapshotCache::new("bench"),
+    );
+    let router = router(app, false);
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop, stopping) = watch::channel(false);
+    let mut drains = Vec::new();
+    for subscriber in 0..subscribers {
+        let request = Request::builder()
+            .uri("/api/v1/events?types=host")
+            .header(
+                "authorization",
+                format!("Bearer {}", secrets[subscriber / 4]),
+            )
+            .body(Body::empty())?;
+        let response = router.clone().oneshot(request).await?;
+        ensure!(
+            response.status() == StatusCode::OK,
+            "SSE admission failed: {}",
+            response.status()
+        );
+        drains.push(tokio::spawn(drain(
+            response.into_body(),
+            subscriber,
+            sender.clone(),
+            stopping.clone(),
+        )));
+    }
+    drop(sender);
+    let mut ready = vec![false; subscribers];
+    for _ in 0..subscribers {
+        let frame = next_frame(&mut receiver).await?;
+        ensure!(
+            frame.event == "stream.ready" && frame.id.as_deref() == Some(&ready_id),
+            "invalid readiness: {frame:?}"
+        );
+        ensure!(!ready[frame.subscriber], "duplicate readiness");
+        ready[frame.subscriber] = true;
+    }
+    // Exclude registration, replay pins, startup of blocking workers and all
+    // correctness probes. Every stream remains actively polled during idle.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let rss_before_kib = rss_kib();
+    let cpu_before = cpu_ns();
+    let started = Instant::now();
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    let wall_ns = started.elapsed().as_nanos();
+    let cpu_ns = cpu_ns() - cpu_before;
+    let rss_after_kib = rss_kib();
+    let mut idle_frames = 0;
+    while let Ok(frame) = receiver.try_recv() {
+        ensure!(
+            frame.event == "heartbeat",
+            "unexpected idle frame: {frame:?}"
+        );
+        idle_frames += 1;
+    }
+
+    // Probe live delivery after timing. Preserve the baseline's known malformed
+    // business cursor as an explicit result instead of hiding/discarding it.
+    change(&control, true).await?;
+    let mut received = vec![false; subscribers];
+    let mut checkpointed = vec![false; subscribers];
+    let mut business_cursor_valid = true;
+    let mut first_business_cursor = None;
+    while received.iter().any(|v| !v) || checkpointed.iter().any(|v| !v) {
+        let frame = next_frame(&mut receiver).await?;
+        match frame.event.as_str() {
+            "host.drift" => {
+                ensure!(!received[frame.subscriber], "duplicate business event");
+                ensure!(
+                    frame.data["change_id"] == (metadata.published_frontier + 1).to_string(),
+                    "incorrect event payload"
+                );
+                business_cursor_valid &= frame.id.as_deref() == Some(&probe_id);
+                first_business_cursor.get_or_insert(frame.id.clone());
+                received[frame.subscriber] = true;
+            }
+            "stream.checkpoint" => {
+                ensure!(
+                    frame.id.as_deref() == Some(&probe_id),
+                    "invalid checkpoint: {frame:?}"
+                );
+                checkpointed[frame.subscriber] = true;
+            }
+            "heartbeat" => {}
+            _ => anyhow::bail!("unexpected probe frame: {frame:?}"),
+        }
+    }
+    stop.send(true)?;
+    for drain in drains {
+        drain.await??;
+    }
+    let check = rusqlite::Connection::open_with_flags(
+        &database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let integrity: String = check.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    ensure!(integrity == "ok", "SQLite integrity failed: {integrity}");
+    Ok(
+        json!({"subscribers":subscribers,"seconds":seconds,"seed_changes":SEED_CHANGES,
+        "cpu_ns":cpu_ns,"wall_ns":wall_ns,"rss_before_kib":rss_before_kib,"rss_after_kib":rss_after_kib,
+        "idle_frames":idle_frames,"correctness":{"sqlite_integrity":integrity,"ready":subscribers,"business_events":subscribers,
+            "checkpoints":subscribers,"business_cursor_valid":business_cursor_valid,
+            "first_business_cursor":first_business_cursor,"expected_business_cursor":probe_id}}),
+    )
+}
+
+fn main() -> Result<()> {
+    let mut arguments = std::env::args().skip(1);
+    let subscribers = arguments.next().context("subscribers")?.parse()?;
+    let seconds = arguments.next().context("seconds")?.parse()?;
+    let directory = arguments.next().context("database directory")?.into();
+    ensure!(arguments.next().is_none(), "unexpected argument");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    println!(
+        "{}",
+        runtime.block_on(run(subscribers, seconds, directory))?
+    );
+    Ok(())
+}

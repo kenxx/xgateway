@@ -242,6 +242,7 @@ fn source_observation_distinguishes_changed_bytes_and_unreadable_dependencies() 
         providers: Arc::new(BTreeMap::new()),
         provider_bytes: BTreeMap::new(),
         provider_errors: BTreeMap::new(),
+        refreshed_providers: BTreeMap::new(),
         checked_providers: Default::default(),
         verify_root: true,
         digest: "opaque".into(),

@@ -263,7 +263,9 @@ impl ReadView {
                         let ring = crate::group::make_ring(group.kind.members());
                         let start = ring.partition_point(|(token, _)| *token < hash) % ring.len();
                         let member = (0..ring.len())
-                            .map(|offset| &ring[(start + offset) % ring.len()].1)
+                            .map(|offset| {
+                                &group.kind.members()[ring[(start + offset) % ring.len()].1]
+                            })
                             .find(|member| available.contains(member))
                             .expect("nonempty available ring");
                         self.resolve_preview(member, input, trace, seen, cache)

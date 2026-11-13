@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Badge, Button, Card, ErrorState, PageHeader } from '../components';
 import { formatBytes } from '../api/format';
-import type { Traffic, TrafficPoint, System, Query } from '../api/types';
+import type { Query, Traffic, TrafficPoint, System } from '../api/types';
 import { useQuery } from '../hooks/useQuery';
 
 const ranges = [
@@ -96,7 +96,7 @@ export default function TrafficPage() {
       }}>
         <div className="mr-2 flex">{ranges.map((value, index) =>
           <Button key={value.label} variant={range === index ? 'primary' : 'secondary'}
-            onClick={() => setRange(index)}>{value.label}</Button>)}</div>
+            onClick={() => { if (range === index) data.refresh(); else setRange(index); }}>{value.label}</Button>)}</div>
         <select aria-label="LAN" className={inputClass} value={lan}
           onChange={(event) => { setLan(event.target.value); setClient(''); }}>
           <option value="">全部 LAN</option>{(system.data?.interfaces.lans ?? []).map((value) =>

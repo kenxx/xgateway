@@ -99,7 +99,11 @@ fn captured_preview(manager: &GroupManager, now: Instant) -> crate::api::views::
         crate::config::Config::parse(include_str!("../../../config.example.yaml")).unwrap();
     {
         let inner = manager.inner.lock().unwrap();
-        config.groups = inner.groups.values().cloned().collect();
+        config.groups = inner
+            .groups
+            .values()
+            .map(|group| group.as_ref().clone())
+            .collect();
         config.nodes = inner
             .nodes
             .values()
@@ -1708,4 +1712,36 @@ fn active_and_passive_failures_keep_safe_causes_and_existing_threshold() {
     assert_eq!(down.last_error, first.last_error);
     manager.passive_success("a");
     assert!(manager.health("a").unwrap().last_error.is_none());
+}
+
+#[test]
+fn compiled_groups_share_definitions_and_allocate_rings_only_for_hashing() {
+    let members = ["a", "b", "c"];
+    let manager = GroupManager::new(
+        &[
+            select("select", &members, "a"),
+            automatic("auto", &members),
+            fallback("fallback", &members),
+            lb("rr", &members, LbStrategy::RoundRobin),
+            lb("hash", &members, LbStrategy::ConsistentHashing),
+        ],
+        &nodes(),
+    )
+    .unwrap();
+    let diagnostic = manager.diagnostic_clone();
+    {
+        let live = manager.inner.lock().unwrap();
+        let preview = diagnostic.inner.lock().unwrap();
+        for name in ["select", "auto", "fallback", "rr", "hash"] {
+            assert!(Arc::ptr_eq(&live.groups[name], &preview.groups[name]));
+            assert_eq!(
+                live.group_states[name].ring.len(),
+                if name == "hash" { 3 * RING_REPLICAS } else { 0 }
+            );
+        }
+    }
+    // Shared immutable definitions must not accidentally share scheduler state.
+    assert_eq!(choose(&diagnostic, "rr").name, "a");
+    assert_eq!(choose(&diagnostic, "rr").name, "b");
+    assert_eq!(choose(&manager, "rr").name, "a");
 }

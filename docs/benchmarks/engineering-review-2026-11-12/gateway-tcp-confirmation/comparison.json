@@ -1,0 +1,62 @@
+{
+  "arguments": {
+    "output": "/workspace/xgateway/target/engineering-review-bench/gateway-tcp-confirmation",
+    "baseline_binaries": "/workspace/xgateway/target/engineering-review-bench/baseline",
+    "candidate_binaries": "/workspace/xgateway/target/engineering-review-bench/candidate",
+    "baseline_ref": "0d70bbc261675462d0a78ac223d8592467d92320",
+    "candidate_ref": "883db67b3e7a4812c36e150c3f644101b4224a47",
+    "rounds": 4,
+    "seconds": 15,
+    "steady_seconds": 0,
+    "image": "xgateway-review-bench:20261112",
+    "ss_server": "/workspace/xgateway/target/engineering-review-bench/ss-fixed/ssserver",
+    "ss_single_threaded_implicit": true,
+    "gateway_cpus": "0,1",
+    "client_cpus": "2",
+    "server_cpus": "3",
+    "diagnostics": false,
+    "no_latency": true,
+    "latency_count": 500,
+    "latency_repeats": 3,
+    "cases": [
+      "tcp-down-1"
+    ],
+    "without_flowtable": true,
+    "modes": [
+      "aes128",
+      "chacha20"
+    ]
+  },
+  "variants": {
+    "main": {
+      "commit": "0d70bbc261675462d0a78ac223d8592467d92320",
+      "files": {
+        "xgatewayd": {
+          "path": "target/engineering-review-bench/baseline/xgatewayd",
+          "sha256": "30f3958744163145c21a8cca30c585bfb401568d1994a1bd7230233e683bd817"
+        },
+        "xgateway-ebpf": {
+          "path": "target/engineering-review-bench/baseline/xgateway-ebpf",
+          "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+        }
+      }
+    },
+    "candidate": {
+      "commit": "883db67b3e7a4812c36e150c3f644101b4224a47",
+      "files": {
+        "xgatewayd": {
+          "path": "target/engineering-review-bench/candidate/xgatewayd",
+          "sha256": "c925d02b31c88d246775a309bf0c6cef4eacd5fff1c1ce072a1094caa5533606"
+        },
+        "xgateway-ebpf": {
+          "path": "target/engineering-review-bench/candidate/xgateway-ebpf",
+          "sha256": "11e66f5b3ad1a4ba2af06717bbfd8f21b71ee9bec45e363b02228568dbea8843"
+        }
+      }
+    }
+  },
+  "peer": {
+    "path": "target/engineering-review-bench/ss-fixed/ssserver",
+    "sha256": "84937c5b9da71cf749c93be0ba0d6c6dbbaf79e657f3dc49c2bc711813c9d2e6"
+  }
+}

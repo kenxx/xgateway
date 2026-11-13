@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { CloudDownload, FileText, Link2, RefreshCw } from 'lucide-react';
 import type { Query } from '../api/types';
 import {
@@ -12,6 +12,7 @@ import {
   Select,
 } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import { useServiceMutation } from '../hooks/useServiceMutation';
 import { useCollection } from '../hooks/useQuery';
 import {
   CollectionView,
@@ -21,32 +22,23 @@ import {
   dateLabel,
   durationLabel,
   usableGeneration,
-  useServiceMutation,
 } from './ServiceUi';
 import type { RuleProvider } from './serviceTypes';
 
 const statusLabels = { ok: '有效', stale: '使用旧版本', failed: '加载失败' };
 
 export default function ProvidersPage() {
-  const { connection, client } = useGateway();
+  const { connection } = useGateway();
   const [filters, setFilters] = useState<Query>({ limit: 100 });
   const list = useCollection<RuleProvider>('/rule-providers', filters, {
     eventFamilies: ['provider', 'config'],
   });
   const mutation = useServiceMutation();
-  const [updating, setUpdating] = useState<string>();
+  const updating = mutation.busyKey;
   const generation = usableGeneration(list.data?.meta);
   const writable = connection.role === 'admin' && generation !== undefined && !list.loading;
-  const clientRef = useRef(client);
-  clientRef.current = client;
-  useEffect(() => {
-    setUpdating(undefined);
-  }, [client]);
-
   async function updateProvider(name?: string) {
     if (!writable || mutation.busy || generation === undefined) return;
-    const origin = client;
-    setUpdating(name ?? '*');
     await mutation.run(
       {
         method: 'POST',
@@ -56,8 +48,8 @@ export default function ProvidersPage() {
         body: { expected_generation: generation },
       },
       list.refresh,
+      name ?? '*',
     );
-    if (clientRef.current === origin) setUpdating(undefined);
   }
 
   return (

@@ -1,0 +1,18 @@
+1/3   1 baseline : CPU 30.917 ms, RSS 6584 KiB
+1/3   1 candidate: CPU 22.422 ms, RSS 6536 KiB
+1/3   4 candidate: CPU 13.246 ms, RSS 6592 KiB
+1/3   4 baseline : CPU 24.458 ms, RSS 6552 KiB
+1/3  32 baseline : CPU 92.702 ms, RSS 6796 KiB
+1/3  32 candidate: CPU 18.440 ms, RSS 6636 KiB
+2/3   1 candidate: CPU 13.940 ms, RSS 6556 KiB
+2/3   1 baseline : CPU 17.005 ms, RSS 6600 KiB
+2/3   4 baseline : CPU 24.557 ms, RSS 6580 KiB
+2/3   4 candidate: CPU 14.622 ms, RSS 6520 KiB
+2/3  32 candidate: CPU 14.522 ms, RSS 6828 KiB
+2/3  32 baseline : CPU 141.861 ms, RSS 6992 KiB
+3/3   1 baseline : CPU 16.057 ms, RSS 6564 KiB
+3/3   1 candidate: CPU 13.857 ms, RSS 6688 KiB
+3/3   4 candidate: CPU 18.305 ms, RSS 6880 KiB
+3/3   4 baseline : CPU 28.206 ms, RSS 6708 KiB
+3/3  32 baseline : CPU 136.216 ms, RSS 7196 KiB
+3/3  32 candidate: CPU 33.771 ms, RSS 6624 KiB

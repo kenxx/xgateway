@@ -31,6 +31,7 @@ pub struct App {
     jobs: Arc<Semaphore>,
     pub runner: Arc<super::operation_runner::OperationRunner>,
     streams: Arc<Mutex<BTreeMap<String, usize>>>,
+    event_updates: Arc<events::EventUpdates>,
     stopping: Arc<AtomicBool>,
     ui_directory: Option<PathBuf>,
 }
@@ -55,9 +56,15 @@ impl App {
             jobs: Arc::new(Semaphore::new(64)),
             runner: Arc::new(super::operation_runner::OperationRunner::default()),
             streams: Arc::new(Mutex::new(BTreeMap::new())),
+            event_updates: Arc::new(events::EventUpdates::default()),
             stopping: Arc::new(AtomicBool::new(false)),
             ui_directory: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn event_poll_count(&self) -> usize {
+        self.event_updates.poll_count()
     }
 
     pub fn with_runner(mut self, runner: Arc<super::operation_runner::OperationRunner>) -> Self {

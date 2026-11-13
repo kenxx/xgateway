@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, LoaderCircle } from 'lucide-react';
-import { ApiError, OperationFailure, uncertainResult } from '../api/client';
 import { formatCounter, formatDate, formatDuration } from '../api/format';
-import type { Meta, Operation, Page, Query } from '../api/types';
+import type { Meta, Page } from '../api/types';
 import { Badge, ErrorState, JsonView, MetaLine, Pagination } from '../components';
 import { useGateway } from '../hooks/useGateway';
+import type { useServiceMutation } from '../hooks/useServiceMutation';
 import type { Target } from './serviceTypes';
 
 export function counter(value: unknown): string {
@@ -111,73 +111,7 @@ export function usableGeneration(meta: Meta | undefined): number | undefined {
   return meta && !meta.updating ? meta.config_generation : undefined;
 }
 
-export function useServiceMutation() {
-  const { execute, client, connection } = useGateway();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
-  const [operation, setOperation] = useState<Operation | undefined>();
-  const [uncertain, setUncertain] = useState(false);
-  const clientRef = useRef(client);
-  clientRef.current = client;
-  const mounted = useRef(false);
-  const ticket = useRef(0);
-  const busyRef = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      ticket.current += 1;
-    };
-  }, []);
-  useEffect(() => {
-    ticket.current += 1;
-    busyRef.current = false;
-    setBusy(false);
-    setError(undefined);
-    setOperation(undefined);
-    setUncertain(false);
-  }, [client]);
-  async function run(
-    request: { method: 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown; query?: Query },
-    after?: () => void,
-  ) {
-    if (busyRef.current || !client || connection.role !== 'admin') return undefined;
-    const origin = client;
-    const sequence = ++ticket.current;
-    const isCurrent = () =>
-      mounted.current && clientRef.current === origin && ticket.current === sequence;
-    busyRef.current = true;
-    setBusy(true);
-    setError(undefined);
-    setOperation(undefined);
-    setUncertain(false);
-    try {
-      const result = await execute(request);
-      if (!isCurrent()) return undefined;
-      setOperation(result);
-      after?.();
-      return result;
-    } catch (cause) {
-      if (!isCurrent()) return undefined;
-      if (cause instanceof OperationFailure) {
-        setOperation(cause.operation);
-      } else if (!(cause instanceof ApiError) || uncertainResult(cause) || cause.status === 202) {
-        // A repeated request keeps its original key until a final result is known.
-        setUncertain(true);
-      }
-      setError(cause);
-      return undefined;
-    } finally {
-      if (isCurrent()) {
-        busyRef.current = false;
-        setBusy(false);
-      }
-    }
-  }
-  return { busy, error, operation, uncertain, run };
-}
-
-export function MutationStatus({ mutation }: { mutation: ReturnType<typeof useServiceMutation> }) {
+export function MutationStatus({ mutation, showSuccess = true }: { mutation: ReturnType<typeof useServiceMutation>; showSuccess?: boolean }) {
   const partial =
     mutation.operation?.result != null &&
     typeof mutation.operation.result === 'object' &&
@@ -192,7 +126,7 @@ export function MutationStatus({ mutation }: { mutation: ReturnType<typeof useSe
           暂未确认操作的最终结果。请查看任务记录；保持当前连接并重试相同请求时，会复用原幂等键以查询已有操作。
         </p>
       )}
-      {mutation.operation && (
+      {mutation.operation && (showSuccess || failed || partial) && (
         <div
           className={`rounded-none border p-3 text-sm ${failed ? 'border-rose-200 bg-rose-50 text-rose-900' : partial ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}
           role="status"

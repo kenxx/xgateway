@@ -18,9 +18,9 @@ mod util;
 
 pub use intents::prepare_intent_in_transaction;
 pub use models::{
-    AcceptedOperation, ApiError, Change, CommitIntent, ControlMetadata, NewIntent, NewOperation,
-    Operation, OperationStatus, OutboxEvent, ReplayPage, ReplaySnapshot, SelectionMutation,
-    SelectionState,
+    AcceptedOperation, ApiError, Change, CommitIntent, ControlMetadata, EventCursor, NewIntent,
+    NewOperation, Operation, OperationStatus, OutboxEvent, ReplayPage, ReplaySnapshot,
+    SelectionMutation, SelectionState,
 };
 pub use operations::canonical_request_signature;
 pub(crate) use retention::prune_for_capacity;

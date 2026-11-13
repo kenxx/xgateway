@@ -231,11 +231,11 @@ mod tests {
     fn enumerates_country_networks_from_real_binary_encoding() {
         let set = parse_mmdb(fixture()).unwrap();
         assert_eq!(
-            set.categories["cn"],
+            set.category("cn").unwrap(),
             vec![Matcher::IpCidr("0.0.0.0/1".parse().unwrap())]
         );
         assert_eq!(
-            set.categories["us"],
+            set.category("us").unwrap(),
             vec![Matcher::IpCidr("128.0.0.0/1".parse().unwrap())]
         );
         assert_eq!(set.rules.len(), 2);

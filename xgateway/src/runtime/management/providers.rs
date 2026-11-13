@@ -31,11 +31,13 @@ impl GatewayApi {
             if changed {
                 entry["loaded_at"] = json!(now.to_rfc3339());
             }
-            if inputs.checked_providers.contains(name) {
+            if let Some(refreshed_at) = inputs.refreshed_providers.get(name) {
                 entry["status"] = json!("ok");
                 entry["last_error"] = Value::Null;
+                let completed =
+                    now - chrono::Duration::from_std(refreshed_at.elapsed()).unwrap_or_default();
                 entry["next_update_at"] = json!(
-                    (now + chrono::Duration::from_std(spec.interval).unwrap_or_default())
+                    (completed + chrono::Duration::from_std(spec.interval).unwrap_or_default())
                         .to_rfc3339()
                 );
             }
@@ -45,39 +47,29 @@ impl GatewayApi {
     pub(super) async fn update_providers(
         &self,
         command: Command,
-        name: Option<String>,
-        selected: Option<BTreeSet<String>>,
+        names: Option<BTreeSet<String>>,
         expected: u32,
     ) -> Result<Value> {
         let _preparing = self.resources.prepare().await?;
         let current = self.current();
         self.resources.track_initial(&current, Instant::now());
         ensure!(expected == current.generation, "generation_conflict");
-        let names = if let Some(names) = selected {
-            ensure!(
-                names.iter().all(|name| current
-                    .config
-                    .rule_providers
-                    .get(name)
-                    .is_some_and(|spec| spec.url.is_some())),
-                "generation_conflict"
-            );
-            names
-        } else if let Some(name) = name {
-            let spec = current
-                .config
-                .rule_providers
-                .get(&name)
-                .ok_or_else(|| ApiError::new("not_found", "rule provider not found", 404))?;
-            if spec.url.is_none() {
-                return Err(ApiError::new(
-                    "invalid_argument",
-                    "local provider requires configuration reload",
-                    422,
-                )
-                .into());
+        let names = if let Some(names) = names {
+            for name in &names {
+                let spec =
+                    current.config.rule_providers.get(name).ok_or_else(|| {
+                        ApiError::new("not_found", "rule provider not found", 404)
+                    })?;
+                if spec.url.is_none() {
+                    return Err(ApiError::new(
+                        "invalid_argument",
+                        "local provider requires configuration reload",
+                        422,
+                    )
+                    .into());
+                }
             }
-            BTreeSet::from([name])
+            names
         } else {
             current
                 .config
@@ -93,7 +85,8 @@ impl GatewayApi {
             .map_err(|_| anyhow!("input lock poisoned"))?
             .clone();
         let attempt = chrono::Utc::now().to_rfc3339();
-        let private = isolated_selector(&current, &current.config)?;
+        let private =
+            candidates::blocking(move || isolated_selector(&current, &current.config)).await?;
         let prepared = candidates::update_effective(
             &effective,
             &names,
@@ -126,7 +119,10 @@ impl GatewayApi {
         }
         let inputs = prepared?;
         self.resources.track_inputs(&inputs)?;
-        let prepared = if inputs.changed_from(&effective) {
+        let comparison_inputs = inputs.clone();
+        let changed =
+            candidates::blocking(move || Ok(comparison_inputs.changed_from(&effective))).await?;
+        let prepared = if changed {
             let prepared = self.prepare_candidate(&inputs, false).await?;
             self.resources.track_prepared(&prepared.next)?;
             Some(prepared)

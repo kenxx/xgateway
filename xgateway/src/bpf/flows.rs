@@ -5,14 +5,129 @@ use super::{
     sampling::bounded_sample,
     schema::map_data,
 };
+
 use anyhow::{Context, Result, ensure};
 use aya::maps::HashMap;
+use std::collections::BTreeSet;
 use xgateway_common::{
     CONTROL_EVICT, CONTROL_EXPIRE, CONTROL_INVALIDATE, CONTROL_REGISTER, CONTROL_UNREGISTER,
-    FlowCommand, FlowEntry, FlowKey,
+    FlowCommand, FlowEntry, FlowKey, GUARD_TERMINATING, TcpGuard,
 };
 
+/// Compact reference evidence for retirement, not a display sample. The
+/// caller must serialize all userspace map writers for the entire sweep.
+#[derive(Default)]
+pub struct LifecycleReferences {
+    pub targets: BTreeSet<u16>,
+    pub generations: BTreeSet<u32>,
+}
+
+impl LifecycleReferences {
+    fn observe(&mut self, target: u16, generation: u32) {
+        self.targets.insert(target);
+        if generation != 0 {
+            self.generations.insert(generation);
+        }
+    }
+}
+
 impl Bpf {
+    /// DNS and registered socket metadata are sources from which the packet
+    /// path can recreate FLOW. Read them before FLOW while retaining the BPF
+    /// mutex: userspace alone creates those sources, and kernel mutations can
+    /// only remove them or copy their attribution into FLOW. Current CONFIG
+    /// and CIDR cover newly classified packets during the sweep. Thus a kernel
+    /// LRU eviction/recovery cannot hide an old generation or retired target.
+    /// Each hash bucket is visited once, using batches rather than per-key
+    /// syscalls. Map capacities bound the work; this is not a time budget.
+    pub fn lifecycle_references(&self, now_ns: u64) -> Result<LifecycleReferences> {
+        let mut references = LifecycleReferences::default();
+        for config in self.lan_configs.values() {
+            references.observe(config.default_target, config.generation);
+        }
+        for entry in self.cidr.values() {
+            references.observe(entry.target, entry.generation);
+        }
+        self.visit_dns(|_, entry| {
+            if entry.expire_ns > now_ns {
+                references.observe(entry.target, entry.generation);
+            }
+        })?;
+        // Cancelling a pending guard can restore its original FLOW. Closed
+        // guards cannot resurrect attribution and must not pin generations.
+        for row in MapBatches::<TcpGuard>::new(map_data(
+            self.ebpf.map("TCP_GUARD").context("TCP_GUARD missing")?,
+        )?) {
+            let (_, guard) = row?;
+            if guard.state() == GUARD_TERMINATING {
+                references.observe(guard.target, guard.generation);
+            }
+        }
+        for name in ["SESSION_META", "FLOW"] {
+            let rows = MapBatches::<FlowEntry>::new(map_data(
+                self.ebpf.map(name).context("lifecycle map missing")?,
+            )?);
+            for row in rows {
+                let (_, flow) = row?;
+                if flow.cookie != 0 {
+                    references.observe(flow.target, flow.generation);
+                }
+            }
+        }
+        Ok(references)
+    }
+
+    /// A retired group must lose stale kernel DNS sources before its ID is
+    /// reused. Reverse-DNS metadata and the kernel LRU have independent
+    /// eviction orders, so a successful DNS reload alone does not prove this.
+    pub fn withdraw_target_dns(&mut self, target: u16) -> Result<()> {
+        ensure!(
+            self.lan_configs
+                .values()
+                .all(|config| config.default_target != target)
+                && self.cidr.values().all(|entry| entry.target != target),
+            "cannot retire a target still referenced by active routing"
+        );
+        let mut keys = Vec::new();
+        self.visit_dns(|key, entry| {
+            if entry.target == target {
+                keys.push(key);
+            }
+        })?;
+        let mut dns = HashMap::<_, u32, xgateway_common::DnsEntry>::try_from(
+            self.ebpf.map_mut("DNS_IP").context("DNS_IP missing")?,
+        )?;
+        for key in keys {
+            dns.remove(&key)?;
+        }
+        Ok(())
+    }
+
+    /// Include socket proofs even if their expendable FLOW entry was evicted.
+    /// Only the selected target's rows are retained in userspace.
+    pub fn target_tcp_flows(&self, target: u16) -> Result<Vec<(FlowKey, FlowEntry)>> {
+        let mut entries = std::collections::HashMap::new();
+        for row in MapBatches::<TcpGuard>::new(map_data(
+            self.ebpf.map("TCP_GUARD").context("TCP_GUARD missing")?,
+        )?) {
+            let (key, guard) = row?;
+            if key.proto == 6 && guard.target == target && guard.state() == GUARD_TERMINATING {
+                entries.insert(key, guard.recovery());
+            }
+        }
+        for name in ["SESSION_META", "FLOW"] {
+            for row in MapBatches::<FlowEntry>::new(map_data(
+                self.ebpf.map(name).context("lifecycle map missing")?,
+            )?) {
+                let (key, flow) = row?;
+                if key.proto == 6 && flow.cookie != 0 && flow.target == target {
+                    entries.insert(key, flow);
+                }
+            }
+        }
+        Ok(entries.into_iter().collect())
+    }
+
     pub fn flows(&self) -> Result<Vec<(FlowKey, FlowEntry)>> {
         self.flow_batches()?
             .filter_map(|entry| match entry {
@@ -43,10 +158,15 @@ impl Bpf {
     /// reused. Call while the old group listeners and port are still present.
     pub fn remove_target_flows(&mut self, target: u16) -> Result<usize> {
         let entries: Vec<_> = self
-            .flows()?
-            .into_iter()
-            .filter(|(_, value)| value.target == target)
-            .collect();
+            .flow_batches()?
+            .filter_map(|row| match row {
+                Ok((key, value)) if value.cookie != 0 && value.target == target => {
+                    Some(Ok((key, value)))
+                }
+                Ok(_) => None,
+                Err(error) => Some(Err(error)),
+            })
+            .collect::<Result<_>>()?;
         let mut removed = 0;
         for (key, value) in entries {
             if self.invalidate_flow(key, value.cookie)? {

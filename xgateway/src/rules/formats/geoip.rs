@@ -81,7 +81,7 @@ mod tests {
         .encode_to_vec();
         let parsed = parse_geoip_dat(&bytes).unwrap();
         assert_eq!(
-            parsed.categories["cn"],
+            parsed.category("cn").unwrap(),
             vec![Matcher::IpNotCidrs(vec!["10.0.0.0/8".parse().unwrap()])]
         );
     }

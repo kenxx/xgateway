@@ -1,0 +1,27 @@
+{"resource_windows": 204, "business_samples": 148, "echo_trials": 72, "database_checks": 28, "identical_image_kernel_peer_harness": true, "identical_cpu_memory_limits_affinity_offloads": true, "identical_workload_parameters": true, "echo_validation": "passed", "all_echo_requests_succeeded": true, "echo_successes": 72000, "echo_failures": 0, "echo_skipped": 0, "echo_setup_error_trials": 0}
+aes128/steady-down-20mbps Mbps 20.03 -> 20.03 CPU/Gbps delta % 6.03
+aes128/tcp-down-1 Mbps 3501.79 -> 3601.09 CPU/Gbps delta % 0.18
+aes128/tcp-down-20mbps Mbps 20.34 -> 20.34 CPU/Gbps delta % -6.04
+aes128/tcp-up-1 Mbps 1007.85 -> 1025.04 CPU/Gbps delta % 2.77
+aes128/tcp-up-8 Mbps 1302.2 -> 1375.67 CPU/Gbps delta % 11.91
+aes128/udp-up-1200 Mbps 97.95 -> 98.18 CPU/Gbps delta % -2.64
+aes128/udp-up-64 Mbps 9.78 -> 9.02 CPU/Gbps delta % -1.23
+aes256/tcp-down-1 Mbps 3219.4 -> 3367.07 CPU/Gbps delta % -8.29
+aes256/tcp-down-20mbps Mbps 20.34 -> 20.34 CPU/Gbps delta % 37.74
+aes256/tcp-up-1 Mbps 948.19 -> 819.73 CPU/Gbps delta % 1.81
+aes256/tcp-up-8 Mbps 1482.86 -> 1344.71 CPU/Gbps delta % 11.15
+aes256/udp-up-1200 Mbps 97.64 -> 97.41 CPU/Gbps delta % 7.01
+aes256/udp-up-64 Mbps 9.72 -> 9.76 CPU/Gbps delta % 3.02
+chacha20/tcp-down-1 Mbps 2374.21 -> 2716.71 CPU/Gbps delta % -7.4
+chacha20/tcp-down-20mbps Mbps 20.34 -> 20.34 CPU/Gbps delta % -12.14
+chacha20/tcp-up-1 Mbps 1001.95 -> 1040.81 CPU/Gbps delta % -8.19
+chacha20/tcp-up-8 Mbps 1272.92 -> 1651.09 CPU/Gbps delta % -27.16
+chacha20/udp-up-1200 Mbps 96.48 -> 98.87 CPU/Gbps delta % -7.05
+chacha20/udp-up-64 Mbps 9.9 -> 9.62 CPU/Gbps delta % 11.32
+direct/steady-down-20mbps Mbps 20.01 -> 20.01 CPU/Gbps delta % -0.66
+direct/tcp-down-1 Mbps 2370.62 -> 2384.54 CPU/Gbps delta % -2.76
+direct/tcp-down-20mbps Mbps 20.13 -> 20.13 CPU/Gbps delta % 17.52
+direct/tcp-up-1 Mbps 1668.43 -> 1809.17 CPU/Gbps delta % -9.76
+direct/tcp-up-8 Mbps 1743.98 -> 1758.89 CPU/Gbps delta % -1.15
+direct/udp-up-1200 Mbps 99.96 -> 99.96 CPU/Gbps delta % 23.47
+direct/udp-up-64 Mbps 9.96 -> 10.0 CPU/Gbps delta % 16.24
