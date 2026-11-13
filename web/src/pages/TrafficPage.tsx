@@ -173,9 +173,9 @@ export default function TrafficPage() {
           event.preventDefault(); setDestinationIp(targetDraft.trim());
           setDomain(domainDraft.trim().replace(/\.$/, '').toLowerCase());
         }}>
-          <input aria-label="目标 IP" placeholder="目标 IPv4 地址" className={inputClass}
+          <Input aria-label="目标 IP" placeholder="目标 IPv4 地址" className="min-w-0 sm:w-44"
             value={targetDraft} onChange={(event) => setTargetDraft(event.target.value)} />
-          <input aria-label="访问域名" placeholder="完整域名，如 example.com" className={inputClass}
+          <Input aria-label="访问域名" placeholder="完整域名，如 example.com" className="min-w-0 sm:w-56"
             value={domainDraft} onChange={(event) => setDomainDraft(event.target.value)} />
           <Button type="submit" variant="secondary">筛选访问目标</Button>
           {(destinationIp || domain) && <Button variant="ghost" onClick={clearTargets}>清除目标筛选</Button>}
