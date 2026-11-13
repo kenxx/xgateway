@@ -54,6 +54,15 @@ class GatewayBenchmarks(unittest.TestCase):
             self.assertEqual(meta['peer']['path'], str(peer.relative_to(REPO)))
 
     def test_driver_records_external_full_sha_and_cpu_identity(self):
+        read_text = Path.read_text
+
+        def host_file(path, *args, **kwargs):
+            limits = {
+                Path('/sys/fs/cgroup/cpu.max'): '400000 100000\n',
+                Path('/sys/fs/cgroup/memory.max'): '17179869184\n',
+            }
+            return limits[path] if path in limits else read_text(path, *args, **kwargs)
+
         def output(command, **kwargs):
             if command[:3] == ['git', 'rev-parse', 'HEAD']:
                 return 'a' * 40
@@ -69,11 +78,14 @@ class GatewayBenchmarks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             argv = ['benchmark-gateway.py', '--output', directory, '--source-commit', 'B' * 40]
             with patch.object(sys, 'argv', argv), patch('subprocess.check_output', side_effect=output), \
+                    patch.object(Path, 'read_text', host_file), \
                     patch('subprocess.call', return_value=0), self.assertRaises(SystemExit) as stopped:
                 runpy.run_path(str(REPO / 'scripts/benchmark-gateway.py'), run_name='__main__')
             self.assertEqual(stopped.exception.code, 0)
             host = json.loads((Path(directory) / 'host.json').read_text())
             self.assertEqual(host['commit'], 'b' * 40)
+            self.assertEqual(host['cpu_max'], '400000 100000')
+            self.assertEqual(host['memory_max'], '17179869184')
             self.assertEqual(host['cpu_identity'], {'Model name:': 'test CPU'})
             self.assertEqual(len(host['lscpu']['lscpu']), 2)
 
