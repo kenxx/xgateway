@@ -72,11 +72,15 @@ export default function TrafficPage() {
   const [ip, setIp] = useState('');
   const [client, setClient] = useState('');
   const [node, setNode] = useState('');
+  const [targetDraft, setTargetDraft] = useState('');
+  const [domainDraft, setDomainDraft] = useState('');
+  const [destinationIp, setDestinationIp] = useState('');
+  const [domain, setDomain] = useState('');
   const selectedRange = ranges[range];
   const query = useMemo(() => ({
     interval: selectedRange.interval,
-    top: 200, lan, ip, client_id: client, node,
-  }), [selectedRange, lan, ip, client, node]);
+    top: 200, lan, ip, client_id: client, node, destination_ip: destinationIp, domain,
+  }), [selectedRange, lan, ip, client, node, destinationIp, domain]);
   const prepareQuery = useCallback((parameters: Query): Query => {
     const to = Math.floor(Date.now() / 1000) + 1;
     return { ...parameters, from: to - selectedRange.seconds, to };
@@ -84,10 +88,11 @@ export default function TrafficPage() {
   const data = useQuery<Traffic>('/traffic', query, { prepareQuery, refreshIntervalMs: 15000 });
   const system = useQuery<System>('/system', undefined, { eventFamilies: ['config'] });
   const report = data.data;
-  function clear() { setLan(''); setIp(''); setIpDraft(''); setClient(''); setNode(''); }
+  function clearTargets() { setDestinationIp(''); setTargetDraft(''); setDomain(''); setDomainDraft(''); }
+  function clear() { setLan(''); setIp(''); setIpDraft(''); setClient(''); setNode(''); clearTargets(); }
   return <div className="space-y-3 animate-rise">
     <PageHeader eyebrow="TRAFFIC ACCOUNTING" title="流量统计"
-      description="查看客户端和代理节点的历史用量、上下行趋势与持久累计。"
+      description="查看客户端、访问域名 / 目标 IP 和代理节点的上下行用量。"
       actions={<Button variant="secondary" disabled={data.loading}
         onClick={data.refresh}><RefreshCw size={14} />刷新</Button>} />
     <Card>
@@ -162,6 +167,53 @@ export default function TrafficPage() {
           </tr>)}</tbody>
         </table>{!report.clients.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无客户端流量。</p>}</div>
         {report.clients_truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.clients.length} 个客户端，请使用 LAN 或 IP 筛选；汇总包含全部匹配客户端。</p>}
+      </Card>
+      <Card title={'访问目标用量 · ' + report.destinations.count}
+        description="按客户端 IP、目标 IPv4 和采样时的 DNS 域名推测统计，上下行均为 LAN 侧 IPv4 字节。">
+        <form className="mb-3 flex flex-wrap items-center gap-2" onSubmit={(event) => {
+          event.preventDefault(); setDestinationIp(targetDraft.trim());
+          setDomain(domainDraft.trim().replace(/\.$/, '').toLowerCase());
+        }}>
+          <input aria-label="目标 IP" placeholder="目标 IPv4 地址" className={inputClass}
+            value={targetDraft} onChange={(event) => setTargetDraft(event.target.value)} />
+          <input aria-label="访问域名" placeholder="完整域名，如 example.com" className={inputClass}
+            value={domainDraft} onChange={(event) => setDomainDraft(event.target.value)} />
+          <Button type="submit" variant="secondary">筛选访问目标</Button>
+          {(destinationIp || domain) && <Button variant="ghost" onClick={clearTargets}>清除目标筛选</Button>}
+          <span className="text-[10px] text-slate-500">仅筛选此明细；客户端与时间范围沿用上方条件。</span>
+        </form>
+        {!report.destinations.available ? <p className="py-6 text-xs text-slate-500">目标 IP 明细覆盖直连与代理，无法按代理节点或用户拆分；请清除对应筛选后查看。</p> : <>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span>匹配用量：上传 {formatBytes(report.destinations.upload_bytes)} / 下载 {formatBytes(report.destinations.download_bytes)} / 总量 {formatBytes(report.destinations.total_bytes)}</span>
+            <Badge tone={report.destinations.complete ? 'success' : 'warning'}>{report.destinations.complete ? '目标明细完整' : '目标明细覆盖不完整'}</Badge>
+          </div>
+          <div className="overflow-x-auto"><table className="w-full">
+            <thead className="bg-[#f1f4f6]"><tr>{['客户端 / LAN', '访问域名（DNS 推测）', '目标 IP', '上传', '下载', '总量']
+              .map((label) => <th key={label} className={headerClass}>{label}</th>)}</tr></thead>
+            <tbody>{report.destinations.items.map((value) => <tr
+              key={JSON.stringify([value.lan_id, value.ip, value.destination_ip, value.domain])}
+              className="border-b border-[#e3e9ed] hover:bg-[#f6fafb]">
+              <td className={cellClass}><button className="font-mono font-semibold text-[#126577] underline decoration-dotted"
+                onClick={() => { setClient(value.client_id); setNode(''); }}>{value.ip}</button>
+                <span className="ml-2 text-[10px] text-slate-500">{value.lan_id}</span></td>
+              <td className={cellClass}>{value.domain ? <button className="text-[#126577] underline decoration-dotted"
+                title="采样时的 DNS 关联，仅作推测，不能确认实际访问网站"
+                onClick={() => { setDomain(value.domain!); setDomainDraft(value.domain!); }}>{value.domain}</button> : '未识别域名'}</td>
+              <td className={cellClass + ' font-mono'}><button className="text-[#126577] underline decoration-dotted"
+                onClick={() => { setDestinationIp(value.destination_ip); setTargetDraft(value.destination_ip); }}>{value.destination_ip}</button></td>
+              {[value.upload_bytes, value.download_bytes, value.total_bytes].map((bytes, index) =>
+                <td key={index} className={cellClass + ' font-mono'}>{formatBytes(bytes)}</td>)}
+            </tr>)}</tbody>
+          </table>{!report.destinations.items.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无访问目标流量。</p>}</div>
+          {report.destinations.truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.destinations.items.length} 条，请按客户端、域名或目标 IP 筛选；匹配用量包含全部结果。</p>}
+        </>}
+        <p className="mt-3 text-[10px] leading-5 text-slate-500">
+          {report.destinations.started_at ? '目标统计从 ' + time(report.destinations.started_at) + ' 开始，之前的流量无法补算。' : '尚未开始采集目标流量。'}
+          域名使用采样时的 DNS 关联，共享 IP、CDN、加密 DNS 或缓存过期可能造成误判或无法识别；同一 IP 可出现在多个域名记录中。
+          明细不额外叠加到客户端总量，保留期和容量清理可能使明细覆盖不完整。
+          {(report.destinations.unattributed_upload_bytes !== '0' || report.destinations.unattributed_download_bytes !== '0') &&
+            '目标容量不足或 LAN 无法归属的累计流量：上传 ' + formatBytes(report.destinations.unattributed_upload_bytes) + ' / 下载 ' + formatBytes(report.destinations.unattributed_download_bytes) + '。'}
+        </p>
       </Card>
       <Card title={'代理节点用量 · ' + report.node_count} description="按实际选中的节点名称累计，DIRECT 成员不计入代理用量。">
         <div className="overflow-x-auto"><table className="w-full">

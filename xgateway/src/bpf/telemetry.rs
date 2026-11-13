@@ -43,6 +43,46 @@ impl Bpf {
             .collect()
     }
 
+    pub fn destination_traffic(
+        &self,
+    ) -> Result<
+        Vec<(
+            xgateway_common::traffic::DestinationTrafficKey,
+            xgateway_common::traffic::ClientTraffic,
+        )>,
+    > {
+        use xgateway_common::traffic::{ClientTraffic, DestinationTrafficKey};
+        let map = PerCpuHashMap::<_, DestinationTrafficKey, ClientTraffic>::try_from(
+            self.ebpf
+                .map("DEST_TRAFFIC")
+                .context("DEST_TRAFFIC missing")?,
+        )?;
+        map.iter()
+            .map(|entry| {
+                let (key, values) = entry?;
+                let mut total = ClientTraffic::default();
+                for value in values.iter() {
+                    total.upload = total.upload.wrapping_add(value.upload);
+                    total.download = total.download.wrapping_add(value.download);
+                }
+                Ok((key, total))
+            })
+            .collect()
+    }
+
+    pub fn destination_traffic_lost(&self) -> Result<(u64, u64)> {
+        use xgateway_common::traffic::ClientTraffic;
+        let map = PerCpuArray::<_, ClientTraffic>::try_from(
+            self.ebpf.map("DEST_LOST").context("DEST_LOST missing")?,
+        )?;
+        Ok(map.get(&0, 0)?.iter().fold((0u64, 0u64), |total, value| {
+            (
+                total.0.wrapping_add(value.upload),
+                total.1.wrapping_add(value.download),
+            )
+        }))
+    }
+
     pub fn client_traffic_lost(&self) -> Result<(u64, u64)> {
         use xgateway_common::traffic::ClientTraffic;
         let map = PerCpuArray::<_, ClientTraffic>::try_from(

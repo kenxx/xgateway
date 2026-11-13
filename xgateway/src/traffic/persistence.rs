@@ -21,8 +21,8 @@ impl Default for Limits {
             hours: 50_000,
             clients: 16_384,
             totals: 65_536,
-            // Complete source snapshots contain at most 16K L3 and 16K proxy
-            // sources. Leave room for fixture/legacy callers without a snapshot.
+            // Complete snapshots contain at most 16K each of client L3,
+            // destination L3 and proxy sources. Leave room for fixture/legacy callers without a snapshot.
             checkpoints: 65_538,
         }
     }
@@ -66,10 +66,11 @@ pub(crate) fn schema(tx: &Transaction<'_>) -> Result<()> {
         attribution_limited INTEGER NOT NULL);
       INSERT OR IGNORE INTO traffic_capacity VALUES(1,-1,-1,0);",
     )?;
+    destinations::schema(tx)?;
     Ok(())
 }
 
-fn difference(
+pub(super) fn difference(
     tx: &Transaction<'_>,
     epoch: &str,
     source: &str,
@@ -157,7 +158,7 @@ pub(super) fn record_with_limits(
     );
     let tx = connection.transaction()?;
     let at = batch.at;
-    let budget = PRUNE_ROWS.max(batch.readings.len() as i64);
+    let budget = PRUNE_ROWS.max((batch.readings.len() + batch.destinations.len()) as i64);
     record_sample(&tx, &batch, limits)?;
     prune_expired(&tx, at)?;
     enforce_limits(&tx, limits, budget)?;
@@ -182,7 +183,7 @@ pub(super) fn record_many(
     let budget = PRUNE_ROWS.max(
         batches
             .iter()
-            .map(|batch| batch.readings.len() as i64)
+            .map(|batch| (batch.readings.len() + batch.destinations.len()) as i64)
             .sum(),
     );
     enforce_limits(&tx, limits, budget)?;
@@ -193,6 +194,8 @@ pub(super) fn record_many(
 fn enforce_limits(tx: &Transaction<'_>, limits: Limits, budget: i64) -> Result<()> {
     enforce_history_limit(tx, "traffic_minutes", limits.minutes, budget)?;
     enforce_history_limit(tx, "traffic_hours", limits.hours, budget)?;
+    enforce_history_limit(tx, "traffic_destination_minutes", limits.minutes, budget)?;
+    enforce_history_limit(tx, "traffic_destination_hours", limits.hours, budget)?;
     Ok(())
 }
 
@@ -205,7 +208,8 @@ fn record_sample(tx: &Transaction<'_>, batch: &Batch, limits: Limits) -> Result<
     )?;
     if let Some(active) = &batch.active_sources {
         ensure!(
-            active.len() as i64 + 2 <= limits.checkpoints,
+            active.len() as i64 + 2 + i64::from(batch.destination_lost.is_some())
+                <= limits.checkpoints,
             "traffic source snapshot exceeds checkpoint capacity"
         );
         ensure!(
@@ -227,7 +231,7 @@ fn record_sample(tx: &Transaction<'_>, batch: &Batch, limits: Limits) -> Result<
         }
         tx.execute(
             "DELETE FROM traffic_checkpoints WHERE epoch=?1
-             AND source NOT IN ('overflow:l3','overflow:proxy')
+             AND source NOT IN ('overflow:l3','overflow:proxy','overflow:destination')
              AND source NOT IN (SELECT source FROM traffic_active_sources)",
             [&batch.epoch],
         )?;
@@ -355,6 +359,7 @@ fn record_sample(tx: &Transaction<'_>, batch: &Batch, limits: Limits) -> Result<
         )?;
         add(tx, &id, node, user, None, up, down)?;
     }
+    destinations::record(tx, batch, limits.checkpoints)?;
     let previous:Option<(String,String,String,String)>=tx.query_row(
         "SELECT l3_lost_upload,l3_lost_download,proxy_lost_upload,proxy_lost_download FROM traffic_health WHERE singleton=1",[],
         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
@@ -383,6 +388,24 @@ pub(super) fn prune_expired(tx: &Transaction<'_>, at: i64) -> Result<()> {
          (SELECT rowid FROM traffic_hours WHERE minute < ?1 ORDER BY minute LIMIT ?2)",
         [minute - minute % 3600 - RETENTION_SECONDS, PRUNE_ROWS],
     )?;
+    for (table, cutoff) in [
+        (
+            "traffic_destination_minutes",
+            minute - MINUTE_RETENTION_SECONDS,
+        ),
+        (
+            "traffic_destination_hours",
+            minute - minute % 3600 - RETENTION_SECONDS,
+        ),
+    ] {
+        tx.execute(
+            &format!(
+                "DELETE FROM {table} WHERE rowid IN
+            (SELECT rowid FROM {table} WHERE minute < ?1 ORDER BY minute LIMIT ?2)"
+            ),
+            [cutoff, PRUNE_ROWS],
+        )?;
+    }
     Ok(())
 }
 
@@ -418,7 +441,7 @@ fn prune_oldest(connection: &Connection, table: &str, rows: i64) -> Result<usize
         &format!("DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} ORDER BY minute LIMIT ?1)"),
         [rows],
     )?;
-    let field = if table == "traffic_minutes" {
+    let field = if table.ends_with("minutes") {
         "minute_pruned_through"
     } else {
         "hour_pruned_through"
@@ -442,9 +465,17 @@ pub(crate) fn prune_for_capacity(connection: &mut Connection, max_rows: usize) -
     }
     let tx = connection.transaction()?;
     let max_rows = i64::try_from(max_rows)?;
-    let mut removed = prune_oldest(&tx, "traffic_minutes", max_rows)?;
-    if (removed as i64) < max_rows {
-        removed += prune_oldest(&tx, "traffic_hours", max_rows - removed as i64)?;
+    let mut removed = 0;
+    // High-cardinality destination detail yields to the existing client history.
+    for table in [
+        "traffic_destination_minutes",
+        "traffic_destination_hours",
+        "traffic_minutes",
+        "traffic_hours",
+    ] {
+        if (removed as i64) < max_rows {
+            removed += prune_oldest(&tx, table, max_rows - removed as i64)?;
+        }
     }
     tx.commit()?;
     Ok(removed)

@@ -2,6 +2,18 @@
 use crate::{ipv4_key, packet::PacketReader};
 
 pub const CLIENT_TRAFFIC_CAPACITY: u32 = 16_384;
+pub const DESTINATION_TRAFFIC_CAPACITY: u32 = 16_384;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DestinationTrafficKey {
+    pub ifindex: u32,
+    pub ip: u32,
+    pub destination: u32,
+}
+
+#[cfg(feature = "aya")]
+unsafe impl aya::Pod for DestinationTrafficKey {}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

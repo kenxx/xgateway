@@ -146,10 +146,12 @@ pub fn document() -> Value {
             query("client_id", string(), false),
             query("node", string(), false),
             query("user_id", string(), false),
+            query("destination_ip", ipv4(), false),
+            query("domain", string(), false),
         ],
     );
     traffic["description"] = json!(
-        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained up to 48 hours/120000 rows, hours up to 31 days/50000 rows; database pressure may shorten history. status.history_complete=false identifies queries affected by capacity pruning. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. from before the hour containing now minus 31 days is rejected with 400. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts. New identities beyond lifetime quotas contribute to durable unattributed counters with status.attribution_limited=true."
+        "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained up to 48 hours/120000 rows, hours up to 31 days/50000 rows; database pressure may shorten history. status.history_complete=false identifies queries affected by capacity pruning. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. from before the hour containing now minus 31 days is rejected with 400. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. destinations contains a separate bounded LAN IPv4 L3 breakdown by client and remote IPv4. DNS domains are collection-time candidates, not verified websites. destination_ip/domain only filter this breakdown; it is unavailable with node/user filters. Destination collection starts on upgrade, with started_at and explicit incomplete/unattributed status. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts. New identities beyond lifetime quotas contribute to durable unattributed counters with status.attribution_limited=true."
     );
     add(&mut paths, "/traffic", "get", traffic);
     for (path, schema) in [

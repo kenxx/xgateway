@@ -1,12 +1,18 @@
 //! Count at the client boundary, including software flowtable forwarding.
 use super::*;
 use xgateway_common::traffic::{CLIENT_TRAFFIC_CAPACITY, ClientTraffic, ClientTrafficKey};
+use xgateway_common::traffic::{DESTINATION_TRAFFIC_CAPACITY, DestinationTrafficKey};
 
 #[map]
 static CLIENT_TRAFFIC: PerCpuHashMap<ClientTrafficKey, ClientTraffic> =
     PerCpuHashMap::with_max_entries(CLIENT_TRAFFIC_CAPACITY, 0);
 #[map]
 static CLIENT_TRAFFIC_LOST: PerCpuArray<ClientTraffic> = PerCpuArray::with_max_entries(1, 0);
+#[map]
+static DEST_TRAFFIC: PerCpuHashMap<DestinationTrafficKey, ClientTraffic> =
+    PerCpuHashMap::with_max_entries(DESTINATION_TRAFFIC_CAPACITY, 0);
+#[map]
+static DEST_LOST: PerCpuArray<ClientTraffic> = PerCpuArray::with_max_entries(1, 0);
 
 #[classifier]
 pub fn xgateway_egress(ctx: TcContext) -> i32 {
@@ -95,6 +101,28 @@ fn account_packet(ctx: &TcContext, p: xgateway_common::traffic::TrafficPacket, u
         }
     };
     let bytes = p.bytes(skb.len, skb.gso_segs);
+    let destination_key = DestinationTrafficKey {
+        ifindex,
+        ip: client,
+        destination: remote,
+    };
+    let destination_counter = match DEST_TRAFFIC.get_ptr_mut(&destination_key) {
+        Some(counter) => Some(counter),
+        None => {
+            let _ = DEST_TRAFFIC.insert(&destination_key, &ClientTraffic::default(), 1);
+            DEST_TRAFFIC.get_ptr_mut(&destination_key)
+        }
+    }
+    .or_else(|| DEST_LOST.get_ptr_mut(0));
+    if let Some(counter) = destination_counter {
+        unsafe {
+            if upload {
+                (*counter).upload = (*counter).upload.wrapping_add(bytes);
+            } else {
+                (*counter).download = (*counter).download.wrapping_add(bytes);
+            }
+        }
+    }
     let (counter, known) = match existing {
         Some(counter) => (Some(counter), true),
         None => (CLIENT_TRAFFIC_LOST.get_ptr_mut(0), false),

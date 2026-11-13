@@ -6,6 +6,7 @@ type DeltaKey = (i64, String, String, String);
 #[derive(Default)]
 pub(in crate::traffic) struct Overlay {
     deltas: BTreeMap<DeltaKey, Totals>,
+    pub(super) destinations: destinations::Pending,
     metadata: BTreeMap<String, Value>,
     pub(super) samples: usize,
     first_at: i64,
@@ -175,6 +176,7 @@ pub(in crate::traffic) fn prepare(connection: &Connection, batches: &[Batch]) ->
     let last = batches.last().unwrap();
     Ok(Overlay {
         deltas,
+        destinations: destinations::prepare(connection, batches)?,
         metadata,
         samples: batches.len(),
         first_at: first.at,

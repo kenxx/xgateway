@@ -3702,6 +3702,9 @@
           "clients_truncated": {
             "type": "boolean"
           },
+          "destinations": {
+            "$ref": "#/components/schemas/TrafficDestinations"
+          },
           "from": {
             "minimum": 0,
             "type": "integer"
@@ -3812,7 +3815,8 @@
           "client_count",
           "node_count",
           "clients_truncated",
-          "nodes_truncated"
+          "nodes_truncated",
+          "destinations"
         ],
         "type": "object"
       },
@@ -3880,6 +3884,131 @@
           "last_seen_at",
           "counters",
           "lifetime"
+        ],
+        "type": "object"
+      },
+      "TrafficDestination": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "destination_ip": {
+            "type": "string"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "domain_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dns_mapping_observed_at_collection"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "download_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "lan_id": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          "upload_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          }
+        },
+        "required": [
+          "client_id",
+          "lan_id",
+          "ip",
+          "destination_ip",
+          "domain",
+          "domain_source",
+          "upload_bytes",
+          "download_bytes",
+          "total_bytes"
+        ],
+        "type": "object"
+      },
+      "TrafficDestinations": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "download_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrafficDestination"
+            },
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "unattributed_download_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          "unattributed_upload_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          },
+          "upload_bytes": {
+            "$ref": "#/components/schemas/Decimal"
+          }
+        },
+        "required": [
+          "items",
+          "count",
+          "truncated",
+          "upload_bytes",
+          "download_bytes",
+          "total_bytes",
+          "started_at",
+          "unattributed_upload_bytes",
+          "unattributed_download_bytes",
+          "available",
+          "complete"
         ],
         "type": "object"
       },
@@ -10683,7 +10812,7 @@
     },
     "/traffic": {
       "get": {
-        "description": "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained up to 48 hours/120000 rows, hours up to 31 days/50000 rows; database pressure may shorten history. status.history_complete=false identifies queries affected by capacity pruning. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. from before the hour containing now minus 31 days is rejected with 400. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts. New identities beyond lifetime quotas contribute to durable unattributed counters with status.attribution_limited=true.",
+        "description": "Persistent LAN+IP client and selected proxy node accounting. Total bytes use LAN IPv4 L3; proxy/node bytes use client payload. Minutes retained up to 48 hours/120000 rows, hours up to 31 days/50000 rows; database pressure may shorten history. status.history_complete=false identifies queries affected by capacity pruning. Unix-second from is rounded down to a minute; requested range <=31 days, <=1440 graph points. from before the hour containing now minus 31 days is rejected with 400. Ranges starting before minute retention require interval >=3600 and expand old partial boundary hours to whole hours; returned from/to are effective bounds. User attribution is captured with samples. node filters select proxy rows only. destinations contains a separate bounded LAN IPv4 L3 breakdown by client and remote IPv4. DNS domains are collection-time candidates, not verified websites. destination_ip/domain only filter this breakdown; it is unavailable with node/user filters. Destination collection starts on upgrade, with started_at and explicit incomplete/unattributed status. top limits rankings, never totals. Lifetime counters survive history retention and daemon restarts. New identities beyond lifetime quotas contribute to durable unattributed counters with status.attribution_limited=true.",
         "parameters": [
           {
             "in": "query",
@@ -10766,6 +10895,23 @@
           {
             "in": "query",
             "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "destination_ip",
+            "required": false,
+            "schema": {
+              "format": "ipv4",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
             "required": false,
             "schema": {
               "type": "string"
