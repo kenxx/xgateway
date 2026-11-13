@@ -50,6 +50,7 @@ impl GatewayApi {
                 "capabilities":{"terminate_tcp":tcp,"terminate_udp":udp,"generation_scoped_stats":true,"candidate_commit":true,"sse_replay":true},
                 "termination_guards":guards,"events":{"epoch":metadata.event_epoch,"published_frontier":metadata.published_frontier.to_string(),"pruned_through":metadata.pruned_through.to_string()}});
                 view.system["config"]["generation"] = json!(snapshot.generation);
+                view.system["config_memory"] = self.resources.summary();
             }
         }
         Ok(())
@@ -79,6 +80,10 @@ impl GatewayApi {
                 .as_ref()
                 .ok()
                 .map(|metadata| metadata.protection_attached);
+            let traffic_attached = actual
+                .as_ref()
+                .ok()
+                .map(|metadata| metadata.traffic_attachments_complete());
             let nodes = target_health_summary(snapshot.config.nodes.iter().filter_map(|node| {
                 health
                     .get(&node.name)
@@ -116,8 +121,9 @@ impl GatewayApi {
             let dns_overflow = dns_business
                 .as_ref()
                 .map_or(0, |counts| counts.decision_overflow_total);
-            let statistics_degraded =
-                !stats_loss.as_ref().is_ok_and(|stats| stats.packets == 0) || dns_overflow > 0;
+            let statistics_degraded = traffic_attached != Some(true)
+                || !stats_loss.as_ref().is_ok_and(|stats| stats.packets == 0)
+                || dns_overflow > 0;
             let storage = match self.store.storage_usage().await {
                 Ok(usage) => {
                     let degraded = usage.pressure || usage.target_exceeded;
@@ -151,6 +157,13 @@ impl GatewayApi {
                 "control":{"status":if pending.is_empty()&&!overdue&&orphaned==0{"ok"}else{"degraded"},"orphaned_reservations":orphaned,"safe_close_delayed":overdue},"statistics":{"status":if statistics_degraded{"degraded"}else{"ok"},"lost_packets_total":lost_packets,"dns_decision_overflow_total":dns_overflow.to_string()},"nodes":nodes}});
             if let Some(direct) = direct {
                 view.health["components"]["direct"] = direct;
+            }
+            view.health["components"]["statistics"]["traffic_attachments_complete"] =
+                json!(traffic_attached);
+            if traffic_attached != Some(true) {
+                view.health["components"]["statistics"]["message"] = json!(
+                    "Traffic accounting attachments are missing or unknown; check LAN ingress/egress hooks"
+                );
             }
         }
         if endpoint == "/system/host" {
@@ -227,13 +240,7 @@ impl GatewayApi {
             json!({"name":map.name,"id":map.id,"type":map.map_type,"key_size":map.key_size,"value_size":map.value_size,"max_entries":map.max_entries,
                 "pinned":map.pinned,"entries":if complete{entries}else{None},"captured_entries":entries,"counted_at":observed,"count_complete":complete,"count_source":if map.logical_entries.is_some(){"write_manifest"}else{"bounded_scan"}})
         }).collect();
-        if !metadata.classifier_attached
-            || !metadata.protection_attached
-            || metadata
-                .interfaces
-                .iter()
-                .any(|item| !item.traffic_egress_attached)
-        {
+        if !metadata.protection_attached || !metadata.traffic_attachments_complete() {
             observation.in_sync = Some(false);
         }
         Ok(serde_json::to_value(observation)?)

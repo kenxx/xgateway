@@ -1,0 +1,58 @@
+{
+  "baseline": "3ff67ff0f4042f383df327438976c8bd1994440b",
+  "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "profile": "dev, unoptimized + debuginfo",
+  "dataset": "synthetic Geosite, root domains, cn category, ads attribute for every fourth entry",
+  "sample_count_per_size_and_version": 1,
+  "source_sha256": "030248a6ba97be863c734be285b541f779f2776fdaa0e60924c0adf45908f382",
+  "samples": [
+    {
+      "entries": 10000,
+      "before": {
+        "candidate_clone_bytes": 2537490,
+        "compiled_live_bytes": 1423282,
+        "entries": 10000,
+        "input_bytes": 246398,
+        "provider_live_bytes": 2946068,
+        "rss_with_candidate_bytes": 10293248,
+        "rss_with_compiled_bytes": 14245888
+      },
+      "after": {
+        "candidate_clone_bytes": 0,
+        "compiled_live_bytes": 1423338,
+        "entries": 10000,
+        "input_bytes": 246398,
+        "provider_live_bytes": 2125730,
+        "rss_with_candidate_bytes": 6389760,
+        "rss_with_compiled_bytes": 11636736
+      }
+    },
+    {
+      "entries": 100000,
+      "before": {
+        "candidate_clone_bytes": 25689990,
+        "compiled_live_bytes": 11613010,
+        "entries": 100000,
+        "input_bytes": 2563899,
+        "provider_live_bytes": 27678600,
+        "rss_with_candidate_bytes": 69124096,
+        "rss_with_compiled_bytes": 83914752
+      },
+      "after": {
+        "candidate_clone_bytes": 0,
+        "compiled_live_bytes": 11613066,
+        "entries": 100000,
+        "input_bytes": 2563899,
+        "provider_live_bytes": 19970126,
+        "rss_with_candidate_bytes": 30060544,
+        "rss_with_compiled_bytes": 55734272
+      }
+    }
+  ],
+  "candidate_source_sha256": {
+    "xgateway/examples/configuration-memory.rs": "030248a6ba97be863c734be285b541f779f2776fdaa0e60924c0adf45908f382",
+    "xgateway/src/rules/model.rs": "7eaa4af1eeb2f3f0dc608fb4a5b75014b4c469340a763774c87577bb410e7d1c",
+    "xgateway/src/rules/mod.rs": "be805c2fa903f7b1c76f5a328f56b369d5265e9d31331ddbe4e2db9ef9d9295e",
+    "xgateway/src/rules/formats/geosite.rs": "e99d1a1e8079d979d91fff0b9fc15199ea98599c9f2badab6d0b35eaf91a3b28"
+  }
+}

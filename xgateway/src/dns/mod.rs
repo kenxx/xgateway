@@ -65,13 +65,13 @@ pub trait DnsMapSink: Send + Sync {
 /// Adapter for the compiled ordered rule engine and DNS policy providers.
 pub struct RulesResolver {
     pub rules: Arc<crate::rules::Rules>,
-    pub providers: Arc<BTreeMap<String, Arc<crate::rules::RuleSet>>>,
+    pub providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
     selectors: Mutex<BTreeMap<String, Arc<crate::rules::DomainSelector>>>,
 }
 impl RulesResolver {
     pub fn new(
         rules: Arc<crate::rules::Rules>,
-        providers: Arc<BTreeMap<String, Arc<crate::rules::RuleSet>>>,
+        providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
     ) -> Self {
         Self {
             rules,
@@ -679,17 +679,7 @@ impl DnsState {
 }
 
 fn validate_snapshot(snapshot: &DnsSnapshot) -> Result<()> {
-    if snapshot.config.upstreams.len() > 1024
-        || snapshot
-            .config
-            .upstreams
-            .iter()
-            .map(|v| v.servers.len())
-            .sum::<usize>()
-            > 4096
-    {
-        bail!("DNS upstream observation capacity exceeded");
-    }
+    snapshot.config.validate_capacity()?;
     if !snapshot
         .config
         .upstreams

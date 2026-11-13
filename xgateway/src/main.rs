@@ -7,7 +7,7 @@ use std::{net::SocketAddr, path::PathBuf};
 struct Args {
     #[arg(short = 'c', long, default_value = "/etc/xgateway/config.yaml")]
     config: PathBuf,
-    /// Parse and compile configuration/providers without changing host networking.
+    /// Validate local YAML syntax, schema and static constraints without network access.
     #[arg(long)]
     check: bool,
     /// One-time legacy guardian program pin migration; stop the service first.
@@ -34,7 +34,7 @@ async fn main() -> Result<()> {
         Ok(())
     } else if args.check {
         xgateway::runtime::check(&args.config).await?;
-        println!("configuration and ordered rules are valid");
+        println!("YAML configuration is valid");
         Ok(())
     } else {
         xgateway::runtime::run(&args.config, &args.bpf_object, args.metrics_listen).await

@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from release_artifacts import release_input, verify_staged_payload
+from package_contents import PYTHON_MODULES, install_documents, install_file
 from web_assets import install_web_assets, web_build
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,12 +19,6 @@ ROOT = Path(__file__).resolve().parent.parent
 def run(arguments, *, directory=None, environment=None):
     result = subprocess.run(arguments, cwd=directory, env=environment, check=True, text=True, capture_output=True)
     return result.stdout.strip()
-
-
-def install_file(source, destination, mode=0o644):
-    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    shutil.copyfile(source, destination)
-    destination.chmod(mode)
 
 
 def install_payload(stage, inputs):
@@ -38,8 +33,9 @@ def install_payload(stage, inputs):
         (ROOT / "deploy/xgateway-bpffs.service", "lib/systemd/system/xgateway-bpffs.service", 0o644),
     ):
         install_file(source, stage / destination, mode)
-    for source in (ROOT / "deploy/python/xgateway_deploy").glob("*.py"):
-        install_file(source, stage / "usr/lib/xgateway/xgateway_deploy" / source.name)
+    for name in PYTHON_MODULES:
+        install_file(ROOT / "deploy/python/xgateway_deploy" / name,
+                     stage / "usr/lib/xgateway/xgateway_deploy" / name)
     install_web_assets(stage / "usr/share/xgateway/ui")
     doc = stage / "usr/share/doc/xgateway"
     install_file(ROOT / "README.md", doc / "README.md")
@@ -50,13 +46,9 @@ def install_payload(stage, inputs):
     install_file(ROOT / "vendor/shadowsocks/LICENSE", doc / "licenses/shadowsocks-MIT.txt")
     install_file(ROOT / "vendor/README.md", doc / "licenses/shadowsocks-SOURCE.txt")
     install_file(ROOT / "config.example.yaml", doc / "config.example.yaml")
-    install_file(ROOT / "config.example.yaml", doc / "examples/config.example.yaml")
     if (ROOT / "CHANGELOG.md").is_file():
         install_file(ROOT / "CHANGELOG.md", doc / "CHANGELOG.md")
-    for directory in ("docs", "deploy"):
-        for source in (ROOT / directory).rglob("*"):
-            if source.is_file() and "__pycache__" not in source.parts and source.suffix != ".pyc":
-                install_file(source, doc / directory / source.relative_to(ROOT / directory))
+    install_documents(ROOT, doc / "docs")
     # No active config or database is shipped. Their root-only directories are
     # created by postinst; an example's interface names never mutate the host.
 

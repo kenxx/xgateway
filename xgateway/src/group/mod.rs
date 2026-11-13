@@ -15,7 +15,7 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use tokio::sync::watch;
 
 use crate::{
-    config::{GroupConfig, GroupKind, LbStrategy, NodeConfig},
+    config::{GroupConfig, GroupKind, LbStrategy, NodeConfig, valid_proxy_name},
     store::Store,
 };
 
@@ -271,6 +271,33 @@ pub struct GroupManager {
 }
 
 impl GroupManager {
+    pub(crate) fn memory_usage(&self) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::size_of::<Self>()
+            + std::mem::size_of::<Inner>()
+            + inner.nodes.capacity() * (std::mem::size_of::<(String, Arc<NodeConfig>)>() + 1)
+            + inner.groups.capacity() * (std::mem::size_of::<(String, Arc<GroupConfig>)>() + 1)
+            + inner.group_states.capacity() * (std::mem::size_of::<(String, GroupState)>() + 1)
+            + inner.health.capacity() * (std::mem::size_of::<(String, HealthState)>() + 1)
+            + inner.schedules.capacity() * (std::mem::size_of::<(String, ProbeSchedule)>() + 1)
+            + inner
+                .nodes
+                .iter()
+                .map(|(name, node)| {
+                    name.capacity() + serde_json::to_vec(node.as_ref()).map_or(0, |v| v.len()) * 2
+                })
+                .sum::<usize>()
+            + inner
+                .groups
+                .iter()
+                .map(|(name, group)| {
+                    name.capacity()
+                        + std::mem::size_of::<GroupConfig>()
+                        + 2 * std::mem::size_of::<usize>()
+                        + serde_json::to_vec(group.as_ref()).map_or(0, |v| v.len()) * 2
+                })
+                .sum::<usize>()
+    }
     /// A diagnostic owns its own RR, selection and health state. Immutable
     /// node definitions may be shared, but no write reaches the live manager.
     pub fn diagnostic_clone(&self) -> Self {
@@ -896,8 +923,7 @@ fn build_inner(
 ) -> Result<Inner> {
     let mut node_map = HashMap::new();
     for node in nodes {
-        if node.name.is_empty()
-            || matches!(node.name.as_str(), "DIRECT" | "REJECT")
+        if !valid_proxy_name(&node.name)
             || node_map
                 .insert(node.name.clone(), Arc::new(node.clone()))
                 .is_some()
@@ -907,8 +933,7 @@ fn build_inner(
     }
     let mut group_map = HashMap::new();
     for group in groups {
-        if group.name.is_empty()
-            || matches!(group.name.as_str(), "DIRECT" | "REJECT")
+        if !valid_proxy_name(&group.name)
             || node_map.contains_key(&group.name)
             || group_map
                 .insert(group.name.clone(), Arc::new(group.clone()))

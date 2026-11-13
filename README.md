@@ -2,7 +2,7 @@
 
 为一个或多个 LAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。每个 LAN 独立分配地址，共享出口和代理规则。分流由 tc/eBPF 完成，支持内核直连及 Shadowsocks 2022 代理。
 
-已实现 [核心设计 v0.3](docs/design-v0.3.md) 和 [管理 API v0.2](docs/api-v0.2.md)，管理接口路径为 `/api/v1`。项目仍处于早期实现与验证阶段，提供 daemon、Web 管理后台、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口。接口定义见 [OpenAPI 3.1](docs/openapi.json)，[API 原稿 v0.1](docs/api-v0.1.md) 保留供对照。
+提供 IPv4 多 LAN 网关、Web 管理后台、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口。管理接口路径为 `/api/v1`，实现契约见[管理 API](docs/api-v0.2.md)与[OpenAPI 3.1](docs/openapi.json)，代码职责见[架构说明](docs/architecture.md)。
 
 ## 核心能力
 
@@ -50,11 +50,11 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web build
 ```
 
-产物为 `web/dist/`。构建 Deb/tar 前必须生成此目录；Actions 自动构建并包含全部页面资源。开发模式和前端模块说明见 [web/README.md](web/README.md)。
+产物为 `web/dist/`。构建 Deb/tar 前必须生成此目录；Actions 自动构建并包含全部页面资源。开发模式和前端模块说明见 [前端开发说明](https://github.com/kenxx/xgateway/blob/main/web/README.md)。
 
 ## Binary Release
 
-在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64，并发布 `.deb` 与 tar 包到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。包包含 daemon、CLI、同版本 eBPF、Web 后台、配置工具、systemd 单元与 SHA256 校验文件。首个版本为 `0.0.1`。
+在开发分支通过 Changesets 提交变更说明，代码 PR 合并到 `main` 后，Actions 自动维护指向 `main` 的版本 PR；版本 PR 合并到 `main` 后，编译 Linux amd64/arm64，并发布 `.deb` 与 tar 包到 [GitHub Releases](https://github.com/kenxx/xgateway/releases)。包包含 daemon、CLI、同版本 eBPF、Web 后台、配置工具、systemd 单元与 SHA256 校验文件。当前版本见 `CHANGELOG.md`。
 
 ```bash
 npm ci --ignore-scripts
@@ -93,7 +93,7 @@ sudo cat /etc/xgateway/tokens/web-admin
 [config.example.yaml](config.example.yaml) 是可解析的完整示例，包含可选 API 的注释配置。里面的 SS 地址和全零密钥只展示格式，部署前必须替换，并调整接口和网段。
 
 ```bash
-# 校验配置、规则、provider 和已配置的 token 文件。
+# 仅校验本地 YAML 的语法、字段类型和静态配置约束。
 target/release/xgatewayd --check -c config.example.yaml
 
 # 在目标网关上运行；事先挂载 bpffs。
@@ -102,9 +102,9 @@ sudo target/release/xgatewayd -c /etc/xgateway/config.yaml \
   --bpf-object target/bpfel-unknown-none/release/xgateway-ebpf
 ```
 
-`--check` 读取本地 provider，或按配置的 `via` 下载远程 provider；下载失败可读取上一有效缓存。校验只使用内存输入，不创建或更新 provider 缓存、SQLite、staging 或宿主网络。配置含受保护 token 文件时，调用者需要相应读取权限。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
+`--check` 只读取指定的 YAML 文件，检查语法、字段类型和静态配置约束，不发起网络连接，不读取 provider、缓存或 token 文件，也不创建或更新 SQLite、staging 或宿主网络。provider 内容、完整规则编译和 token 文件校验在启动或重新加载时执行。本地 provider 路径相对于配置文件目录。时长使用 `12h`、`180s`、`50ms` 等字符串；MAC 地址加引号；布尔值使用 `true` / `false`。
 
-[deploy/xgateway.service](deploy/xgateway.service) 与 `xgateway-bpffs.service` 配套使用，由后者复用或自动挂载 bpffs。Deb 包会完整安装这两个单元和前置检查工具；tar 的手工安装步骤见包内 `INSTALL.md`。daemon 单元保持 `ProtectSystem=strict`，只允许写配置目录、state/runtime 目录与 bpffs。
+[systemd 服务单元](docs/deployment.md) 与 `xgateway-bpffs.service` 配套使用，由后者复用或自动挂载 bpffs。Deb 包会完整安装这两个单元和前置检查工具；tar 的手工安装步骤见包内 `INSTALL.md`。daemon 单元保持 `ProtectSystem=strict`，只允许写配置目录、state/runtime 目录与 bpffs。
 
 `/etc/xgateway` 应由 root 管理。daemon 在配置旁写入私有 `.config.yaml.xgateway-state.json`（root、0600），保存配置与数据库路径，供配置损坏时查找未完成提交并恢复；不会把节点密钥或 token 写进 locator。配置文件监控和 `systemctl reload xgateway` 都会准备并提交新候选。
 
@@ -296,7 +296,7 @@ python3 scripts/kernel-vm.py --daemon target/release/xgatewayd
 - 非本机 IPv4 分片当前丢弃，防止无法解析端口的分片绕过分流；需要关注路径 MTU。
 - 规则、节点、组、DNS、各 LAN 的 DHCP 与 API token 可热更新。LAN 增删/名称/接口/地址、WAN 接口、routing mark/table、数据库路径、DNS/proxy/API 监听、UDS 路径、API 启停、allow-lan、metrics-auth 和 ui-directory 变化需要停机重配。
 - 同名 LAN 被删除后重建，若 ifindex 改变，宿主 reconcile 返回 `restart_required`，需要重启 daemon 重新绑定 socket。清理不会修改同名新接口的地址或 sysctl。
-- 同一个 IP 被不同域名解析时使用最近一次域名并累计冲突；共享 CDN 地址仍有设计稿所述限制。
+- 同一个 IP 被不同域名解析时使用最近一次域名并累计冲突；共享 CDN 地址可能导致后解析域名的策略影响新连接。
 - 代理连接不能跨 daemon 重启继续传输；持续 TCP 保护保证旧包安全，客户端需要重连。UDP 终止允许下一数据报建立新 association，不是永久封禁。
 - TCP 保护容量为 65,536；容量不足时管理终止失败，超过 `group-drain-max` 的强制排空延后，保留旧 listener/组号。完整扫描或保护尚未确认时同样延后，不提前释放有引用的资源。
 - FLOW 数量是可淘汰缓存的观测，不是全网活动连接数；未能证明的规则/节点归属和不完整计数显示 null。历史元数据有引用保留期及预算，达到配额会拒绝新提交。
@@ -320,7 +320,8 @@ xgateway/proto/         # 固定版本官方 GeoIP/GeoSite protobuf schema
 xgateway/tests/         # 特权包路径及管理 API 集成测试
 web/                   # pnpm/Vite/React/TypeScript/Tailwind 管理后台
 scripts/                # eBPF/包构建、版本管理与隔离内核测试
-docs/design-v0.3.md     # 历史核心设计稿
+docs/architecture.md   # 当前架构与模块边界
+docs/archive/           # 历史设计、审查与验证记录（不随包分发）
 docs/api-v0.2.md        # 已实现管理 API 契约
 docs/openapi.json      # 导出的 OpenAPI 3.1 定义
 deploy/                 # systemd、首次配置工具与Deb生命周期脚本

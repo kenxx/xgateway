@@ -81,9 +81,10 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
       setLoading(true);
       setError(null);
       try {
-        const value = await client.get<T>(path, prepareQuery?.(stableQuery) ?? stableQuery, {
-          signal: controller.signal,
-        });
+        // Rolling time bounds are captured when a queued request starts. Timer
+        // ticks keep the same identity and cannot cancel a slow request.
+        const parameters = prepareQuery ? prepareQuery(stableQuery) : stableQuery;
+        const value = await client.get<T>(path, parameters, { signal: controller.signal });
         if (path === '/traffic') trafficValue(value);
         if (!controller.signal.aborted) setData(value);
       } catch (failure) {
@@ -95,7 +96,8 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
     refreshRequest.current = () => { void queue.refresh(); };
     void queue.refresh();
     const timer = refreshIntervalMs && refreshIntervalMs > 0 ? setInterval(() => {
-      if (document.visibilityState === 'visible') void queue.refresh();
+      if (typeof document === 'undefined' || document.visibilityState === 'visible')
+        void queue.refresh();
     }, refreshIntervalMs) : undefined;
     return () => {
       if (timer !== undefined) clearInterval(timer);

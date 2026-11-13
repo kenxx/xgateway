@@ -186,10 +186,11 @@ fn byte_identical_publication_clears_stale_provider_status_without_replacing_pay
         local: vec![],
         providers: Arc::new(BTreeMap::from([(
             "remote".into(),
-            Arc::new(crate::providers::parse_provider(&spec, b"example.org\n").unwrap()),
+            crate::providers::parse_provider(&spec, b"example.org\n").unwrap(),
         )])),
         provider_bytes: BTreeMap::from([("remote".into(), Arc::new(b"example.org\n".to_vec()))]),
         provider_errors: BTreeMap::from([("remote".into(), "offline".into())]),
+        checked_providers: BTreeSet::new(),
         refreshed_providers: BTreeMap::new(),
         verify_root: false,
         digest: "same".into(),

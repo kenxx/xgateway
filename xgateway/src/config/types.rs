@@ -31,6 +31,8 @@ pub struct Config {
     pub proxy: ProxyConfig,
     #[serde(default)]
     pub rule_providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default)]
+    pub runtime: RuntimeConfig,
     pub rules: Vec<String>,
     #[serde(default)]
     pub api: Option<ApiConfig>,
@@ -88,6 +90,8 @@ struct ConfigInput {
     proxy: ProxyConfig,
     #[serde(default)]
     rule_providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default)]
+    runtime: RuntimeConfig,
     rules: Vec<String>,
     #[serde(default)]
     api: Option<ApiConfig>,
@@ -120,6 +124,7 @@ impl TryFrom<ConfigInput> for Config {
             flow: input.flow,
             proxy: input.proxy,
             rule_providers: input.rule_providers,
+            runtime: input.runtime,
             rules: input.rules,
             api: input.api,
         })
@@ -381,5 +386,27 @@ pub enum ApiRole {
 impl ApiRole {
     pub fn permits(self, required: Self) -> bool {
         self == Self::Admin || required == Self::Read
+    }
+}
+
+/// Configuration-owned memory, separate from proxy buffers and process RSS.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RuntimeConfig {
+    pub config_memory_limit_mib: usize,
+    pub preparation_concurrency: usize,
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub retired_grace: Duration,
+    #[serde(deserialize_with = "duration", serialize_with = "serialize_duration")]
+    pub provider_retry_max: Duration,
+}
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            config_memory_limit_mib: 512,
+            preparation_concurrency: 1,
+            retired_grace: Duration::from_secs(30),
+            provider_retry_max: Duration::from_secs(1800),
+        }
     }
 }

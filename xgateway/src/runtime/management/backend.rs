@@ -107,6 +107,7 @@ impl Backend for GatewayApi {
     fn metrics(&self) -> BoxFuture<'_, ApiResult<String>> {
         Box::pin(async move {
             GatewayMetrics {
+                resources: self.resources.clone(),
                 selector: self.selector.clone(),
                 bpf: self.bpf.clone(),
                 telemetry: self.telemetry.clone(),

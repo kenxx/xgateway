@@ -32,10 +32,10 @@ fn snapshot(generation: u32, name: &str, password: &str) -> Arc<Snapshot> {
         retired: BTreeMap::new(),
     })
 }
-fn history() -> BTreeMap<u32, Arc<Snapshot>> {
+fn history() -> BTreeMap<u32, Arc<HistoricalSnapshot>> {
     BTreeMap::from([
-        (1, snapshot(1, "old-group", "old-secret")),
-        (2, snapshot(2, "new-group", "new-secret")),
+        (1, snapshot(1, "old-group", "old-secret").historical()),
+        (2, snapshot(2, "new-group", "new-secret").historical()),
     ])
 }
 fn stats() -> Vec<(StatsKey, Stats)> {
@@ -145,7 +145,7 @@ fn dns_rule_counters_scope_generations_sum_targets_and_mark_loss() {
 #[test]
 fn counters_aggregate_all_targets_and_preserve_generation_payload_identity() {
     let history = history();
-    let old_id = node_definition_id(&history[&1].config.nodes[0]);
+    let old_id = history[&1].node_definition_ids["same-node"].clone();
     let values = collect_rule_counters(&history, &stats(), true, &[proxy(1, "old-group", &old_id)]);
     assert_eq!(values[&(1, 0)]["dataplane_packets_total"], "5");
     assert_eq!(values[&(1, 0)]["dataplane_l3_bytes_total"], "200");
@@ -197,8 +197,8 @@ fn reused_target_and_node_names_keep_immutable_old_definitions() {
     assert_eq!(target_at(2, 99, &history)["type"], "unknown");
     assert_eq!(rule_json(1, 0, &history)["text"], "MATCH,old-group");
     assert!(rule_json(0, u16::MAX, &history).is_null());
-    let current = &history[&2];
-    let old_id = node_definition_id(&history[&1].config.nodes[0]);
+    let current = &snapshot(2, "new-group", "new-secret");
+    let old_id = history[&1].node_definition_ids["same-node"].clone();
     let new_id = node_definition_id(&current.config.nodes[0]);
     assert_ne!(old_id, new_id);
     let mut view = ReadView::new(
@@ -243,6 +243,7 @@ fn source_observation_distinguishes_changed_bytes_and_unreadable_dependencies() 
         provider_bytes: BTreeMap::new(),
         provider_errors: BTreeMap::new(),
         refreshed_providers: BTreeMap::new(),
+        checked_providers: Default::default(),
         verify_root: true,
         digest: "opaque".into(),
         bytes: 5,

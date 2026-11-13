@@ -43,35 +43,12 @@ pub(super) async fn prepare_reload(
 
 pub(super) fn private_selector(config: &Config, live: &Arc<Selector>) -> Result<Arc<Selector>> {
     let previous = live.snapshot.load_full();
-    let groups = Arc::new(
-        previous
-            .groups
-            .prepare_reload(&config.groups, &config.nodes)?,
-    );
-    let registry = previous
-        .registry
-        .prepare(&group_names(config), Instant::now())?;
-    Ok(Arc::new(Selector {
-        snapshot: ArcSwap::from_pointee(Snapshot {
-            config: config.clone(),
-            rules: previous.rules.clone(),
-            providers: previous.providers.clone(),
-            groups,
-            registry,
-            retired: previous.retired.clone(),
-            generation: previous.generation,
-        }),
-        staging: ArcSwapOption::empty(),
-        dns: Mutex::new(
-            live.dns
-                .lock()
-                .map_err(|_| anyhow!("DNS lock poisoned"))?
-                .clone(),
-        ),
-        sessions: crate::proxy::SessionRegistry::new(candidates::opaque_id("diagnostic")),
-        flow_control: Arc::new(KernelFlowControl::default()),
-        history: Mutex::new(BTreeMap::new()),
-    }))
+    let dns = live
+        .dns
+        .lock()
+        .map_err(|_| anyhow!("DNS lock poisoned"))?
+        .clone();
+    Selector::isolated(&previous, config, dns)
 }
 
 #[derive(Debug)]
@@ -185,7 +162,7 @@ pub(super) async fn commit_reload(
         .history
         .lock()
         .map_err(|_| anyhow!("history lock poisoned"))?
-        .insert(next.generation, next.clone());
+        .insert(next.generation, next.historical());
     selector.staging.store(Some(next.clone()));
     let staging = StagingGuard(selector.clone());
     // Both protocols are already bound and serving before an eBPF map can

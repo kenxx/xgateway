@@ -85,7 +85,7 @@ pub fn parse_clash(text: &str, behavior: &str) -> Result<RuleSet> {
             _ => unreachable!(),
         };
         if let Some(matcher) = matcher {
-            set.rules.push(matcher);
+            set.rules.try_push(matcher)?;
         }
     }
     Ok(set)
@@ -145,7 +145,7 @@ fn validate_domain(value: &str) -> Result<String> {
             && !value.contains(char::is_whitespace),
         "invalid provider domain {value:?}"
     );
-    Ok(value.to_ascii_lowercase())
+    crate::rules::domain::canonical_name(value)
 }
 
 /// Clash `*` consumes one label, `.` consumes one or more labels, and `+.`

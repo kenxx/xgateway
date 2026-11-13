@@ -43,6 +43,7 @@ pub struct Bpf {
     guard_links: BTreeMap<String, SchedClassifierLink>,
     attached_interfaces: BTreeSet<String>,
     owner: u64,
+    history_scan: batch::GenerationScan,
     flow_cleanup_cursor: batch::BatchCursor<xgateway_common::FlowEntry>,
     dns_cleanup_cursor: batch::BatchCursor<xgateway_common::DnsEntry, u32>,
     guard_reclaim_cursor: batch::BatchCursor<xgateway_common::TcpGuard>,

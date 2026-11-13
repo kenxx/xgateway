@@ -50,6 +50,14 @@ impl TrafficQuery {
                 "traffic range must be positive, no more than 31 days, and not in the future",
             ));
         }
+        // Retention deletes whole hour buckets. Do not present an expired
+        // interval as a complete zero-traffic report.
+        let oldest_hour = (now - RETENTION_SECONDS).max(0) / 3600 * 3600;
+        if from < oldest_hour {
+            return Err(ViewError::invalid(
+                "traffic history is retained for at most 31 days",
+            ));
+        }
         if ![60, 300, 900, 3600, 86400].contains(&interval) || !(1..=1000).contains(&top) {
             return Err(ViewError::invalid(
                 "use interval 60/300/900/3600/86400, at most 1440 points and top 1..1000",

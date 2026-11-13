@@ -1,0 +1,2 @@
+# Frozen benchmark evidence is generated; preserve original whitespace and hashes.
+docs/benchmarks/engineering-review-2026-11-12/** linguist-generated=true -whitespace

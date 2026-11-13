@@ -131,13 +131,17 @@ mod tests {
             )
             .unwrap();
             assert_eq!(command.operation_type(), "rule_provider.update");
-            assert!(matches!(
-                command,
+            match command {
                 ControlCommand::UpdateProviders {
+                    names,
                     expected_generation: 7,
-                    ..
-                }
-            ));
+                } => assert_eq!(
+                    names,
+                    (path == "/rule-providers/remote/update")
+                        .then(|| BTreeSet::from(["remote".into()])),
+                ),
+                _ => panic!("expected a provider update command"),
+            }
             assert_eq!(
                 ControlCommand::parse(
                     "POST",

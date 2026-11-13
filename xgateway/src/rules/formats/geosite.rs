@@ -50,17 +50,27 @@ pub fn parse_geosite_dat(bytes: &[u8]) -> Result<RuleSet> {
                     .all(|attr| !attr.is_empty() && !attr.contains('@')),
                 "invalid GeoSite attribute key"
             );
-            let rule_index = set.rules.len();
-            set.rules.push(matcher);
+            crate::rules::model::charge_matcher(&matcher)?;
+            crate::rules::model::charge_parse(
+                std::mem::size_of::<GeositeEntry>()
+                    + attributes
+                        .iter()
+                        .map(|attribute| attribute.capacity() + 64)
+                        .sum::<usize>(),
+            )?;
             entries.push(GeositeEntry {
-                rule_index,
+                matcher: std::sync::Arc::new(matcher),
                 attributes,
             });
         }
-        set.categories.insert(
-            code.clone(),
-            entries.iter().map(|entry| entry.rule_index).collect(),
-        );
+        let rules = crate::rules::model::MatcherList::try_from_shared(
+            entries.iter().map(|entry| entry.matcher.clone()),
+        )?;
+        for matcher in rules.shared() {
+            set.rules.try_push_shared(matcher.clone())?;
+        }
+        set.categories.insert(code.clone(), rules);
+        // Attribute filters are derived lazily from entries, without eager views.
         set.geosite_entries.insert(code, entries);
     }
     Ok(set)
@@ -134,8 +144,14 @@ mod tests {
         // Category and attribute metadata reference the sole matcher pool.
         assert_eq!(set.rules.len(), 4);
         assert_eq!(set.categories.len(), 1);
-        assert_eq!(set.categories[code], [0, 1, 2, 3]);
-        assert_eq!(set.geosite_entries[code][2].rule_index, 2);
+        for (pooled, categorized) in set.rules.shared().zip(set.categories[code].shared()) {
+            assert!(std::sync::Arc::ptr_eq(pooled, categorized));
+        }
+        let selected = set.category("geolocation-!cn@ads").unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            selected.shared().next().unwrap(),
+            &set.geosite_entries[code][2].matcher,
+        ));
     }
 
     #[test]

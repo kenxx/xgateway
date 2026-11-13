@@ -77,9 +77,9 @@ export default function TrafficPage() {
     interval: selectedRange.interval,
     top: 200, lan, ip, client_id: client, node,
   }), [selectedRange, lan, ip, client, node]);
-  const prepareQuery = useCallback((parameters: Query) => {
-    const end = Math.floor(Date.now() / 1000) + 1;
-    return { ...parameters, from: end - selectedRange.seconds, to: end };
+  const prepareQuery = useCallback((parameters: Query): Query => {
+    const to = Math.floor(Date.now() / 1000) + 1;
+    return { ...parameters, from: to - selectedRange.seconds, to };
   }, [selectedRange]);
   const data = useQuery<Traffic>('/traffic', query, { prepareQuery, refreshIntervalMs: 15000 });
   const system = useQuery<System>('/system', undefined, { eventFamilies: ['config'] });

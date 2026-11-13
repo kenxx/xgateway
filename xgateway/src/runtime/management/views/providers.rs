@@ -53,7 +53,7 @@ pub(super) fn provider_entries(provider: &RuleSet) -> usize {
     if !provider.geosite_entries.is_empty() {
         provider.geosite_entries.values().map(Vec::len).sum()
     } else if !provider.categories.is_empty() {
-        provider.categories.values().map(Vec::len).sum()
+        provider.categories.values().map(|rules| rules.len()).sum()
     } else {
         provider.rules.len()
     }

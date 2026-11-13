@@ -412,3 +412,11 @@ async fn shutdown_remains_responsive_during_pending_preparation() {
         .unwrap()
         .unwrap();
 }
+
+#[test]
+fn configuration_memory_policy_changes_require_restart() {
+    let before = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    let mut after = before.clone();
+    after.runtime.config_memory_limit_mib *= 2;
+    assert!(management::restart_fields(&before, &after).contains(&"runtime".into()));
+}

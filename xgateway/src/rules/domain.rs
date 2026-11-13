@@ -12,6 +12,15 @@ struct SuffixNode {
     children: HashMap<String, SuffixNode>,
 }
 
+fn suffix_bytes(node: &SuffixNode) -> usize {
+    node.children.capacity() * (std::mem::size_of::<(String, SuffixNode)>() + 1)
+        + node
+            .children
+            .iter()
+            .map(|(label, child)| label.capacity() + suffix_bytes(child))
+            .sum::<usize>()
+}
+
 /// Each index returns the smallest original rule position. Overlapping
 /// keyword matches must all be examined; leftmost-first would lose earlier
 /// rules whose keywords occur later in the query name.
@@ -23,17 +32,32 @@ pub struct DomainMatcher {
     keyword_rules: Vec<Decision>,
     regexes: RegexSet,
     regex_rules: Vec<Decision>,
+    regex_estimated_bytes: usize,
 }
 
 impl DomainMatcher {
     pub fn compile<'a>(rules: impl IntoIterator<Item = (&'a Matcher, Decision)>) -> Result<Self> {
+        Self::compile_limited(rules, usize::MAX)
+    }
+    pub fn compile_limited<'a>(
+        rules: impl IntoIterator<Item = (&'a Matcher, Decision)>,
+        maximum: usize,
+    ) -> Result<Self> {
         let mut exact = HashMap::new();
         let mut suffix = SuffixNode::default();
         let mut keywords = Vec::new();
         let mut keyword_rules = Vec::new();
         let mut regexes = Vec::new();
         let mut regex_rules = Vec::new();
-        for (matcher, decision) in rules {
+        for (index, (matcher, decision)) in rules.into_iter().enumerate() {
+            if maximum != usize::MAX && index % 256 == 0 {
+                let owned = exact.capacity() * (std::mem::size_of::<(String, Decision)>() + 1)
+                    + exact.keys().map(String::capacity).sum::<usize>()
+                    + suffix_bytes(&suffix)
+                    + keywords.iter().map(String::capacity).sum::<usize>()
+                    + regexes.iter().map(String::capacity).sum::<usize>();
+                anyhow::ensure!(owned <= maximum, "domain compilation resource_limit");
+            }
             match matcher {
                 Matcher::Domain(name) => {
                     let name = canonical_name(name)?;
@@ -73,22 +97,48 @@ impl DomainMatcher {
                     .context("compile domain keywords")?,
             )
         };
-        let regexes = RegexSetBuilder::new(&regexes)
-            .case_insensitive(true)
+        let regex_estimated_bytes = regexes
+            .iter()
+            .map(|pattern| pattern.len().saturating_mul(128).saturating_add(1024))
+            .sum();
+        let mut builder = RegexSetBuilder::new(&regexes);
+        builder.case_insensitive(true);
+        if maximum != usize::MAX {
+            builder.size_limit(maximum / 2).dfa_size_limit(maximum / 2);
+        }
+        let regexes = builder
             .build()
             .context("compile domain regular expressions")?;
-        Ok(Self {
+        let compiled = Self {
             exact,
             suffix,
             keywords,
             keyword_rules,
             regexes,
             regex_rules,
-        })
+            regex_estimated_bytes,
+        };
+        anyhow::ensure!(
+            compiled.memory_usage() <= maximum,
+            "domain compilation resource_limit"
+        );
+        Ok(compiled)
+    }
+
+    /// Container capacities and automaton storage; regex storage remains an
+    /// explicit estimate because RegexSet does not expose its heap size.
+    pub fn memory_usage(&self) -> usize {
+        self.exact.capacity() * (std::mem::size_of::<(String, Decision)>() + 1)
+            + self.exact.keys().map(String::capacity).sum::<usize>()
+            + suffix_bytes(&self.suffix)
+            + self.keywords.as_ref().map_or(0, AhoCorasick::memory_usage)
+            + (self.keyword_rules.capacity() + self.regex_rules.capacity())
+                * std::mem::size_of::<Decision>()
+            + self.regex_estimated_bytes
     }
 
     pub fn decide(&self, domain: &str) -> Option<Decision> {
-        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        let domain = canonical_name(domain).ok()?;
         let mut best = self.exact.get(&domain).copied();
         let mut node = &self.suffix;
         for label in domain.rsplit('.') {
@@ -113,20 +163,7 @@ impl DomainMatcher {
 }
 
 pub(crate) fn canonical_name(name: &str) -> Result<String> {
-    let name = name.trim_end_matches('.').to_ascii_lowercase();
-    if name.is_empty()
-        || name.len() > 253
-        || name.split('.').any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label
-                    .chars()
-                    .any(|c| c.is_whitespace() || matches!(c, '*' | ',' | '/' | ':'))
-        })
-    {
-        bail!("invalid domain name {name:?}");
-    }
-    Ok(name)
+    crate::domain::normalize_domain(name)
 }
 
 pub(crate) fn earlier(a: Decision, b: Decision) -> Decision {
@@ -184,6 +221,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(matcher.decide("abc.test"), Some(decision(0)));
+    }
+
+    #[test]
+    fn unicode_exact_suffix_and_api_queries_share_idna_names() {
+        let patterns = [
+            Matcher::Domain("例子.中国".into()),
+            Matcher::DomainSuffix("例子.中国".into()),
+        ];
+        let matcher = DomainMatcher::compile(
+            patterns
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m, decision(i as u16))),
+        )
+        .unwrap();
+        let ascii = crate::api::views::normalize_domain("例子.中国.").unwrap();
+        assert_eq!(matcher.decide(&ascii), Some(decision(0)));
+        assert_eq!(matcher.decide("例子.中国"), Some(decision(0)));
+        assert_eq!(matcher.decide(&format!("www.{ascii}")), Some(decision(1)));
+        assert_eq!(matcher.decide("www.例子.中国"), Some(decision(1)));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 # FD 过载恢复验证（2026-10-20）
 
+> 历史归档：记录当时的设计或验证结果，不作为当前实现与部署契约。现行说明见[代码结构与职责](../architecture.md)、[管理 API](../api-v0.2.md)和[部署说明](../deployment.md)。
+
 ## 环境与范围
 
 - 产品工作分支：`fix/fd-resource-budget`，基于 `0580ebf409efa87af76f83fd71dc47ef530b0eeb`。
@@ -67,4 +69,4 @@ VM 打包过程会 strip 二进制；VM 实际运行文件的 SHA256 为 `0984ba
 
 这些工作区实验产物不随仓库安装。验收脚本运行前固定的 SHA256 为 `a3b21c969901bc8c3ee3734e534dad843a21e46af4ea3352ede8f95ec7517f89`；两个 VM 的 manifest 记录了脚本及打包输入二进制的哈希。
 
-实现及部署行为见 [FD 资源预算](fd-resource-budget.md)。
+实现及部署行为见 [FD 资源预算](../fd-resource-budget.md)。

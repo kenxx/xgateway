@@ -173,21 +173,14 @@ pub fn normalize_dns_host(value: &str) -> Result<String> {
     if let Ok(ip) = value.parse::<IpAddr>() {
         return Ok(ip.to_string());
     }
-    let host = idna::domain_to_ascii(value.strip_suffix('.').unwrap_or(value))
-        .map_err(|_| anyhow::anyhow!("invalid DNS upstream hostname"))?
-        .to_ascii_lowercase();
-    if host.is_empty()
-        || host.len() > 253
-        || host.split('.').any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || !label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-    {
+    let host = crate::domain::normalize_domain(value)?;
+    if host.split('.').any(|label| {
+        label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
         bail!("invalid DNS upstream hostname");
     }
     Ok(host)

@@ -319,9 +319,9 @@ fn retained_rules_keep_generation_text_and_decimal_counters() {
     let mut view = test_view(&["MATCH,proxy"], LbStrategy::RoundRobin);
     view.historical_rules.insert(
         1,
-        Arc::new(
-            Rules::compile(&["MATCH,DIRECT".into()], &BTreeMap::new(), &BTreeMap::new()).unwrap(),
-        ),
+        Rules::compile(&["MATCH,DIRECT".into()], &BTreeMap::new(), &BTreeMap::new())
+            .unwrap()
+            .metadata(),
     );
     view.rule_counters.insert(
         (1, 0),

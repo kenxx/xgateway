@@ -268,7 +268,7 @@ fn warm_workers(runtime: &tokio::runtime::Runtime) {
     // Equal tiny production prepare/update calls warm executor/TLS/thread-local
     // initialization. Actual large inputs are built only after this warmup.
     let source = Source::Effective {
-        config: Box::new(input_config()),
+        config: input_config().into(),
         root: root_input(),
     };
     let downloader = Arc::new(Download {
@@ -331,12 +331,12 @@ fn provider_case(case: &str, count: usize, queries: usize) -> Value {
         assert_eq!(selected.len(), count.div_ceil(6));
         for (position, rule) in selected.iter().enumerate() {
             assert_eq!(
-                rule,
-                &Matcher::DomainSuffix(format!(
+                format!("{rule:?}"),
+                format!("{:?}", Matcher::DomainSuffix(format!(
                     "r{}.g{}.example.com",
                     position * 6,
                     position * 6 % 64
-                ))
+                )))
             );
         }
         return json!({"case":case,"count":count,"queries":0,"fixture_sha256":fixture_sha256,
@@ -349,7 +349,7 @@ fn provider_case(case: &str, count: usize, queries: usize) -> Value {
         calls: AtomicUsize::new(0),
     });
     let source = Source::Effective {
-        config: Box::new(input_config()),
+        config: input_config().into(),
         root: root_input(),
     };
     let (inputs, initial) = measure(|| {

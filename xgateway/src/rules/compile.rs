@@ -21,7 +21,14 @@ pub struct IpMatcher {
 
 impl IpMatcher {
     pub fn compile(rules: impl IntoIterator<Item = (Ipv4Net, Decision)>) -> Self {
+        Self::compile_limited(rules, usize::MAX).expect("unlimited compilation")
+    }
+    pub fn compile_limited(
+        rules: impl IntoIterator<Item = (Ipv4Net, Decision)>,
+        maximum: usize,
+    ) -> anyhow::Result<Self> {
         let mut compiled = Self::default();
+        let mut allocated_nodes = 0usize;
         for (network, decision) in rules {
             let network = network.trunc();
             let address = u32::from(network.network());
@@ -32,6 +39,16 @@ impl IpMatcher {
                     break;
                 }
                 let bit = ((address >> (31 - depth)) & 1) as usize;
+                if node.children[bit].is_none() {
+                    allocated_nodes += 1;
+                    anyhow::ensure!(
+                        allocated_nodes.saturating_mul(std::mem::size_of::<Node>())
+                            + compiled.prefixes.capacity()
+                                * std::mem::size_of::<(Ipv4Net, Decision)>()
+                            <= maximum,
+                        "IP compilation resource_limit"
+                    );
+                }
                 node = node.children[bit].get_or_insert_with(|| Box::new(Node::default()));
                 covered = node.decision.is_some();
             }
@@ -40,7 +57,22 @@ impl IpMatcher {
                 compiled.prefixes.push((network, decision));
             }
         }
-        compiled
+        anyhow::ensure!(
+            compiled.memory_usage() <= maximum,
+            "IP compilation resource_limit"
+        );
+        Ok(compiled)
+    }
+
+    pub fn memory_usage(&self) -> usize {
+        fn nodes(node: &Node) -> usize {
+            node.children
+                .iter()
+                .flatten()
+                .map(|child| std::mem::size_of::<Node>() + nodes(child))
+                .sum()
+        }
+        nodes(&self.root) + self.prefixes.capacity() * std::mem::size_of::<(Ipv4Net, Decision)>()
     }
 
     pub fn decide(&self, address: Ipv4Addr) -> Option<Decision> {

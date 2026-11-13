@@ -27,9 +27,10 @@ pub(super) async fn apply_candidate(
         .map_err(|_| anyhow!("input lock poisoned"))?
         .clone();
     let comparison = inputs.clone();
+    let comparison_previous = previous_inputs.clone();
     let previous_source_sha = previous_inputs.root.sha256.clone();
     let changed =
-        candidates::blocking(move || Ok(comparison.changed_from(&previous_inputs))).await?;
+        candidates::blocking(move || Ok(comparison.changed_from(&comparison_previous))).await?;
     if !changed {
         context
             .manager
@@ -39,6 +40,7 @@ pub(super) async fn apply_candidate(
                 &inputs.refreshed_providers,
             )
             .await?;
+        api.mark_providers_applied(&inputs, &previous_inputs)?;
         let result = json!({"changed":false,"config_generation":current.generation,"source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest});
         api.control
             .append_change(
@@ -60,7 +62,9 @@ pub(super) async fn apply_candidate(
         // A byte-identical reload can still recover a provider that previously
         // fell back to its cache. Keep shared payloads and publish its new status.
         publish_provider_observations(api, &inputs)?;
-        let _ = tokio::fs::remove_dir_all(&request.staged).await;
+        if !request.staged.as_os_str().is_empty() {
+            let _ = tokio::fs::remove_dir_all(&request.staged).await;
+        }
         return Ok(result);
     }
     let mut prepared = request
@@ -72,7 +76,7 @@ pub(super) async fn apply_candidate(
         // Maintenance can release an ID without changing generation. Rebind
         // against the current registry after dropping obsolete staged sockets.
         drop(prepared);
-        prepared = management::prepare_frozen(&inputs, api.selector.clone(), true).await?;
+        prepared = api.prepare_candidate(&inputs, true).await?;
     }
     let host = Arc::new(HostManager::open(&prepared.next.config, api.metrics_addr).await?);
     let record_inputs = inputs.clone();
@@ -106,7 +110,11 @@ pub(super) async fn apply_candidate(
         json!({"config_generation":current.generation,"source_sha256":previous_source_sha}),
         json!({"config_generation":generation,"source_sha256":inputs.root.sha256,"candidate_digest":inputs.digest,"staging_path":request.staged,"manifest_sha256":record.manifest_sha256,"invalidated_overrides":invalidated_overrides,"group_targets":next.registry.target_map()}),Some("config.reloaded"),true);
     intent_request.target_generation = Some(generation);
-    request._staged.preserve();
+    request
+        ._staged
+        .as_mut()
+        .context("changed candidate has no staged inputs")?
+        .preserve();
     let archive_labels = next.rules.rule_labels().to_vec();
     let archive_names = archive_targets(&next);
     let intent = match api
@@ -141,7 +149,9 @@ pub(super) async fn apply_candidate(
             api.control
                 .discard_generation_reservation(generation)
                 .await?;
-            let _ = tokio::fs::remove_dir_all(&request.staged).await;
+            if !request.staged.as_os_str().is_empty() {
+                let _ = tokio::fs::remove_dir_all(&request.staged).await;
+            }
             return Err(error);
         }
     };
@@ -153,11 +163,13 @@ pub(super) async fn apply_candidate(
         &request.command.operation.id,
         || {
             // Keep identities for packets classified while the candidate is staged.
+            let historical = next.historical();
+            api.resources.track_history(&historical);
             api.selector
                 .history
                 .lock()
                 .map_err(|_| anyhow!("history lock poisoned"))?
-                .insert(generation, next.clone());
+                .insert(generation, historical);
             Ok(())
         },
     )
@@ -204,12 +216,17 @@ pub(super) async fn apply_candidate(
     // A cache/confirmation failure keeps the durable intent fenced for restart.
     // No later mutation may pretend that this ambiguous commit rolled back.
     let published = async {
+        api.mark_providers_applied(&inputs, &previous_inputs)?;
         *api.effective.lock().map_err(|_| anyhow!("input lock poisoned"))? = inputs.clone();
         api.tokens.store(Arc::new(token_set));
         *api.host.lock().map_err(|_| anyhow!("host lock poisoned"))? = host;
         *api.loaded_at.lock().map_err(|_| anyhow!("loaded timestamp lock poisoned"))? = chrono::Utc::now().to_rfc3339();
+        let published = api.selector.snapshot.load_full();
+        api.resources.track_initial(&published, Instant::now());
+        let historical = published.historical();
+        api.resources.track_history(&historical);
         api.selector.history.lock().map_err(|_| anyhow!("history lock poisoned"))?
-            .insert(generation, api.selector.snapshot.load_full());
+            .insert(generation, historical);
         context.manager.publish_frozen(&inputs.config.rule_providers,&inputs.provider_bytes,&inputs.refreshed_providers).await?;
         publish_provider_observations(api, &inputs)?;
         let result = json!({"changed":true,"config_generation":generation,"control_revision":intent.control_revision.to_string(),

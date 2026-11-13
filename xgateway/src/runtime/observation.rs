@@ -38,6 +38,7 @@ pub(super) async fn observe_runtime(
         .collect();
     let mut drift: Option<Option<bool>> = None;
     let mut next_host = Instant::now() + Duration::from_secs(60);
+    let mut next_history = Instant::now();
     let mut next_prune = Instant::now() + Duration::from_secs(60);
     loop {
         tokio::select! {
@@ -140,6 +141,12 @@ pub(super) async fn observe_runtime(
             }
             drift = Some(observation.in_sync);
         }
+        if Instant::now() >= next_history {
+            next_history = Instant::now() + Duration::from_secs(1);
+            if let Err(error) = collect_runtime_history(&api).await {
+                tracing::warn!(%error, "historical metadata cleanup deferred");
+            }
+        }
         if Instant::now() >= next_prune {
             next_prune = Instant::now() + Duration::from_secs(60);
             if let Err(error) = api.control.prune(api::now()).await {
@@ -147,9 +154,6 @@ pub(super) async fn observe_runtime(
             }
             if let Err(error) = api.store.maintain_capacity(api::now()).await {
                 tracing::warn!(%error, "database capacity maintenance deferred; will retry");
-            }
-            if let Err(error) = collect_runtime_history(&api).await {
-                tracing::warn!(%error,"historical metadata cleanup deferred");
             }
             if let Err(error) = resources::gc_staging(
                 &api.control,
@@ -175,9 +179,34 @@ pub(super) fn archive_targets(snapshot: &Snapshot) -> BTreeMap<u16, String> {
 }
 
 pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
+    let commit = api.commit_gate.lock().await;
     let snapshot = api.selector.snapshot.load_full();
+    let sync_archive = api.resources.should_sync_archive();
+    if !sync_archive
+        && !snapshot.registry.has_draining()
+        && snapshot.retired.is_empty()
+        && api.selector.staging.load().is_none()
+    {
+        let history = api
+            .selector
+            .history
+            .lock()
+            .map_err(|_| anyhow!("history lock poisoned"))?;
+        // Publication holds the same commit gate, so no old generation can be
+        // introduced between this check and the early return. Nothing is
+        // collected here: old kernel references still receive a complete sweep
+        // at the archive interval, and any retained/draining generation keeps
+        // the one-second collection cadence.
+        if history.len() == 1 && history.contains_key(&snapshot.generation) {
+            return Ok(());
+        }
+    }
     let (references, complete) = lifecycle_references(&api.selector, &api.bpf).await?;
     let referenced = references.generations;
+    api.resources.note_reference_scan(complete);
+    if !complete {
+        return Ok(());
+    }
     {
         let mut history = api
             .selector
@@ -192,9 +221,12 @@ pub(super) async fn collect_runtime_history(api: &GatewayApi) -> Result<()> {
             Instant::now(),
         );
     }
-    api.control
-        .sync_archived_references(snapshot.generation, referenced, complete, api::now())
-        .await?;
+    drop(commit);
+    if sync_archive {
+        api.control
+            .sync_archived_references(snapshot.generation, referenced, complete, api::now())
+            .await?;
+    }
     Ok(())
 }
 

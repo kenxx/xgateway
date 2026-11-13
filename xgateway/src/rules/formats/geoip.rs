@@ -36,15 +36,18 @@ pub fn parse_geoip_dat(bytes: &[u8]) -> Result<RuleSet> {
                 _ => bail!("GeoIP CIDR address must contain 4 or 16 bytes"),
             }
         }
-        let rules = if entry.inverse_match {
-            vec![Matcher::IpNotCidrs(networks)]
+        let mut rules = crate::rules::model::MatcherList::default();
+        if entry.inverse_match {
+            rules.try_push(Matcher::IpNotCidrs(networks))?;
         } else {
-            networks.into_iter().map(Matcher::IpCidr).collect()
-        };
-        let start = set.rules.len();
-        set.rules.extend(rules);
-        set.categories
-            .insert(code, (start..set.rules.len()).collect());
+            for net in networks {
+                rules.try_push(Matcher::IpCidr(net))?;
+            }
+        }
+        for matcher in rules.shared() {
+            set.rules.try_push_shared(matcher.clone())?;
+        }
+        set.categories.insert(code, rules);
     }
     Ok(set)
 }

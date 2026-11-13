@@ -35,7 +35,7 @@ npm run changeset
 - 同步 `package.json`、`package-lock.json`、Cargo workspace version 和 `Cargo.lock` 中三个本地 crate 的版本。
 - 使用 `Kenneth <kenneth@kenx.cc>` 提交版本修改。
 
-当前首发 changeset 为 patch，未发布的版本基线为 `0.0.0`，第一个正式版本为 `0.0.1`。代码 PR 保留这个 changeset 和 `0.0.0` 版本；版本 PR 才消费 changeset 并升级到 `0.0.1`。审阅并把版本 PR 合并到 `main` 后，Actions 自动开始发布。管理 API 的协议版本 `v0.2` 与产品发布版本分别管理。
+产品版本见根 `package.json`，历史变更见 `CHANGELOG.md`。代码 PR 不手工修改版本号；版本 PR 消费待发布的 changeset 并统一升级产品版本。审阅并把版本 PR 合并到 `main` 后，Actions 自动开始发布。管理 API 路径版本 `/api/v1`、API 文档修订号和产品版本分别管理。
 
 GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人工批准。在版本 PR 页面点击 **Approve workflows to run** 后开始运行；这与上面的允许 Actions 创建 PR 设置是两项不同的要求。
 
@@ -52,19 +52,20 @@ GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人�
 
 构建工作流先按 `web/pnpm-lock.yaml` 安装依赖、进行 TypeScript 检查并生成 Vite 静态产物，然后完整打入两个架构的 Deb/tar。`core` 工作流包含独立的 Web 编译 job；页面缺失或编译失败会阻止完整工作流成功。后台产品版本取自 daemon，`web/package.json` 不参与 Changesets 版本递增。
 
-`Package preview` 改为按需手动运行，避免每次更新 PR 都重新构建两种架构。合并本工作流后，在 **Actions → Package preview → Run workflow** 中选择工作分支；GitHub 将该分支固定为一次运行的 commit SHA，再调用同一套 `build-packages.yml`，生成两个架构的 tar、Deb 和校验文件。产物在该 run 的 Artifacts 中下载，不创建 tag 或 GitHub Release。首次在 `main` 合并 `workflow_dispatch` 定义后，手动入口才会出现。
+`Package preview` 按需手动运行。在 **Actions → Package preview → Run workflow** 中选择工作分支；GitHub 将该分支固定为一次运行的 commit SHA，再调用同一套 `build-packages.yml`，生成两个架构的 tar、Deb 和校验文件。产物在该 run 的 Artifacts 中下载，不创建 tag 或 GitHub Release。
 
-修改打包、部署工具或发布构建时，可以合并前手动生成预览包。未发布基线下的预览包版本为 `0.0.0`，正式首发仍由 main 的版本 PR 生成 `0.0.1`；正式 Release 始终自动构建完整双架构产物。
+修改打包、部署工具或发布构建时，可以合并前手动生成预览包。预览包使用所选提交的当前产品版本；正式 Release 自动构建完整双架构产物。
 
 ## PR 检查
 
 | 提交场景 | 自动运行 |
 | --- | --- |
 | 工作分支 push，尚未创建 PR | 无 |
-| 仅前端变更的 PR | 文件分流 + Web 类型检查与构建 |
+| 仅前端实现变更的 PR（不含共享契约） | 文件分流 + Web 类型检查与构建 |
 | Rust、eBPF、构建脚本、部署工具或示例配置变更的 PR | 文件分流 + core 完整检查 |
-| 工作流修改或同时修改前后端的 PR | 文件分流 + Web + core |
-| 仅文档/changeset 变更的 PR | 文件分流，Web/core 跳过 |
+| 工作流、`web/src/api/contract.json` 或同时修改前后端的 PR | 文件分流 + Web + core |
+| 仅 `docs/openapi.json` 变更的 PR | 文件分流 + core（核对生成契约） |
+| 其他仅文档/changeset 变更的 PR | 文件分流，Web/core 跳过 |
 | 合并到 `main` | Web + core 完整检查；Changesets 处理版本 PR/发布 |
 
 工作分支不再同时运行 push 和 PR 两套检查；同一 PR 的新提交会取消旧检查。文件分流失败时仍执行 Web/core，并保留分流失败状态。`core` 和 `web` 检查名称保留，跳过的 job 有明确状态。

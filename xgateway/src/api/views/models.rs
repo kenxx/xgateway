@@ -105,7 +105,7 @@ pub struct ReadView {
     pub meta: ReadMeta,
     pub config: Arc<Config>,
     pub rules: Arc<Rules>,
-    pub historical_rules: BTreeMap<u32, Arc<Rules>>,
+    pub historical_rules: BTreeMap<u32, Arc<crate::rules::RuleMetadata>>,
     pub historical_rule_rows: BTreeMap<u32, Vec<Value>>,
     pub targets: BTreeMap<u16, String>,
     pub groups: BTreeMap<String, GroupSnapshot>,

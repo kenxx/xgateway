@@ -1619,6 +1619,10 @@ async fn kernel_api_helper() -> Result<()> {
         health["status"] != "failed",
         "healthy actual services: {health}"
     );
+    ensure!(
+        health["components"]["statistics"]["traffic_attachments_complete"] == true,
+        "healthy LAN traffic attachments: {health}"
+    );
     let host = get(&client, "/system/host").await?;
     ensure!(
         host["termination_enforcement"]["persistent"] == true,
@@ -1626,6 +1630,36 @@ async fn kernel_api_helper() -> Result<()> {
     );
     let current = get(&client, "/system").await?;
     let generation = current["config"]["generation"].as_u64().unwrap();
+    let egress_link = host["tc"][0]["traffic_egress"]["link_id"]
+        .as_u64()
+        .context("traffic egress link ID absent")? as u32;
+    detach_test_link(egress_link)?;
+    let missing = get(&client, "/system/health").await?;
+    ensure!(
+        missing["components"]["ebpf"]["status"] == "ok"
+            && missing["components"]["statistics"]["status"] == "degraded"
+            && missing["components"]["statistics"]["traffic_attachments_complete"] == false
+            && missing["status"] == "degraded",
+        "egress loss must degrade health while ingress remains attached: {missing}"
+    );
+    ensure!(
+        get(&client, "/system/host").await?["in_sync"] == false,
+        "host and health agree on missing traffic egress"
+    );
+    let repaired = operation(
+        &client,
+        reqwest::Method::POST,
+        "/system/host/reconcile",
+        Some(json!({"dry_run":false,"expected_generation":generation})),
+        None,
+    )
+    .await?;
+    success(&repaired)?;
+    ensure!(
+        get(&client, "/system/health").await?["components"]["statistics"]["traffic_attachments_complete"]
+            == true,
+        "host reconcile repairs traffic egress health"
+    );
     let plan = operation(
         &client,
         reqwest::Method::POST,
@@ -1748,6 +1782,29 @@ async fn kernel_api_helper() -> Result<()> {
     dns_actor.abort();
     println!(
         "Actual daemon API passed: TCP/UDS auth, roles, SQLite selection, immutable validate/reload, no-op generations, provider/token drift, DNS clear, DHCP/stats/host reads, metrics auth, SSE replay, bounded shutdown and builtin selection restart persistence"
+    );
+    Ok(())
+}
+
+/// Fault injection stays inside the explicitly isolated kernel test VM.
+fn detach_test_link(id: u32) -> Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    #[repr(C, align(8))]
+    struct Attr([u32; 4]);
+    let attr = Attr([id, 0, 0, 0]);
+    let fd = unsafe { libc::syscall(libc::SYS_bpf, 30, &attr, size_of::<Attr>()) };
+    ensure!(
+        fd >= 0,
+        "open test BPF link: {}",
+        std::io::Error::last_os_error()
+    );
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    let attr = Attr([fd.as_raw_fd() as u32, 0, 0, 0]);
+    let result = unsafe { libc::syscall(libc::SYS_bpf, 34, &attr, size_of::<Attr>()) };
+    ensure!(
+        result == 0,
+        "detach test BPF link: {}",
+        std::io::Error::last_os_error()
     );
     Ok(())
 }

@@ -14,11 +14,15 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import release_artifacts as artifacts
+import package_contents
 import web_assets
 
 spec = importlib.util.spec_from_file_location("build_release", SCRIPTS / "build-release.py")
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
+spec = importlib.util.spec_from_file_location("package_deb", SCRIPTS / "package-deb.py")
+deb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deb)
 TARGET = "x86_64-unknown-linux-gnu"
 
 
@@ -180,10 +184,11 @@ class ReleaseProvenanceTests(unittest.TestCase):
                 builder.build(TARGET)
         self.assertFalse(self.inputs.provenance.exists())
 
-    def test_real_tar_packager_includes_verified_manifest_and_rejects_stale_assets(self):
+    def copy_packaging_sources(self):
         checkout = SCRIPTS.parent
         for relative in [
             "scripts/package-release.sh", "scripts/release_artifacts.py", "scripts/web_assets.py",
+            "scripts/package_contents.py",
             "README.md", "config.example.yaml", "xgateway/proto/v2fly/LICENSE",
             "xgateway/proto/v2fly/SOURCE", "vendor/shadowsocks/LICENSE", "vendor/README.md",
         ]:
@@ -192,18 +197,49 @@ class ReleaseProvenanceTests(unittest.TestCase):
             shutil.copyfile(checkout / relative, destination)
         shutil.copytree(checkout / "deploy", self.root / "deploy", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (self.root / "docs").mkdir()
+        for name in package_contents.DOCUMENTS:
+            shutil.copyfile(checkout / "docs" / name, self.root / "docs" / name)
+        (self.root / "docs/archive").mkdir()
+        (self.root / "docs/archive/old-review.md").write_text("Historical review")
+        (self.root / "docs/unlisted-report.md").write_text("Internal report")
+        (self.root / "deploy/internal-test.py").write_text("# not a deployment helper")
         self.commit("packaging sources")
         self.record()
+
+    def test_real_tar_packager_includes_verified_manifest_and_rejects_stale_assets(self):
+        self.copy_packaging_sources()
         command = ["bash", str(self.root / "scripts/package-release.sh"), TARGET]
         subprocess.run(command, cwd=self.root, check=True, capture_output=True, text=True)
         archive = self.root / "dist" / f"xgateway-v1.2.3-{TARGET}.tar.gz"
         with tarfile.open(archive) as tar:
-            provenance = tar.extractfile(f"xgateway-v1.2.3-{TARGET}/build-provenance.json")
+            prefix = f"xgateway-v1.2.3-{TARGET}/"
+            provenance = tar.extractfile(prefix + "build-provenance.json")
             self.assertEqual(json.load(provenance), json.loads(self.inputs.provenance.read_text()))
+            files = {member.name.removeprefix(prefix) for member in tar if member.isfile()}
+            self.assertEqual({name for name in files if name.startswith("docs/")},
+                             {f"docs/{name}" for name in package_contents.DOCUMENTS})
+            self.assertEqual({name for name in files if name.startswith("deploy/")},
+                             {f"deploy/{name}" for name in package_contents.DEPLOY_FILES})
         (self.web / "app.js").write_text("old UI restored after build")
         rejected = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("provenance does not match", rejected.stderr)
+
+    def test_debian_payload_has_current_docs_single_example_and_runtime_helpers(self):
+        self.copy_packaging_sources()
+        stage = self.root / "target/deb-payload"
+        with mock.patch.object(deb, "ROOT", self.root):
+            deb.install_payload(stage, self.inputs)
+        doc = stage / "usr/share/doc/xgateway"
+        files = {path.relative_to(doc).as_posix() for path in doc.rglob("*") if path.is_file()}
+        self.assertEqual({name for name in files if name.startswith("docs/")},
+                         {f"docs/{name}" for name in package_contents.DOCUMENTS})
+        self.assertEqual({name for name in files if name.endswith("config.example.yaml")},
+                         {"config.example.yaml"})
+        self.assertFalse(any(name.startswith("deploy/") for name in files))
+        self.assertEqual({path.name for path in (stage / "usr/lib/xgateway/xgateway_deploy").iterdir()},
+                         set(package_contents.PYTHON_MODULES))
+        self.assertTrue((stage / "usr/bin/xgateway-setup").stat().st_mode & 0o111)
 
 
 if __name__ == "__main__":
