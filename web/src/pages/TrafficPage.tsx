@@ -1,6 +1,6 @@
 import { useCallback, useId, useMemo, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
-import { Badge, Button, Card, ErrorState, PageHeader } from '../components';
+import { Badge, Button, Card, ErrorState, Input, PageHeader, Select } from '../components';
 import { formatBytes } from '../api/format';
 import type { Query, Traffic, TrafficPoint, System } from '../api/types';
 import { useQuery } from '../hooks/useQuery';
@@ -16,7 +16,6 @@ const time = (at: number) => new Date(at * 1000).toLocaleString('zh-CN', {
 });
 const headerClass = 'whitespace-nowrap px-3 py-2 text-left text-[10px] font-semibold text-[#51697a]';
 const cellClass = 'whitespace-nowrap px-3 py-2 text-[11px] text-[#264156]';
-const inputClass = 'min-h-8 border border-[#c9d4dd] bg-white px-2 text-xs text-[#264156]';
 
 function TrafficChart({ points, proxy }: { points: TrafficPoint[]; proxy: boolean }) {
   const id = useId();
@@ -102,19 +101,19 @@ export default function TrafficPage() {
         <div className="mr-2 flex">{ranges.map((value, index) =>
           <Button key={value.label} variant={range === index ? 'primary' : 'secondary'}
             onClick={() => { if (range === index) data.refresh(); else setRange(index); }}>{value.label}</Button>)}</div>
-        <select aria-label="LAN" className={inputClass} value={lan}
+        <Select aria-label="LAN" className="min-w-0 sm:w-36" value={lan}
           onChange={(event) => { setLan(event.target.value); setClient(''); }}>
           <option value="">全部 LAN</option>{(system.data?.interfaces.lans ?? []).map((value) =>
             <option key={value.lan_id} value={value.lan_id}>{value.lan_id}</option>)}
-        </select>
-        <input aria-label="客户端 IP" placeholder="客户端 IPv4 地址" className={inputClass}
+        </Select>
+        <Input aria-label="客户端 IP" placeholder="客户端 IPv4 地址" className="min-w-0 sm:w-44"
           value={ipDraft} onChange={(event) => setIpDraft(event.target.value)} />
         <Button type="submit" variant="secondary">筛选 IP</Button>
-        <select aria-label="代理节点" className={inputClass} value={node} onChange={(event) => setNode(event.target.value)}>
+        <Select aria-label="代理节点" className="min-w-0 sm:w-52" value={node} onChange={(event) => setNode(event.target.value)}>
           <option value="">全部代理节点</option>
           {node && !report?.nodes.some((value) => value.name === node) && <option value={node}>{node}</option>}
           {report?.nodes.map((value) => <option key={value.name} value={value.name}>{value.name}</option>)}
-        </select>
+        </Select>
         {(lan || ip || client || node) && <Button variant="ghost" onClick={clear}>清除筛选</Button>}
         {client && <Badge tone="info">已选客户端 {report?.clients.find((value) => value.client_id === client)?.ip ?? client.slice(0, 16)}</Badge>}
       </form>

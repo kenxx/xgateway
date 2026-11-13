@@ -19,6 +19,23 @@
 
 ## 组件使用
 
-新页面优先复用 `PageHeader`、`Card`、`Field`、`Input`、`Select`、`Button`、`Badge`、`DataTable`、`Pagination`、`EmptyState` 和 `ConfirmDialog`。页内选项卡使用 `console-tabs`、`console-tab`，并设置 `role=tab` 与 `aria-selected`。保留响应式布局和键盘可见焦点。数值卡使用 `console-number`，避免数字变化时宽度跳动。
+新页面优先复用 `PageHeader`、`Card`、`Field`、`Input`、`Select`、`Checkbox`、`Button`、`IconButton`、`Badge`、`DataTable`、`Pagination`、`EmptyState` 和 `ConfirmDialog`。页内选项卡使用 `console-tabs`、`console-tab`，并设置 `role=tab` 与 `aria-selected`。保留响应式布局和键盘可见焦点。数值卡使用 `console-number`，避免数字变化时宽度跳动。
+
+### 表单与操作控件
+
+统一实现位于 `src/components/controls.tsx`，尺寸和状态样式位于 `src/components/controls.css`。通过 `components` 导入，不在页面里复制边框、字号和内边距样式。
+
+| 用途 | 字号 / 行高 | 最小高度 |
+| --- | --- | --- |
+| 常规输入、选择、操作按钮 | 13px / 20px | 34px |
+| 表格行内、分页等紧凑操作 | 12px / 18px | 32px |
+| 表单标签 | 12px / 16px，半粗 | — |
+| 表单提示 | 11px / 16px | — |
+
+- `Button` 使用 `size="sm"` 选择紧凑尺寸；`Input`、`Select` 使用 `controlSize="sm"`，保留原生数字 `size` 属性的含义。不要依赖父容器字号或用页面级字号覆盖控件尺寸。
+- 输入框横向内边距 10px，按钮常规 12px、紧凑 10px。下拉框保留原生选择和键盘行为，使用 14px 细线箭头，距右边框 10px，右内边距 36px；多选、列表框和高对比度模式使用原生指示方式。
+- 纯图标操作使用 `IconButton`，点击区域为 32px 方形，并提供 `aria-label`。正文和表格内的文字链接式按钮、页内选项卡按各自语义保留，不套用普通操作按钮的盒模型。
+- 复选框使用 `Checkbox`，统一为 16px，保留原生勾选、禁用和焦点行为。页面通过标签提供可访问名称。
+- Tailwind Preflight 在 `base` 层处理字体继承，控件样式放在 `components` 层；不要在未分层的全局规则中写 `button, input, select, textarea { font: inherit; }`，否则会覆盖组件字号、行高和字重。
 
 界面只显示 daemon/API 的实际数据；不要为了填满版面添加模拟状态或假趋势。

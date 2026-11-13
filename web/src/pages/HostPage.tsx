@@ -8,6 +8,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   ConfirmDialog,
   DataTable,
   EmptyState,
@@ -519,11 +520,10 @@ export default function HostPage() {
             {plan?.config_generation ?? '—'}。实际执行时会重新检查当前状态。
           </p>
           <label className="flex cursor-pointer items-start gap-3 rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={acknowledged}
               onChange={(event) => setAcknowledged(event.target.checked)}
-              className="mt-1 h-4 w-4 shrink-0 accent-[#126577]"
+              className="mt-1"
             />
             我已审阅计划，确认修复范围与网络影响，并允许修改宿主资源。
           </label>
