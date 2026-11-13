@@ -39,7 +39,7 @@ impl GatewayApi {
                 "loaded_at":observation.and_then(|value|value.get("loaded_at")).cloned().unwrap_or_else(||json!(loaded)),
                 "last_attempt_at":observation.and_then(|value|value.get("last_attempt_at")),"next_update_at":observation.and_then(|value|value.get("next_update_at")),
                 "interval_ms":spec.interval.as_millis().min(u128::from(u64::MAX)) as u64,
-                "entries":effective.providers.get(name).map(|provider| provider_entries(provider)),"size_bytes":bytes.map(|bytes|bytes.len().to_string()),
+                "entries":effective.providers.get(name).map(provider_entries),"size_bytes":bytes.map(|bytes|bytes.len().to_string()),
                 "status":observation.and_then(|value|value["status"].as_str()).unwrap_or(default_status),
                 "last_error":observation.and_then(|value|value.get("last_error")).cloned().unwrap_or_else(||
                     if effective.provider_errors.contains_key(name){json!("provider download failed; validated previous content retained")}else{Value::Null})}));
