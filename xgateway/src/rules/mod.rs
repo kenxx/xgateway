@@ -223,13 +223,16 @@ pub fn domain_matches(
 pub struct DomainSelector(DomainMatcher);
 
 impl DomainSelector {
+    pub(crate) fn provider_name(pattern: &str) -> Option<&str> {
+        pattern
+            .strip_prefix("rule-set:")
+            .or_else(|| pattern.strip_prefix("RULE-SET:"))
+    }
+
     pub fn compile(pattern: &str, providers: &BTreeMap<String, RuleSet>) -> Result<Self> {
         let rules: MatcherList = if let Some(category) = pattern.strip_prefix("geosite:") {
             category_from_providers(providers, category, false)?
-        } else if let Some(name) = pattern
-            .strip_prefix("rule-set:")
-            .or_else(|| pattern.strip_prefix("RULE-SET:"))
-        {
+        } else if let Some(name) = Self::provider_name(pattern) {
             if name.is_empty() {
                 bail!("DNS policy rule-set provider name cannot be empty");
             }

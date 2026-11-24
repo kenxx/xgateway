@@ -1,4 +1,4 @@
-import { ApiError, requestKey, uncertainResult, type Mutation } from './client';
+import { ApiError, OperationUnavailable, requestKey, uncertainResult, type Mutation } from './client';
 import type { Operation } from './types';
 
 export function mutationSignature(mutation: Mutation): string {
@@ -19,6 +19,7 @@ interface Recovery {
   key: string;
   operation?: Operation;
   pending?: Promise<Operation>;
+  unavailable?: OperationUnavailable;
 }
 
 /** Owned by the connection, so a route change cannot discard an uncertain write. */
@@ -31,11 +32,15 @@ export class MutationRecovery {
     mutation: Mutation,
     submit: (mutation: Mutation) => Promise<Operation<T>>,
     finish: (operation: Operation<T>, accepted: (operation: Operation<T>) => void) => Promise<Operation<T>>,
+    restartUnavailable = false,
   ): Promise<Operation<T>> {
     // A caller may seed a stable key for a new intent, but it cannot replace
     // recovery ownership while identical business parameters remain uncertain.
     const signature = mutationSignature(mutation);
-    const entry = this.entries.get(signature) ?? { key: mutation.idempotencyKey ?? requestKey() };
+    const previous = this.entries.get(signature);
+    if (previous?.unavailable && !restartUnavailable) return Promise.reject(previous.unavailable);
+    const entry: Recovery = previous?.unavailable ? { key: requestKey() }
+      : previous ?? { key: mutation.idempotencyKey ?? requestKey() };
     this.entries.set(signature, entry);
     if (entry.pending) return entry.pending as Promise<Operation<T>>;
     const accepted = (operation: Operation<T>) => { entry.operation = operation; };
@@ -46,8 +51,12 @@ export class MutationRecovery {
         accepted(operation);
         return await finish(operation, accepted);
       } catch (error) {
-        if (!entry.operation && error instanceof ApiError && !uncertainResult(error) && error.status !== 202)
+        if (error instanceof OperationUnavailable) {
+          entry.unavailable = error;
+        } else if (!entry.operation && error instanceof ApiError && !uncertainResult(error) && error.status !== 202
+          && this.entries.get(signature) === entry) {
           this.entries.delete(signature);
+        }
         throw error;
       } finally {
         entry.pending = undefined;

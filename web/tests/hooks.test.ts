@@ -6,7 +6,8 @@ import { Window } from 'happy-dom';
 import { GatewayProvider, useGateway } from '../src/hooks/useGateway.tsx';
 import { useServiceMutation } from '../src/hooks/useServiceMutation.ts';
 import TrafficPage from '../src/pages/TrafficPage.tsx';
-import { ApiError, type Mutation } from '../src/api/client.ts';
+import { MutationStatus } from '../src/pages/ServiceUi.tsx';
+import { ApiError, OperationUnavailable, type Mutation } from '../src/api/client.ts';
 import type { Operation } from '../src/api/types.ts';
 import { report } from './fixtures/traffic.ts';
 
@@ -169,6 +170,43 @@ test('mutation hook exposes uncertain results and retries with the same recovery
   assert.equal(mutation.uncertain, false);
   assert.equal(mutation.error, undefined);
   assert.equal(mutation.operation?.status, 'succeeded');
+});
+
+test('a removed accepted task stops polling until the user explicitly starts a new operation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let mutation!: ReturnType<typeof useServiceMutation>;
+  function Consumer() {
+    mutation = useServiceMutation();
+    return createElement(MutationStatus, { mutation });
+  }
+  const app = await mountGateway(t, () => createElement(Consumer));
+  const keys: Array<string | undefined> = [];
+  const client = app.gateway().client!;
+  client.operation = async <T>(request: Mutation) => {
+    keys.push(request.idempotencyKey);
+    return { id: keys.length === 1 ? 'old' : 'new', request_id: 'req',
+      status: keys.length === 1 ? 'running' : 'succeeded', result: null } as Operation<T>;
+  };
+  let polls = 0;
+  client.get = async (path) => {
+    assert.equal(path, '/operations/old');
+    polls++;
+    throw new ApiError({ code: 'not_found', message: 'operation not found' }, 404);
+  };
+  const request: Mutation = { method: 'POST', path: '/nodes/example/healthcheck', idempotencyKey: 'original' };
+  let task!: ReturnType<typeof mutation.run>;
+  await act(async () => { task = mutation.run(request); });
+  await act(async () => { t.mock.timers.tick(1000); await task; });
+  assert.ok(mutation.error instanceof OperationUnavailable);
+  await act(async () => { await mutation.run(request); });
+  assert.equal(polls, 1);
+  assert.deepEqual(keys, ['original']);
+  const button = [...app.container.querySelectorAll('button')].find((item) => item.textContent === '确认后发起新操作');
+  assert.ok(button);
+  await act(async () => { button.click(); });
+  assert.equal(mutation.operation?.id, 'new');
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
 });
 
 test('changing connections cannot apply an old mutation callback or clear a new operation', async (t) => {

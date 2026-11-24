@@ -192,6 +192,65 @@ async fn cached_answer_survives_rule_reload_and_refreshes_map_with_current_rules
 }
 
 #[tokio::test]
+async fn replacing_upstream_transport_invalidates_cached_answers() {
+    let transport = Arc::new(MockTransport::new(vec![Ipv4Addr::LOCALHOST], 120));
+    let state = DnsState::new(
+        snapshot(&["MATCH,DIRECT"]),
+        Arc::new(Sink::default()),
+        transport.clone(),
+    )
+    .unwrap();
+    ask(&state, "upstream.test").await;
+    ask(&state, "upstream.test").await;
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+    let mut next = snapshot(&["MATCH,DIRECT"]);
+    next.config.upstreams[0].servers = vec!["127.0.0.1:5354".into()];
+    state.update_snapshot(next).unwrap();
+    assert!(state.cache_view(100).unwrap().is_empty());
+    ask(&state, "upstream.test").await;
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn replacing_policy_provider_updates_cached_upstream_selection() {
+    let with_policy = |domain: &str| {
+        let mut value = snapshot(&["MATCH,DIRECT"]);
+        value.config.upstreams.push(DnsUpstream {
+            name: "policy".into(),
+            ..value.config.upstreams[0].clone()
+        });
+        value
+            .config
+            .policy
+            .insert("rule-set:domains".into(), "policy".into());
+        let providers = BTreeMap::from([(
+            "domains".into(),
+            crate::rules::RuleSet::clash(domain, "domain").unwrap(),
+        )]);
+        value.resolver = Arc::new(RulesResolver::new(
+            Arc::new(
+                Rules::compile(&["MATCH,DIRECT".into()], &BTreeMap::new(), &providers).unwrap(),
+            ),
+            Arc::new(providers),
+        ));
+        value
+    };
+    let transport = Arc::new(MockTransport::new(vec![Ipv4Addr::LOCALHOST], 120));
+    let state = DnsState::new(
+        with_policy("first.test\n"),
+        Arc::new(Sink::default()),
+        transport.clone(),
+    )
+    .unwrap();
+    ask(&state, "first.test").await;
+    assert_eq!(state.cache_view(100).unwrap()[0].upstream, "policy");
+    state.update_snapshot(with_policy("second.test\n")).unwrap();
+    ask(&state, "first.test").await;
+    assert_eq!(state.cache_view(100).unwrap()[0].upstream, "default");
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
 async fn shared_ip_uses_latest_domain_and_reports_conflict() {
     let sink = Arc::new(Sink::default());
     let ip = "203.0.113.2".parse().unwrap();
@@ -684,6 +743,34 @@ impl DnsTransport for DelayedTransport {
             Ok(answer(&request, &["203.0.113.10".parse().unwrap()], 60).to_vec()?)
         })
     }
+}
+
+#[tokio::test]
+async fn upstream_change_rejects_old_inflight_reply_and_preserves_new_cache() {
+    let transport = Arc::new(DelayedTransport {
+        started: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        calls: AtomicUsize::new(0),
+    });
+    let sink = Arc::new(Sink::default());
+    let state = Arc::new(
+        DnsState::new(snapshot(&["MATCH,DIRECT"]), sink.clone(), transport.clone()).unwrap(),
+    );
+    let waiting = state.clone();
+    let pending = tokio::spawn(async move { ask(&waiting, "switch.test").await });
+    transport.started.notified().await;
+    let mut next = snapshot(&["MATCH,DIRECT"]);
+    next.config.upstreams[0].name = "new".into();
+    next.config.default_upstream = "new".into();
+    state.update_snapshot(next).unwrap();
+    assert_eq!(ask(&state, "switch.test").await.answers.len(), 1);
+    transport.release.notify_one();
+    let old = pending.await.unwrap();
+    assert_eq!(old.metadata.response_code, ResponseCode::ServFail);
+    assert_eq!(sink.writes.load(Ordering::Relaxed), 1);
+    assert_eq!(state.cache_view(100).unwrap()[0].upstream, "new");
+    ask(&state, "switch.test").await;
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
 }
 #[tokio::test]
 async fn cache_clear_linearizes_against_inflight_fill_but_preserves_reply_and_mapping() {

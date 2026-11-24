@@ -104,10 +104,10 @@ pub(super) fn lan_prefixes(config: &Config) -> Vec<xgateway_common::CidrPrefix> 
 pub(super) fn dns_snapshot(snapshot: &Snapshot) -> DnsSnapshot {
     DnsSnapshot {
         config: snapshot.config.dns.clone(),
-        resolver: Arc::new(RulesResolver::new(
-            snapshot.rules.clone(),
-            snapshot.providers.clone(),
-        )),
+        resolver: Arc::new(
+            RulesResolver::new(snapshot.rules.clone(), snapshot.providers.clone())
+                .with_proxy_routes(&snapshot.config),
+        ),
     }
 }
 pub(super) fn state_dir(config: &Config) -> &Path {

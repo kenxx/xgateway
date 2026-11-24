@@ -12,6 +12,7 @@ import {
   ApiError,
   GatewayClient,
   OperationFailure,
+  OperationUnavailable,
   aborted,
   delay,
   operationValue,
@@ -47,7 +48,7 @@ interface GatewayContextValue {
   events: GatewayEvent[];
   invalidations: Invalidations;
   operations: Operation[];
-  execute: <T = unknown>(mutation: Mutation) => Promise<Operation<T>>;
+  execute: <T = unknown>(mutation: Mutation, restartUnavailable?: boolean) => Promise<Operation<T>>;
   refreshOperation: (id: string) => Promise<Operation>;
 }
 const disconnected: Connection = {
@@ -232,7 +233,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   );
 
   const execute = useCallback(
-    async <T,>(mutation: Mutation): Promise<Operation<T>> => {
+    async <T,>(mutation: Mutation, restartUnavailable = false): Promise<Operation<T>> => {
       if (!client || active.current?.client !== client)
         throw new ApiError({ code: 'disconnected', message: '请先连接网关。' }, 0);
       if (connection.role !== 'admin')
@@ -272,6 +273,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
                 ),
               );
             } catch (error) {
+              if (error instanceof ApiError && error.status === 404 && error.code === 'not_found')
+                throw new OperationUnavailable(operation);
               if (!uncertainResult(error)) throw error;
               await delay(Math.max(3000, ((error as ApiError).retryAfter ?? 0) * 1000), signal);
               continue;
@@ -284,6 +287,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           if (operation.status === 'failed') throw new OperationFailure(operation);
           return operation;
         },
+        restartUnavailable,
       );
     },
     [client, connection.role, recordOperation],

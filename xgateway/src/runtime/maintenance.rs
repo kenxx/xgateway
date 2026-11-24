@@ -2,10 +2,10 @@
 
 use super::*;
 
-pub(super) async fn update_dhcp(
+pub(super) async fn prepare_dhcp(
     senders: &BTreeMap<String, tokio::sync::mpsc::Sender<DhcpUpdate>>,
     config: &Config,
-) -> Result<()> {
+) -> Result<watch::Sender<bool>> {
     anyhow::ensure!(
         senders.len() == config.lans.len()
             && config
@@ -14,33 +14,24 @@ pub(super) async fn update_dhcp(
                 .all(|lan| senders.contains_key(&lan.name)),
         "DHCP actor set does not match configured LANs"
     );
-    // Await every LAN even after a rejection. The same operation restores the
-    // previous configuration after failure, so one unavailable actor must not
-    // prevent healthy LANs from receiving their rollback. Concurrent ACK waits
-    // keep the transaction deadline independent of the number of LANs.
-    let updates = config.lans.iter().map(|lan| async move {
-        let sender = senders
-            .get(&lan.name)
-            .with_context(|| format!("DHCP actor missing for LAN {}", lan.name))?;
-        update_dhcp_lan(sender, lan)
-            .await
-            .map_err(|error| anyhow!("DHCP update for LAN {} failed: {error:#}", lan.name))
+    let (activation, pending) = watch::channel(false);
+    let updates = config.lans.iter().map(|lan| {
+        let pending = pending.clone();
+        async move {
+            let sender = &senders[&lan.name];
+            prepare_dhcp_lan(sender, lan, pending)
+                .await
+                .with_context(|| format!("DHCP preparation for LAN {} failed", lan.name))
+        }
     });
-    let failures = futures::future::join_all(updates)
-        .await
-        .into_iter()
-        .filter_map(Result::err)
-        .map(|error| error.to_string())
-        .collect::<Vec<_>>();
-    if !failures.is_empty() {
-        bail!("{}", failures.join("; "));
-    }
-    Ok(())
+    futures::future::try_join_all(updates).await?;
+    Ok(activation)
 }
 
-async fn update_dhcp_lan(
+async fn prepare_dhcp_lan(
     sender: &tokio::sync::mpsc::Sender<DhcpUpdate>,
     lan: &crate::config::LanNetwork,
+    activation: watch::Receiver<bool>,
 ) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -48,12 +39,13 @@ async fn update_dhcp_lan(
             .send(DhcpUpdate {
                 config: lan.dhcp.clone(),
                 lan: lan.lan_config(),
+                activation,
                 result: tx,
             })
             .await
             .context("DHCP command channel closed")?;
         rx.await
-            .context("DHCP actor stopped before acknowledging update")?
+            .context("DHCP actor stopped before acknowledging preparation")?
     })
     .await
     .context("DHCP update acknowledgment timed out")?

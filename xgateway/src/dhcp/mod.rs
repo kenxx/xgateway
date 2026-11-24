@@ -629,6 +629,9 @@ pub struct DhcpService {
 pub struct DhcpUpdate {
     pub config: DhcpConfig,
     pub lan: LanConfig,
+    /// Production reloads hold the actor at the prepared state until every LAN
+    /// and the routing maps are ready. Dropping the sender abandons the update.
+    pub activation: watch::Receiver<bool>,
     pub result: oneshot::Sender<Result<()>>,
 }
 
@@ -744,13 +747,19 @@ impl DhcpService {
                         };
                         match refreshed {
                             Ok(manager) => {
-                                if command.result.is_closed() { continue; }
-                                let previous = std::mem::replace(&mut self.manager, manager);
-                                if command.result.send(Ok(())).is_err() {
-                                    self.manager = previous;
-                                } else {
-                                    tracing::info!("DHCP configuration committed on existing socket");
+                                if command.result.send(Ok(())).is_err() { continue; }
+                                let mut activation = command.activation;
+                                // Keep lease mutations paused between preparing the
+                                // manager and making it authoritative.
+                                tokio::select! {
+                                    biased;
+                                    _ = shutdown.wait_for(|stop| *stop) => return Ok(()),
+                                    result = activation.wait_for(|activate| *activate) => {
+                                        if result.is_err() { continue; }
+                                    }
                                 }
+                                self.manager = manager;
+                                tracing::info!("DHCP configuration committed on existing socket");
                             }
                             Err(error) => { let _ = command.result.send(Err(error)); }
                         }
