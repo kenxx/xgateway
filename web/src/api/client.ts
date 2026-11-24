@@ -33,6 +33,18 @@ export class OperationFailure extends ApiError {
   }
 }
 
+export class OperationUnavailable extends ApiError {
+  constructor(operation: Operation) {
+    super({
+      code: 'operation_unavailable',
+      message: '网关已无法查询原任务。请先核对已生效的结果，再决定是否发起新操作。',
+      request_id: operation.request_id,
+      details: { operation_id: operation.id },
+    }, 410);
+    this.name = 'OperationUnavailable';
+  }
+}
+
 export interface Mutation {
   method: 'POST' | 'PUT' | 'DELETE';
   path: string;

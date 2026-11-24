@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileCheck2, FileText, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { Candidate, Config, Json, Operation } from '../api/types';
+import { OperationUnavailable } from '../api/client';
 import { useGateway } from '../hooks/useGateway';
 import { useQuery } from '../hooks/useQuery';
 import {
@@ -47,6 +48,7 @@ export default function ConfigPage() {
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [candidateInstance, setCandidateInstance] = useState<string | null>(null);
   const [validateOperation, setValidateOperation] = useState<string | null>(null);
+  const [validateUnavailable, setValidateUnavailable] = useState(false);
   const [busy, setBusy] = useState<'validate' | 'reload' | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -64,6 +66,7 @@ export default function ConfigPage() {
     setCandidate(null);
     setCandidateInstance(null);
     setValidateOperation(null);
+    setValidateUnavailable(false);
     setConfirmOpen(false);
     setReloadResult(null);
     setReloadUncertain(false);
@@ -92,14 +95,15 @@ export default function ConfigPage() {
     (reloadUncertain ||
       (!candidate.restart_required && !expired && !conflict && !config?.meta.updating));
 
-  async function validate() {
-    if (!config) return;
+  async function validate(startNew = false) {
+    if (!config || !admin || busy) return;
     const requestedClient = client;
     setBusy('validate');
     setError(null);
     setCandidate(null);
     setReloadResult(null);
     setValidateOperation(null);
+    setValidateUnavailable(false);
     setReloadUncertain(false);
     setCandidateInstance(config.meta.instance_id);
     try {
@@ -107,12 +111,15 @@ export default function ConfigPage() {
         method: 'POST',
         path: '/config/validate',
         body: {},
-      });
+      }, startNew);
       if (activeClient.current !== requestedClient) return;
       setValidateOperation(operation.id);
       if (operation.status === 'succeeded' && operation.result) setCandidate(operation.result);
     } catch (failure) {
-      if (activeClient.current === requestedClient) setError(failure);
+      if (activeClient.current === requestedClient) {
+        setError(failure);
+        setValidateUnavailable(failure instanceof OperationUnavailable);
+      }
     } finally {
       if (activeClient.current === requestedClient) setBusy(null);
     }
@@ -186,6 +193,11 @@ export default function ConfigPage() {
       />
       {query.error != null && <ErrorState error={query.error} onRetry={query.refresh} />}
       {error != null && <ErrorState error={error} />}
+      {validateUnavailable && admin && (
+        <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void validate(true)}>
+          发起新的配置校验
+        </Button>
+      )}
       {config ? (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -247,7 +259,7 @@ export default function ConfigPage() {
             description="先在服务器修改配置文件，再校验并检查差异。校验只读取服务器已配置的路径。"
             action={
               <Button
-                onClick={validate}
+                onClick={() => void validate()}
                 disabled={!admin || !!busy || reloadUncertain || config.meta.updating}
               >
                 <FileCheck2 size={16} />

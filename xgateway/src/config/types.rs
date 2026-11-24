@@ -187,7 +187,7 @@ pub struct DnsConfig {
     pub policy: BTreeMap<String, String>,
     pub default_upstream: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DnsUpstream {
     pub name: String,

@@ -755,7 +755,7 @@ async fn live_configuration_uses_the_same_udp_socket() {
 }
 
 #[tokio::test]
-async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_commands() {
+async fn acknowledged_updates_wait_for_activation_and_abandon_prepared_changes() {
     let (config, lan) = configuration();
     let store = Store::open(":memory:").await.unwrap();
     let mut manager = LeaseManager::new_at(&config, &lan, store.clone(), unix_now().unwrap())
@@ -788,10 +788,12 @@ async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_comma
     let mut invalid = config.clone();
     invalid.range[0] = lan.address.addr();
     let (result_tx, result_rx) = oneshot::channel();
+    let (_activation, pending) = watch::channel(false);
     command_tx
         .send(DhcpUpdate {
             config: invalid,
             lan: lan.clone(),
+            activation: pending,
             result: result_tx,
         })
         .await
@@ -826,10 +828,12 @@ async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_comma
     updated.range = ["10.0.0.102".parse().unwrap(), "10.0.0.103".parse().unwrap()];
     updated.lease = Duration::from_secs(900);
     let (result_tx, result_rx) = oneshot::channel();
+    let (activation, pending) = watch::channel(false);
     command_tx
         .send(DhcpUpdate {
             config: updated,
             lan: lan.clone(),
+            activation: pending,
             result: result_tx,
         })
         .await
@@ -846,6 +850,13 @@ async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_comma
         )
         .await
         .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), client.recv_from(&mut buffer))
+            .await
+            .is_err()
+    );
+    activation.send_replace(true);
+    drop(activation);
     let (length, source) =
         tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buffer))
             .await
@@ -879,15 +890,22 @@ async fn acknowledged_updates_reject_invalid_apply_valid_and_skip_canceled_comma
     let mut canceled = config;
     canceled.range = ["10.0.0.104".parse().unwrap(), "10.0.0.105".parse().unwrap()];
     let (result_tx, result_rx) = oneshot::channel();
-    drop(result_rx);
+    let (activation, pending) = watch::channel(false);
     command_tx
         .send(DhcpUpdate {
             config: canceled,
             lan,
+            activation: pending,
             result: result_tx,
         })
         .await
         .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), result_rx)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(activation);
     drop(command_tx);
     client
         .send_to(

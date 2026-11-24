@@ -3,6 +3,8 @@ use super::*;
 use anyhow::ensure;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+mod coverage;
+
 type Key = (i64, String, String, String, String);
 
 #[derive(Default)]
@@ -10,6 +12,7 @@ pub(super) struct Pending {
     deltas: BTreeMap<Key, (u128, u128)>,
     lost: (u128, u128),
     started_at: Option<i64>,
+    coverage: coverage::Pending,
 }
 
 pub(super) fn schema(tx: &Transaction<'_>) -> Result<()> {
@@ -27,6 +30,7 @@ pub(super) fn schema(tx: &Transaction<'_>) -> Result<()> {
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), started_at INTEGER NOT NULL,
         lost_upload TEXT NOT NULL, lost_download TEXT NOT NULL);",
     )?;
+    coverage::schema(tx)?;
     Ok(())
 }
 
@@ -135,6 +139,7 @@ pub(super) fn record(tx: &Transaction<'_>, batch: &Batch, limit: i64) -> Result<
     tx.execute("INSERT INTO traffic_destination_health VALUES(1,?1,?2,?3)
         ON CONFLICT(singleton) DO UPDATE SET lost_upload=excluded.lost_upload,lost_download=excluded.lost_download",
         params![batch.at, (up.parse::<u128>()? + lost.0).to_string(), (down.parse::<u128>()? + lost.1).to_string()])?;
+    coverage::record(tx, batch, lost == (0, 0))?;
 
     Ok(())
 }
@@ -146,11 +151,13 @@ pub(super) fn prepare(connection: &Connection, batches: &[Batch]) -> Result<Pend
     };
 
     let mut checkpoints = BTreeMap::new();
+    let mut previous = coverage::latest(connection)?;
     for batch in batches {
         if batch.destination_lost.is_none() && batch.destinations.is_empty() {
             continue;
         }
         pending.started_at.get_or_insert(batch.at);
+        let mut lossless = true;
         let destination_lost = batch.destination_lost.unwrap_or_default();
         for (source, up, down, reading) in std::iter::once((
             "overflow:destination",
@@ -197,8 +204,10 @@ pub(super) fn prepare(connection: &Connection, batches: &[Batch]) -> Result<Pend
             } else {
                 pending.lost.0 += delta.0;
                 pending.lost.1 += delta.1;
+                lossless &= delta == (0, 0);
             }
         }
+        pending.coverage.observe(&mut previous, batch, lossless);
     }
     Ok(pending)
 }
@@ -289,10 +298,13 @@ pub(super) fn read(connection: &Connection, q: &TrafficQuery, pending: &Pending)
         up.parse::<u128>()? + pending.lost.0,
         down.parse::<u128>()? + pending.lost.1,
     );
+    let complete = pending.coverage.covers(connection, q.from, q.to)?;
     Ok(
         json!({"items":rows.into_iter().take(q.top).map(|(_,v)|v).collect::<Vec<_>>(),"count":count,"truncated":count>q.top,
         "upload_bytes":total.0.to_string(),"download_bytes":total.1.to_string(),"total_bytes":(total.0+total.1).to_string(),
         "started_at":started,"unattributed_upload_bytes":lost.0.to_string(),"unattributed_download_bytes":lost.1.to_string(),
-        "available":q.node.is_none() && q.user.is_none(),"complete":started.is_some_and(|at|q.from>=at) && lost==(0,0)}),
+        "available":q.node.is_none() && q.user.is_none(),"complete":complete}),
     )
 }
+
+pub(super) use coverage::prune as prune_coverage;

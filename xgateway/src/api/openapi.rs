@@ -500,7 +500,7 @@ fn list_schema(item: &str) -> Value {
     schema
 }
 fn error_codes() -> Value {
-    json!({"type":"string","enum":["invalid_argument","request_timeout","cursor_query_mismatch","unauthorized","forbidden","not_found","group_not_found","node_not_found","session_not_found","lease_not_found","member_not_found","generation_conflict","selection_conflict","lease_conflict","source_changed","idempotency_conflict","group_not_selectable","candidate_consumed","event_history_expired","event_epoch_mismatch","lease_static","operation_in_progress","candidate_expired","cursor_expired","session_instance_expired","config_invalid","restart_required","cannot_terminate_direct","cannot_terminate_observation","resource_limit","internal","feature_unavailable","not_ready","termination_guard_full","dependency_unavailable","interrupted"]})
+    json!({"type":"string","enum":["invalid_argument","request_timeout","cursor_query_mismatch","unauthorized","forbidden","not_found","group_not_found","node_not_found","session_not_found","lease_not_found","member_not_found","generation_conflict","selection_conflict","lease_conflict","source_changed","idempotency_conflict","group_not_selectable","candidate_consumed","event_history_expired","event_epoch_mismatch","lease_static","operation_in_progress","candidate_expired","cursor_expired","session_instance_expired","config_invalid","config_apply_failed","restart_required","cannot_terminate_direct","cannot_terminate_observation","resource_limit","internal","feature_unavailable","not_ready","termination_guard_full","dependency_unavailable","interrupted"]})
 }
 fn query(name: &str, schema: Value, required: bool) -> Value {
     json!({"name":name,"in":"query","required":required,"schema":schema})

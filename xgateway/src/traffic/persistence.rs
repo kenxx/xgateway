@@ -406,6 +406,7 @@ pub(super) fn prune_expired(tx: &Transaction<'_>, at: i64) -> Result<()> {
             [cutoff, PRUNE_ROWS],
         )?;
     }
+    destinations::prune_coverage(tx, minute - minute % 3600 - RETENTION_SECONDS)?;
     Ok(())
 }
 

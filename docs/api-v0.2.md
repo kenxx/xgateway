@@ -215,6 +215,7 @@ API、SIGHUP、文件监控、provider 定时更新统一使用准备/提交管�
 | 500 | internal | 未分类内部错误，脱敏 |
 | 501 | feature_unavailable | 核心尚未具备接口所要求的正确性能力 |
 | 503 | not_ready / termination_guard_full / dependency_unavailable | 暂不可执行 |
+| 503 | config_apply_failed | 配置候选发布失败，具体恢复情况见错误详情 |
 
 已接受操作中同样的错误用上述 http_status 放在 operation.error。部分成功的批量动作使用 succeeded 和 result.partial=true；每项报告自己的成功/失败，不能以整体成功掩盖失败项。
 
@@ -493,6 +494,8 @@ Content-Type: application/json
 5. 在临界区外取得所需 resource gate，多资源采用固定顺序；禁止持提交锁等待 gate、复制 staging 或执行耗时外部命令。
 6. 进入短提交临界区，重新复核 generation、候选 owner/状态/有效期和控制域栅栏，原子绑定候选到本 operation；no-op 也消费候选。读取最新已生效 override，校验成员，持久保存固定目标 generation、staging 校验信息和提交计划。
 7. 按发布协议切换内核状态、监听资源和运行时；确认完成后标记结果和 outbox ready，再释放 gate。响应列明实际发布版本，清理不再引用的 staging。
+
+DHCP 配置变更先由各 LAN actor 准备。全部准备成功且路由写入完成后才激活。如果路由写入失败但恢复成功，错误会列出恢复结果，以及候选短暂可见期间仍需核对的连接和 DNS 回包。
 
 若发布计划包含较长宿主步骤，以配置提交 reservation 阻止另一个配置提交，持有 resource gate 执行该步骤时释放短提交锁，仍允许不冲突的 selection。最终发布前再次在短临界区重查并合并最新已生效 override；不得套用长步骤之前冻结的选择。任何失败按第 3 节留下明确的栅栏和恢复状态。
 
@@ -902,6 +905,8 @@ conflict 表示当前有效 TTL 窗口内发生过不同 domain 且不同 target
 ### 12.2 GET /dns/cache
 
 domain 为标签后缀过滤，type 精确，upstream 精确。每项含 domain、type、upstream、answers、cached_at、expires_at、ttl_remaining_ms。DNS key 的 qtype/class 与传输策略需要保留，不把同域名全部条目合成一条。
+
+热重载改变 DNS 上游、选择策略或相关规则集时，会切换解析版本并清空应答缓存。旧版本尚在等待的查询收到 SERVFAIL，客户端可以用新策略重试。已有 DNS_IP 映射继续按其原有期限维护。纯转发规则变更复用应答缓存，按新规则重判映射。
 
 ### 12.3 DELETE /dns/cache
 

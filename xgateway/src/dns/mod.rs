@@ -36,6 +36,12 @@ use xgateway_common::Target;
 pub trait DnsDecisionResolver: Send + Sync {
     fn decide(&self, domain: &str, ip: Ipv4Addr) -> Result<DnsRoute>;
     fn matches_policy(&self, pattern: &str, domain: &str) -> Result<bool>;
+    fn policy_sources(&self, _pattern: &str) -> Option<Vec<u64>> {
+        None
+    }
+    fn proxy_routes(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +73,7 @@ pub struct RulesResolver {
     pub rules: Arc<crate::rules::Rules>,
     pub providers: Arc<BTreeMap<String, crate::rules::RuleSet>>,
     selectors: Mutex<BTreeMap<String, Arc<crate::rules::DomainSelector>>>,
+    proxy_routes: Option<String>,
 }
 impl RulesResolver {
     pub fn new(
@@ -77,7 +84,28 @@ impl RulesResolver {
             rules,
             providers,
             selectors: Mutex::new(BTreeMap::new()),
+            proxy_routes: None,
         }
+    }
+
+    pub(crate) fn with_proxy_routes(mut self, config: &crate::config::Config) -> Self {
+        if config
+            .dns
+            .upstreams
+            .iter()
+            .any(|u| !matches!(u.via.as_str(), "DIRECT" | "REJECT"))
+        {
+            let nodes: Vec<_> = config
+                .nodes
+                .iter()
+                .map(crate::proxy::node_definition_id)
+                .collect();
+            let routes = serde_json::json!([config.groups, nodes]);
+            self.proxy_routes = Some(crate::api::candidates::sha256(
+                routes.to_string().as_bytes(),
+            ));
+        }
+        self
     }
 }
 impl DnsDecisionResolver for RulesResolver {
@@ -111,11 +139,56 @@ impl DnsDecisionResolver for RulesResolver {
         };
         Ok(selector.matches(domain))
     }
+
+    fn policy_sources(&self, pattern: &str) -> Option<Vec<u64>> {
+        if let Some(name) = crate::rules::DomainSelector::provider_name(pattern) {
+            return self
+                .providers
+                .get(name)
+                .map(|source| vec![source.content_id()]);
+        }
+        if let Some(category) = pattern.strip_prefix("geosite:") {
+            let base = category
+                .split('@')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            return Some(
+                self.providers
+                    .values()
+                    .filter(|source| source.categories.contains_key(&base))
+                    .map(|source| source.content_id())
+                    .collect(),
+            );
+        }
+        Some(Vec::new())
+    }
+
+    fn proxy_routes(&self) -> Option<&str> {
+        self.proxy_routes.as_deref()
+    }
 }
 
 pub struct DnsSnapshot {
     pub config: DnsConfig,
     pub resolver: Arc<dyn DnsDecisionResolver>,
+}
+
+impl DnsSnapshot {
+    fn same_resolution_policy(&self, next: &Self) -> bool {
+        self.config.default_upstream == next.config.default_upstream
+            && self.config.upstreams == next.config.upstreams
+            && self.config.policy == next.config.policy
+            && self.resolver.proxy_routes() == next.resolver.proxy_routes()
+            && (Arc::ptr_eq(&self.resolver, &next.resolver)
+                || self.config.policy.keys().all(|pattern| {
+                    self.resolver
+                        .policy_sources(pattern)
+                        .is_some_and(|current| {
+                            next.resolver.policy_sources(pattern) == Some(current)
+                        })
+                }))
+    }
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,6 +240,7 @@ pub struct DnsState {
     conflicts: AtomicU64,
     cache_limit: usize,
     cache_revision: AtomicU64,
+    resolution_revision: AtomicU64,
     generation: AtomicU32,
     upstream_observations: Mutex<BTreeMap<(String, String), UpstreamObservation>>,
     query_totals: Mutex<BTreeMap<(String, u16), u64>>,
@@ -236,6 +310,7 @@ impl DnsState {
             conflicts: AtomicU64::new(0),
             cache_limit: 65_536,
             cache_revision: AtomicU64::new(0),
+            resolution_revision: AtomicU64::new(0),
             generation: AtomicU32::new(0),
             upstream_observations: Mutex::new(BTreeMap::new()),
             query_totals: Mutex::new(BTreeMap::new()),
@@ -248,8 +323,8 @@ impl DnsState {
         })
     }
 
-    /// Keep both the DNS cache and the IP reverse table during a reload.
-    /// Each live IP is re-evaluated with its most recently observed domain.
+    /// Re-evaluate live IP mappings with the new rules, and reuse cached
+    /// DNS answers only while the upstream resolution policy is unchanged.
     pub fn update_snapshot(&self, next: DnsSnapshot) -> Result<()> {
         self.update_snapshot_at_generation(next, self.generation())
     }
@@ -264,6 +339,16 @@ impl DnsState {
             .reverse
             .lock()
             .map_err(|_| anyhow!("DNS reverse lock poisoned"))?;
+        let resolution_revision = if self.snapshot.load().same_resolution_policy(&next) {
+            None
+        } else {
+            Some(
+                self.resolution_revision
+                    .load(Ordering::Relaxed)
+                    .checked_add(1)
+                    .context("DNS resolution revision exhausted")?,
+            )
+        };
         let now = Instant::now();
         let mut updates = Vec::new();
         for (&ip, record) in reverse.iter() {
@@ -278,6 +363,16 @@ impl DnsState {
             updated.published_at = SystemTime::now();
             updates.push((ip, updated));
         }
+        // The query captures its cache, revision and resolver under the same
+        // lock. Acquire before touching the sink so poisoning cannot leave a
+        // partially published snapshot.
+        let mut cache = resolution_revision
+            .map(|_| {
+                self.cache
+                    .lock()
+                    .map_err(|_| anyhow!("DNS cache lock poisoned"))
+            })
+            .transpose()?;
         for (index, (ip, record)) in updates.iter().enumerate() {
             if let Err(error) = self.sink.upsert(*ip, record) {
                 // The old snapshot and reverse table remain published. Restore
@@ -304,6 +399,10 @@ impl DnsState {
                     .iter()
                     .any(|upstream| upstream.name == *name && upstream.servers.contains(address))
             });
+        }
+        if let (Some(revision), Some(cache)) = (resolution_revision, cache.as_mut()) {
+            **cache = TimedCache::default();
+            self.resolution_revision.store(revision, Ordering::Release);
         }
         self.snapshot.store(Arc::new(next));
         self.generation.store(generation, Ordering::Release);
@@ -476,7 +575,7 @@ impl DnsState {
             .edns
             .as_ref()
             .is_none_or(|edns| edns.version() == 0 && edns.options().as_ref().is_empty());
-        let (cached, cache_revision) = {
+        let (cached, cache_revision, resolution_revision, resolution) = {
             let mut cache = self
                 .cache
                 .lock()
@@ -489,7 +588,12 @@ impl DnsState {
                 }
                 None => None,
             };
-            (cached, self.cache_revision.load(Ordering::Acquire))
+            (
+                cached,
+                self.cache_revision.load(Ordering::Acquire),
+                self.resolution_revision.load(Ordering::Acquire),
+                self.snapshot.load_full(),
+            )
         };
         let (mut answer, upstream_label) = if let Some(cached) = cached {
             increment_business_count(&self.business_cache_hits);
@@ -497,9 +601,8 @@ impl DnsState {
             age_ttls(&mut message, cached.inserted.elapsed().as_secs());
             (message, cached.upstream)
         } else {
-            let snapshot = self.snapshot.load_full();
-            let upstream_name = select_upstream(&snapshot, &domain)?;
-            let upstream = snapshot
+            let upstream_name = select_upstream(&resolution, &domain)?;
+            let upstream = resolution
                 .config
                 .upstreams
                 .iter()
@@ -585,7 +688,9 @@ impl DnsState {
                     .cache
                     .lock()
                     .map_err(|_| anyhow!("DNS cache lock poisoned"))?;
-                if self.cache_revision.load(Ordering::Acquire) == cache_revision {
+                if self.cache_revision.load(Ordering::Acquire) == cache_revision
+                    && self.resolution_revision.load(Ordering::Acquire) == resolution_revision
+                {
                     cache.insert_bounded(
                         key,
                         CachedAnswer {
@@ -608,6 +713,10 @@ impl DnsState {
                 .publication
                 .lock()
                 .map_err(|_| anyhow!("DNS publication lock poisoned"))?;
+            anyhow::ensure!(
+                self.resolution_revision.load(Ordering::Acquire) == resolution_revision,
+                "DNS upstream policy changed while resolving the query"
+            );
             let snapshot = self.snapshot.load_full();
             let now = Instant::now();
             let mut addresses = BTreeMap::<Ipv4Addr, u32>::new();

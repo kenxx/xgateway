@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MutationRecovery } from '../src/api/recovery.ts';
-import { ApiError, OperationFailure } from '../src/api/client.ts';
+import { ApiError, OperationFailure, OperationUnavailable } from '../src/api/client.ts';
 import type { Operation } from '../src/api/types.ts';
 
 const request = { method: 'POST', path: '/dns/cache/clear', body: { domain: 'example.test' } } as const;
@@ -63,5 +63,29 @@ test('terminal failure releases recovery while unknown polling errors retain acc
   const finish = async (value: Operation) => { throw new OperationFailure(value); };
   await assert.rejects(recovery.execute(request, submit, finish), OperationFailure);
   await assert.rejects(recovery.execute(request, submit, finish), OperationFailure);
+  assert.notEqual(keys[0], keys[1]);
+});
+
+test('a missing accepted operation requires an explicit new request with a fresh key', async () => {
+  const recovery = new MutationRecovery();
+  const seeded = { ...request, idempotencyKey: 'seed' };
+  const keys: string[] = [];
+  let polls = 0;
+  const submit = async (mutation: { idempotencyKey?: string }) => {
+    keys.push(mutation.idempotencyKey!);
+    return operation('running');
+  };
+  const finish = async (value: Operation, accepted: (value: Operation) => void) => {
+    if (++polls === 1) throw new OperationUnavailable(value);
+    const result = { ...value, status: 'succeeded' as const };
+    accepted(result);
+    return result;
+  };
+  await assert.rejects(recovery.execute(seeded, submit, finish), OperationUnavailable);
+  await assert.rejects(recovery.execute(seeded, submit, finish), OperationUnavailable);
+  assert.deepEqual(keys, ['seed']);
+  assert.equal(polls, 1);
+  assert.equal((await recovery.execute(seeded, submit, finish, true)).status, 'succeeded');
+  assert.equal(keys.length, 2);
   assert.notEqual(keys[0], keys[1]);
 });

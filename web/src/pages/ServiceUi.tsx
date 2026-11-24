@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, LoaderCircle } from 'lucide-react';
 import { formatCounter, formatDate, formatDuration } from '../api/format';
 import type { Meta, Page } from '../api/types';
-import { Badge, ErrorState, JsonView, MetaLine, Pagination } from '../components';
+import { Badge, Button, ErrorState, JsonView, MetaLine, Pagination } from '../components';
 import { useGateway } from '../hooks/useGateway';
 import type { useServiceMutation } from '../hooks/useServiceMutation';
 import type { Target } from './serviceTypes';
@@ -121,6 +121,11 @@ export function MutationStatus({ mutation, showSuccess = true }: { mutation: Ret
   return (
     <>
       {mutation.error != null && <ErrorState error={mutation.error} />}
+      {mutation.restartUnavailable && (
+        <Button variant="secondary" disabled={mutation.busy} onClick={mutation.restartUnavailable}>
+          确认后发起新操作
+        </Button>
+      )}
       {mutation.uncertain && (
         <p className="rounded-none border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
           暂未确认操作的最终结果。请查看任务记录；保持当前连接并重试相同请求时，会复用原幂等键以查询已有操作。

@@ -353,11 +353,7 @@ pub(super) fn read(
     let history_complete = history_complete(&status, q);
     let mut destinations = destinations::read(tx, q, &overlay.destinations)?;
     destinations["complete"] = json!(
-        destinations["complete"] == true
-            && history_complete
-            && status["stale"] == false
-            && status["attachments_complete"] == true
-            && destinations["available"] == true
+        destinations["complete"] == true && history_complete && destinations["available"] == true
     );
     status["history_complete"] = json!(history_complete);
     status["complete"] = json!(status["complete"] == true && history_complete);

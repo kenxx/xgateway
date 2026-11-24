@@ -246,3 +246,57 @@ async fn destination_unbound_interfaces_keep_monotonic_loss_when_rebound() {
     let after = store.traffic(query(&[])).await.unwrap();
     assert_eq!(before["destinations"], after["destinations"]);
 }
+
+#[tokio::test]
+async fn destination_coverage_uses_the_query_range_and_survives_flush_and_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("coverage.db");
+    let store = Store::open(&path).await.unwrap();
+    let mut lost = sample(AT, "boot", 10, 20, None);
+    lost.destination_lost = Some((1, 2));
+    store.record_traffic(lost).await.unwrap();
+    for elapsed in [55, 60, 65] {
+        let mut reading = sample(AT + elapsed, "boot", 30, 40, None);
+        reading.destination_lost = Some((1, 2));
+        store.sample_traffic(reading).await.unwrap();
+    }
+    let mut clean = query(&[]);
+    clean.from = AT + 60;
+    clean.to = AT + 66;
+    let mut gap = clean.clone();
+    gap.from = AT;
+    let clean_pending = store.traffic(clean.clone()).await.unwrap();
+    assert_eq!(clean_pending["destinations"]["complete"], true);
+    assert_eq!(
+        clean_pending["destinations"]["unattributed_upload_bytes"],
+        "1"
+    );
+    assert_eq!(
+        store.traffic(gap.clone()).await.unwrap()["destinations"]["complete"],
+        false
+    );
+    store.flush_traffic().await.unwrap();
+    drop(store);
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(
+        store.traffic(clean.clone()).await.unwrap()["destinations"],
+        clean_pending["destinations"]
+    );
+    assert_eq!(
+        store.traffic(gap).await.unwrap()["destinations"]["complete"],
+        false
+    );
+    store
+        .record_traffic(sample(AT + 70, "restart", 3, 4, None))
+        .await
+        .unwrap();
+    store
+        .record_traffic(sample(AT + 75, "restart", 8, 9, None))
+        .await
+        .unwrap();
+    clean.to = AT + 76;
+    assert_eq!(
+        store.traffic(clean).await.unwrap()["destinations"]["complete"],
+        false
+    );
+}

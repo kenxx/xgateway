@@ -145,6 +145,13 @@ pub(super) async fn commit_reload(
         retired: next.retired.clone(),
         generation: next.generation,
     });
+    // A preparation rejection happens before candidate routing can be used.
+    // DHCP actors keep serving the old state after an abandoned preparation.
+    let dhcp_activation = if previous.config.lans != next.config.lans {
+        Some(prepare_dhcp(dhcp, &next.config).await?)
+    } else {
+        None
+    };
     let blocked_before: Vec<u16> = next
         .registry
         .target_map()
@@ -184,29 +191,13 @@ pub(super) async fn commit_reload(
         },
         || restore_maps(&previous, &next, dns, bpf),
     );
-    let dhcp_attempted = applied.is_ok();
-    let applied = match applied {
-        Ok(()) => match update_dhcp(dhcp, &next.config).await {
-            Ok(()) => Ok(()),
-            Err(error) => match restore_maps(&previous, &next, dns, bpf) {
-                Ok(()) => Err(error),
-                Err(rollback) => Err(FatalReloadError(format!(
-                    "DHCP update: {error}; map restore: {rollback}"
-                ))
-                .into()),
-            },
-        },
-        Err(error) => Err(error),
-    };
     if let Err(error) = applied {
+        drop(dhcp_activation);
         for target in blocked_before {
             selector.sessions.block_target(target);
         }
         drop(staging);
         let mut failures = Vec::new();
-        if dhcp_attempted && let Err(restore) = update_dhcp(dhcp, &previous.config).await {
-            failures.push(format!("DHCP: {restore}"));
-        }
         for entry in &next.registry.added {
             if let Some(listener) = listeners.remove(&entry.target)
                 && let Err(error) = listener.stop().await
@@ -227,9 +218,23 @@ pub(super) async fn commit_reload(
         if error.is::<FatalReloadError>() || !failures.is_empty() {
             return Err(FatalReloadError(format!("{error}; {}", failures.join("; "))).into());
         }
-        return Err(error);
+        tracing::warn!(%error, generation = next.generation, "candidate routing restored after publication failure");
+        return Err(ApiError::new(
+            "config_apply_failed",
+            "previous routing was restored after a candidate publication failure",
+            503,
+        )
+        .with_details(json!({
+            "confirmed_effects": ["previous routing configuration restored", "candidate DHCP configuration was not activated"],
+            "unknown_effects": ["connections and DNS replies observed while candidate routing was visible"],
+            "candidate_generation": next.generation,
+        }))
+        .into());
     }
     selector.snapshot.store(next.clone());
+    if let Some(activation) = dhcp_activation {
+        activation.send_replace(true);
+    }
     drop(staging);
     tracing::info!(
         generation = next.generation,
@@ -253,8 +258,12 @@ pub(super) async fn apply_api_reload(
         Err(error) => {
             let fatal = error.is::<FatalReloadError>();
             let response = if fatal {
-                ApiError::new("interrupted","runtime publication could not be durably confirmed",503)
-                .with_details(json!({"confirmed_effects":["configuration publication attempted"],"unknown_effects":["runtime and durable publication agreement"],"recovery_required":true}))
+                ApiError::new("interrupted", "runtime publication could not be durably confirmed", 503)
+                    .with_details(json!({
+                        "confirmed_effects": ["configuration publication attempted"],
+                        "unknown_effects": ["runtime and durable publication agreement", "connections, DHCP leases, and DNS replies observed during publication"],
+                        "recovery_required": true,
+                    }))
             } else {
                 reload_api_error(&error)
             };

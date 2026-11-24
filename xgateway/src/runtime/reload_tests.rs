@@ -68,76 +68,56 @@ fn multi_lan_bpf_configuration_and_topology_are_scoped_by_name() {
 }
 
 #[tokio::test]
-async fn multi_lan_dhcp_rejection_still_updates_and_rolls_back_every_actor() {
-    let original = multi_lan_config();
-    let mut desired = original.clone();
-    for lan in &mut desired.lans {
-        lan.dhcp.lease = Duration::from_secs(3600);
-    }
-    let (observed, mut observations) = tokio::sync::mpsc::unbounded_channel();
-    let mut senders = BTreeMap::new();
-    let mut actors = Vec::new();
-    for lan in &original.lans {
-        let (tx, mut receiver) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
-        senders.insert(lan.name.clone(), tx);
-        let name = lan.name.clone();
-        let observed = observed.clone();
-        actors.push(tokio::spawn(async move {
-            for _ in 0..2 {
-                let command = receiver.recv().await.unwrap();
-                let lease = command.config.lease.as_secs();
-                observed.send((name.clone(), lease)).unwrap();
-                let result = if name == "default" && lease == 3600 {
-                    Err(anyhow!("injected rejection on first LAN"))
-                } else {
-                    Ok(())
-                };
-                command.result.send(result).unwrap();
-            }
-        }));
-    }
-    let error = update_dhcp(&senders, &desired).await.unwrap_err();
-    assert!(error.to_string().contains("first LAN"));
-    update_dhcp(&senders, &original).await.unwrap();
-    let mut actual = BTreeMap::<String, Vec<u64>>::new();
-    for _ in 0..4 {
-        let (name, lease) = observations.recv().await.unwrap();
-        actual.entry(name).or_default().push(lease);
-    }
-    for lan in &original.lans {
-        assert_eq!(actual[&lan.name], vec![3600, lan.dhcp.lease.as_secs()]);
-    }
-    for actor in actors {
-        actor.await.unwrap();
-    }
+async fn multi_lan_dhcp_rejection_abandons_a_prepared_peer() {
+    let desired = multi_lan_config();
+    let (default_tx, mut default_rx) = tokio::sync::mpsc::channel(1);
+    let (office_tx, mut office_rx) = tokio::sync::mpsc::channel(1);
+    let senders = BTreeMap::from([("default".into(), default_tx), ("office".into(), office_tx)]);
+    let task = tokio::spawn(async move { prepare_dhcp(&senders, &desired).await });
+    let prepared = default_rx.recv().await.unwrap();
+    let rejected = office_rx.recv().await.unwrap();
+    let mut activation = prepared.activation;
+    prepared.result.send(Ok(())).unwrap();
+    assert!(!*activation.borrow());
+    rejected
+        .result
+        .send(Err(anyhow!("injected rejection on office LAN")))
+        .unwrap();
+    let error = task.await.unwrap().unwrap_err();
+    assert!(format!("{error:#}").contains("injected rejection on office LAN"));
+    assert!(activation.wait_for(|activate| *activate).await.is_err());
 }
 
 #[tokio::test]
-async fn multi_lan_dhcp_dead_actor_does_not_block_other_lan_rollback() {
-    let original = multi_lan_config();
-    let mut desired = original.clone();
-    for lan in &mut desired.lans {
-        lan.dhcp.lease = Duration::from_secs(3600);
-    }
-    let (live_tx, mut live_rx) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
-    let (dead_tx, dead_rx) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
-    drop(dead_rx);
-    let senders = BTreeMap::from([("default".into(), live_tx), ("office".into(), dead_tx)]);
-    let actor = tokio::spawn(async move {
-        let mut leases = Vec::new();
-        for _ in 0..2 {
-            let command = live_rx.recv().await.unwrap();
-            leases.push(command.config.lease.as_secs());
-            command.result.send(Ok(())).unwrap();
-        }
-        leases
-    });
-    assert!(update_dhcp(&senders, &desired).await.is_err());
-    // Rollback still reports the failed actor, while restoring every live one.
-    assert!(update_dhcp(&senders, &original).await.is_err());
-    assert_eq!(
-        actor.await.unwrap(),
-        vec![3600, original.lans[0].dhcp.lease.as_secs()]
+async fn multi_lan_dhcp_activation_reaches_all_prepared_actors() {
+    let desired = multi_lan_config();
+    let (default_tx, mut default_rx) = tokio::sync::mpsc::channel(1);
+    let (office_tx, mut office_rx) = tokio::sync::mpsc::channel(1);
+    let senders = BTreeMap::from([("default".into(), default_tx), ("office".into(), office_tx)]);
+    let task = tokio::spawn(async move { prepare_dhcp(&senders, &desired).await });
+    let first = default_rx.recv().await.unwrap();
+    let second = office_rx.recv().await.unwrap();
+    let mut first_activation = first.activation;
+    let mut second_activation = second.activation;
+    first.result.send(Ok(())).unwrap();
+    assert!(!task.is_finished());
+    second.result.send(Ok(())).unwrap();
+    let activation = task.await.unwrap().unwrap();
+    assert!(!*first_activation.borrow());
+    assert!(!*second_activation.borrow());
+    activation.send_replace(true);
+    drop(activation);
+    assert!(
+        first_activation
+            .wait_for(|activate| *activate)
+            .await
+            .is_ok()
+    );
+    assert!(
+        second_activation
+            .wait_for(|activate| *activate)
+            .await
+            .is_ok()
     );
 }
 fn selector(snapshot: Arc<Snapshot>) -> Arc<Selector> {
@@ -331,13 +311,13 @@ async fn dhcp_update_waits_for_acknowledgment_and_propagates_rejection() {
             .unwrap();
     });
     let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
-    let error = update_dhcp(&senders, &desired).await.unwrap_err();
-    assert!(error.to_string().contains("ownership rejection"));
+    let error = prepare_dhcp(&senders, &desired).await.unwrap_err();
+    assert!(format!("{error:#}").contains("ownership rejection"));
     actor.await.unwrap();
     let (tx, mut commands) = tokio::sync::mpsc::channel(4);
     let desired = config();
     let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
-    let task = tokio::spawn(async move { update_dhcp(&senders, &desired).await });
+    let task = tokio::spawn(async move { prepare_dhcp(&senders, &desired).await });
     let command: DhcpUpdate = commands.recv().await.unwrap();
     assert!(!task.is_finished());
     command.result.send(Ok(())).unwrap();
@@ -350,7 +330,7 @@ async fn dhcp_actor_disappearance_rejects_reload_instead_of_publishing() {
     drop(receiver);
     let desired = config();
     let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
-    assert!(update_dhcp(&senders, &desired).await.is_err());
+    assert!(prepare_dhcp(&senders, &desired).await.is_err());
     let (tx, mut receiver) = tokio::sync::mpsc::channel::<DhcpUpdate>(4);
     let task = tokio::spawn(async move {
         let command = receiver.recv().await.unwrap();
@@ -358,8 +338,8 @@ async fn dhcp_actor_disappearance_rejects_reload_instead_of_publishing() {
     });
     let desired = config();
     let senders = BTreeMap::from([(desired.lans[0].name.clone(), tx)]);
-    let error = update_dhcp(&senders, &desired).await.unwrap_err();
-    assert!(error.to_string().contains("acknowledging"));
+    let error = prepare_dhcp(&senders, &desired).await.unwrap_err();
+    assert!(format!("{error:#}").contains("acknowledging"));
     task.await.unwrap();
 }
 struct Dropped(Option<oneshot::Sender<()>>);
