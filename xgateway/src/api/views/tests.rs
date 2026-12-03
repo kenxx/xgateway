@@ -392,6 +392,7 @@ fn multi_lan_view() -> ReadView {
         "10.88.0.200".parse().unwrap(),
     ];
     config.lans[0].dhcp.static_leases = vec![crate::config::StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:01".into(),
         ip: "10.88.0.50".parse().unwrap(),
     }];

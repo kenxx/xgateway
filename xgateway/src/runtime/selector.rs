@@ -11,6 +11,48 @@ pub(super) struct Selector {
     pub(super) history: Mutex<BTreeMap<u32, Arc<HistoricalSnapshot>>>,
 }
 impl Selector {
+    pub(super) fn select_dhcp_egress(
+        &self,
+        groups: Arc<GroupManager>,
+        flow: xgateway_common::FlowEntry,
+        client: std::net::SocketAddrV4,
+        destination: std::net::SocketAddrV4,
+    ) -> Result<SelectedNode> {
+        let current = self.snapshot.load();
+        anyhow::ensure!(
+            current
+                .registry
+                .active_target(crate::config::DHCP_EGRESS_LISTENER)
+                == Some(flow.target),
+            "DHCP egress flow has a different listener"
+        );
+        let (lan, _, binding) = current
+            .config
+            .egress_bindings()
+            .find(|(_, lease, _)| lease.ip == *client.ip())
+            .context("client has no DHCP egress binding")?;
+        let (node, _) = groups.node_for_probe(&binding.node)?;
+        let node = crate::group::ResolvedTarget::Proxy(node);
+        let upstream_destination = (*destination.ip() == lan.address.addr()
+            && current
+                .config
+                .dns
+                .ingress_ports()
+                .any(|port| port == destination.port()))
+        .then(|| SocketAddr::from((binding.dns, 53)));
+        Ok(SelectedNode {
+            upstream_destination,
+            attribution: crate::proxy::SessionAttribution {
+                expected_flow_cookie: Some(flow.cookie),
+                config_generation: (flow.generation != 0).then_some(flow.generation),
+                node_definition_id: crate::proxy::resolved_target_definition_id(&node),
+                ..Default::default()
+            },
+            node,
+            groups,
+        })
+    }
+
     /// Private decision state; callers explicitly choose whether DNS hints are shared.
     pub(super) fn isolated(
         snapshot: &Snapshot,
@@ -91,6 +133,7 @@ impl NodeSelector for Selector {
             ..Default::default()
         };
         Ok(SelectedNode {
+            upstream_destination: None,
             node,
             groups,
             attribution,
@@ -146,6 +189,14 @@ impl NodeSelector for Selector {
         else {
             bail!("only IPv4 proxy connections are supported")
         };
+        if group == crate::config::DHCP_EGRESS_LISTENER {
+            return self.select_dhcp_egress(
+                groups,
+                evidence.context("DHCP egress flow is missing from the classifier")?,
+                client_v4,
+                destination_v4,
+            );
+        }
         let domain = self
             .dns
             .lock()
@@ -184,6 +235,7 @@ impl NodeSelector for Selector {
             node_definition_id: crate::proxy::resolved_target_definition_id(&node),
         };
         Ok(SelectedNode {
+            upstream_destination: None,
             node,
             groups,
             attribution,
@@ -212,6 +264,7 @@ impl NodeSelector for Selector {
         let node =
             groups.select_target(group, *client.ip(), *destination.ip(), domain.as_deref())?;
         Ok(SelectedNode {
+            upstream_destination: None,
             attribution: crate::proxy::SessionAttribution {
                 node_definition_id: crate::proxy::resolved_target_definition_id(&node),
                 ..Default::default()
@@ -248,6 +301,7 @@ impl NodeSelector for Selector {
             ..Default::default()
         };
         Ok(SelectedNode {
+            upstream_destination: None,
             node,
             groups,
             attribution,

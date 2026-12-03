@@ -86,6 +86,9 @@ impl Rules {
             let target = match target {
                 "DIRECT" => DIRECT,
                 "REJECT" => REJECT,
+                crate::config::DHCP_EGRESS_LISTENER => {
+                    bail!("rule {position}: unknown target {target:?}")
+                }
                 name => *group_targets
                     .get(name)
                     .with_context(|| format!("rule {position}: unknown target {name:?}"))?,

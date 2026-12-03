@@ -273,6 +273,13 @@ pub(super) async fn run_initialized(
         for entry in snapshot.registry.all_entries() {
             maps.set_group_port(entry.id as u32, snapshot.config.proxy.port_base + entry.id)?;
         }
+        for (lan, lease, _) in snapshot.config.egress_bindings() {
+            let target = snapshot
+                .registry
+                .active_target(crate::config::DHCP_EGRESS_LISTENER)
+                .context("DHCP egress listener allocation missing")?;
+            maps.install_dhcp_egress(&lan.interface, lease.ip, target)?;
+        }
         maps.apply_cidr(&cidrs(&snapshot.rules, snapshot.generation))?;
     }
     let app = api::server::App::new(

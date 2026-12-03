@@ -40,6 +40,7 @@ pub struct Config {
 
 /// Stable scope used when reading the original single-LAN configuration/database.
 pub const DEFAULT_LAN_NAME: &str = "default";
+pub(crate) const DHCP_EGRESS_LISTENER: &str = "@dhcp/egress";
 
 /// Canonical configuration for one independently served LAN.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -65,6 +66,17 @@ impl Config {
 
     pub fn lan_interfaces(&self) -> Vec<String> {
         self.lans.iter().map(|lan| lan.interface.clone()).collect()
+    }
+
+    pub(crate) fn egress_bindings(
+        &self,
+    ) -> impl Iterator<Item = (&LanNetwork, &StaticLease, &DhcpEgress)> {
+        self.lans.iter().flat_map(|lan| {
+            lan.dhcp
+                .static_leases
+                .iter()
+                .filter_map(move |lease| lease.egress.as_ref().map(|egress| (lan, lease, egress)))
+        })
     }
 }
 
@@ -175,6 +187,15 @@ pub struct DhcpConfig {
 pub struct StaticLease {
     pub mac: String,
     pub ip: Ipv4Addr,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress: Option<DhcpEgress>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DhcpEgress {
+    pub node: String,
+    pub dns: Ipv4Addr,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -186,6 +207,11 @@ pub struct DnsConfig {
     #[serde(default)]
     pub policy: BTreeMap<String, String>,
     pub default_upstream: String,
+}
+impl DnsConfig {
+    pub(crate) fn ingress_ports(&self) -> impl Iterator<Item = u16> {
+        std::iter::once(53).chain((self.listen_port != 53).then_some(self.listen_port))
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

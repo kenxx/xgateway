@@ -5,11 +5,12 @@ mod types;
 mod validation;
 
 pub use codec::redact_url;
+pub(crate) use types::DHCP_EGRESS_LISTENER;
 pub use types::{
-    ApiConfig, ApiRole, ApiTokenConfig, Config, DEFAULT_LAN_NAME, DhcpConfig, DnsConfig,
-    DnsUpstream, FlowConfig, GroupConfig, GroupKind, LanConfig, LanNetwork, LbStrategy, NodeConfig,
-    ProviderConfig, ProxyConfig, RoutingConfig, RuntimeConfig, StaticLease, StorageConfig,
-    WanConfig,
+    ApiConfig, ApiRole, ApiTokenConfig, Config, DEFAULT_LAN_NAME, DhcpConfig, DhcpEgress,
+    DnsConfig, DnsUpstream, FlowConfig, GroupConfig, GroupKind, LanConfig, LanNetwork, LbStrategy,
+    NodeConfig, ProviderConfig, ProxyConfig, RoutingConfig, RuntimeConfig, StaticLease,
+    StorageConfig, WanConfig,
 };
 pub use validation::valid_interface;
 pub(crate) use validation::valid_proxy_name;

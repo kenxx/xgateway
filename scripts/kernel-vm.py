@@ -182,6 +182,7 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         "export RUST_BACKTRACE=1", "echo XGATEWAY_GUEST_BEGIN",
         "/app/tests bpf::tests::bpf_object_schema --exact --ignored --nocapture",
         "/app/tests bpf::tests::bpf_kernel_verifier --exact --ignored --nocapture",
+        "/app/tests bpf::tests::bpf_kernel_dhcp_egress_binding --exact --ignored --nocapture",
         "/app/tests proxy::tests::transport::privileged_transparent_listener_marks_and_cancellation --exact --ignored --nocapture",
     ]
     if args.integration_binary:

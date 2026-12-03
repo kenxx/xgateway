@@ -19,6 +19,36 @@ use xgateway_common::{
 };
 
 impl Bpf {
+    pub(crate) fn install_dhcp_egress(
+        &mut self,
+        interface: &str,
+        source: Ipv4Addr,
+        target: u16,
+    ) -> Result<()> {
+        ensure!(
+            self.links.is_empty(),
+            "DHCP egress is installed before attachment"
+        );
+        ensure!(
+            target_group(target).is_some(),
+            "invalid DHCP egress listener"
+        );
+        let ifindex = self
+            .lan_interfaces
+            .get(interface)
+            .context("DHCP egress LAN is missing")?;
+        let key =
+            xgateway_common::dhcp_egress_key(*ifindex, xgateway_common::ipv4_key(source.octets()));
+        let mut map = HashMap::<_, u64, u16>::try_from(
+            self.ebpf
+                .map_mut("DHCP_EGRESS")
+                .context("DHCP_EGRESS map missing")?,
+        )?;
+        map.insert(key, target, 1)
+            .context("install DHCP egress binding")?;
+        Ok(())
+    }
+
     pub fn set_config(&mut self, mut config: Config) -> Result<()> {
         ensure!(
             self.attached_interfaces.len() <= 1,

@@ -180,11 +180,41 @@ impl Config {
             // Validate and retain the immutable parsed address/cipher/base key.
             node.prepared_server().context("invalid Shadowsocks node")?;
         }
-        if self.groups.len() > 64
+        let mut bindings = 0;
+        for (lan, lease, egress) in self.egress_bindings() {
+            bindings += 1;
+            if !names.contains(&egress.node) {
+                bail!(
+                    "LAN {} DHCP binding for {} requires a configured proxy node",
+                    lan.name,
+                    lease.ip
+                );
+            }
+            if egress.dns.is_unspecified()
+                || egress.dns.is_multicast()
+                || egress.dns.is_broadcast()
+                || self
+                    .lans
+                    .iter()
+                    .any(|lan| lan.address.contains(&egress.dns))
+            {
+                bail!(
+                    "LAN {} DHCP binding for {} requires a unicast DNS server outside the local LANs",
+                    lan.name,
+                    lease.ip
+                );
+            }
+        }
+        if bindings > xgateway_common::MAX_DHCP_EGRESS as usize {
+            bail!("DHCP egress binding capacity exceeded");
+        }
+        if self.groups.len() + usize::from(bindings != 0) > xgateway_common::MAX_GROUPS as usize
             || u32::from(self.proxy.port_base) + 63 > u32::from(u16::MAX)
             || self.proxy.port_base == 0
         {
-            bail!("at most 64 groups and a valid port-base are required")
+            bail!(
+                "at most 64 proxy listeners including DHCP egress and a valid port-base are required"
+            )
         }
         for group in &self.groups {
             if !valid_proxy_name(&group.name) || !names.insert(group.name.clone()) {

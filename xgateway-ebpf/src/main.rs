@@ -44,6 +44,9 @@ static LOCAL_TCP: HashMap<LocalTcpKey, u32> = HashMap::with_max_entries(4096, 1)
 #[map]
 static CONFIG: HashMap<u32, Config> = HashMap::with_max_entries(MAX_LANS * 2 + 1, 0);
 #[map]
+static DHCP_EGRESS: HashMap<u64, u16> =
+    HashMap::with_max_entries(xgateway_common::MAX_DHCP_EGRESS, 0);
+#[map]
 static LAN_PREFIXES: LpmTrie<u32, u32> = LpmTrie::with_max_entries(MAX_LANS * 2, 1);
 #[map]
 static FLOW_LOCK: Array<u64> = Array::with_max_entries(FLOW_LOCK_BUCKETS, 0);
@@ -562,13 +565,19 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
     let config = unsafe { CONFIG.get(&ifindex).or_else(|| CONFIG.get(&0)) }
         .copied()
         .ok_or(())?;
+    let binding = if config.flags & xgateway_common::DHCP_EGRESS_ENABLED != 0 {
+        unsafe { DHCP_EGRESS.get(&xgateway_common::dhcp_egress_key(ifindex, p.key.saddr)) }.copied()
+    } else {
+        None
+    };
     // The ingress guard checks above still apply to connections protected by a
     // previous configuration. Ordinary LAN traffic follows Linux routing before
     // DNS interception, destination policy, or proxy socket assignment.
-    let gateway_dns = p.key.daddr == config.lan_addr && p.key.dport == 53;
+    let gateway_dns = p.key.daddr == config.lan_addr
+        && (p.key.dport == 53 || binding.is_some() && p.key.dport == config.dns_port);
     if !gateway_dns
         && (p.key.daddr == config.lan_addr
-            || LAN_PREFIXES.get(&Key::new(32, p.key.daddr)).is_some())
+            || binding.is_none() && LAN_PREFIXES.get(&Key::new(32, p.key.daddr)).is_some())
     {
         return Ok(TC_ACT_OK);
     }
@@ -590,7 +599,7 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
     if p.dhcp_bootstrap() {
         return Ok(TC_ACT_OK);
     }
-    if p.key.dport == 53 {
+    if p.key.dport == 53 && binding.is_none() {
         let local = if p.key.proto == packet::TCP && !p.pure_syn() {
             None
         } else {
@@ -638,9 +647,18 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
     let mut flow = if let Some(entry) = cached {
         entry
     } else if p.key.proto == packet::UDP || p.pure_syn() {
-        let dns = unsafe { DNS_IP.get(&p.key.daddr) }.copied();
-        let cidr = CIDR.get(&Key::new(32, p.key.daddr)).copied();
-        let mut entry = new_flow(config, dns, cidr, now);
+        let mut entry = if let Some(target) = binding {
+            FlowEntry::new(
+                target,
+                xgateway_common::RECOVERED_RULE,
+                config.generation,
+                now,
+            )
+        } else {
+            let dns = unsafe { DNS_IP.get(&p.key.daddr) }.copied();
+            let cidr = CIDR.get(&Key::new(32, p.key.daddr)).copied();
+            new_flow(config, dns, cidr, now)
+        };
         entry.cookie = next_cookie()?;
         FLOW.insert(&p.key, &entry, 0).map_err(|_| ())?;
         entry
@@ -667,6 +685,10 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
         let metadata = unsafe { SESSION_META.get(&p.key) }.copied().filter(|meta| {
             meta.cookie != 0 && Some(meta.target) == socket_mark.and_then(socket_mark_target)
         });
+        if binding.is_some() && binding != socket_mark.and_then(socket_mark_target) {
+            release(established);
+            return Err(());
+        }
         let mut entry = metadata.unwrap_or_else(|| recover_flow(config, socket_mark, now));
         entry.last_seen_ns = now;
         if entry.cookie == 0 {
@@ -695,7 +717,9 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
             }
         }
     }
-    count(flow, u64::from(p.ip_len), created);
+    if binding.is_none() {
+        count(flow, u64::from(p.ip_len), created);
+    }
     if flow.target >= 2 && p.key.proto == packet::TCP && !p.pure_syn() {
         if established.is_null() {
             established = lookup(ctx, p.key, None);
@@ -711,7 +735,7 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
         p.key.proto,
         p.key.dport,
         p.pure_syn(),
-        config.flags,
+        if binding.is_some() { 0 } else { config.flags },
         !established.is_null(),
     ) {
         Action::Pass => {

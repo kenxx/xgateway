@@ -94,13 +94,45 @@ pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Resu
         ),
         nft_record(
             "rule",
-            json!({"family":"inet","table":"xgateway","chain":"forward","expr":[nft_match(json!({"ct":{"key":"state"}}),json!(["established","related"]),"in"),{"flow":{"op":"add","flowtable":"@ft"}}]}),
-        ),
-        nft_record(
-            "rule",
             json!({"family":"inet","table":"xgateway","chain":"postrouting","expr":[nft_match(json!({"meta":{"key":"oifname"}}),json!(config.wan.interface),"=="),{"masquerade":null}]}),
         ),
     ];
+    if config.egress_bindings().next().is_some() {
+        items.push(nft_record("chain",json!({"family":"inet","table":"xgateway","name":"dhcp_egress_dns","type":"filter","hook":"input","prio":-9,"policy":"accept"})));
+    }
+    for (lan, lease, _) in config.egress_bindings() {
+        let ingress = nft_match(
+            json!({"meta":{"key":"iifname"}}),
+            json!(lan.interface),
+            "==",
+        );
+        let ipv4 = nft_match(
+            json!({"payload":{"protocol":"ip","field":"saddr"}}),
+            json!(lease.ip),
+            "==",
+        );
+        items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"forward","expr":[ingress, ipv4, {"drop":null}]})));
+        items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"forward","expr":[
+            ingress,
+            nft_match(json!({"meta":{"key":"nfproto"}}), json!("ipv6"), "=="),
+            nft_match(json!({"payload":{"protocol":"ether","field":"saddr"}}), json!(lease.mac.to_ascii_lowercase()), "=="),
+            {"drop":null}
+        ]})));
+        for port in config.dns.ingress_ports() {
+            for protocol in ["tcp", "udp"] {
+                items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"dhcp_egress_dns","expr":[
+                    ingress, ipv4,
+                    nft_match(json!({"payload":{"protocol":protocol,"field":"dport"}}), json!(port), "=="),
+                    nft_match(json!({"meta":{"key":"mark"}}), json!(config.routing.fwmark), "!="),
+                    {"drop":null}
+                ]})));
+            }
+        }
+    }
+    items.push(nft_record(
+        "rule",
+        json!({"family":"inet","table":"xgateway","chain":"forward","expr":[nft_match(json!({"ct":{"key":"state"}}),json!(["established","related"]),"in"),{"flow":{"op":"add","flowtable":"@ft"}}]}),
+    ));
     if !management_input_rules(config, metrics)?.is_empty() {
         items.push(nft_record("chain",json!({"family":"inet","table":"xgateway","name":"management_input","type":"filter","hook":"input","prio":-10,"policy":"accept"})));
         let mut endpoints = Vec::new();

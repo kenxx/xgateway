@@ -102,6 +102,7 @@ fn multi_lan_topology_requires_restart_but_reordering_and_dhcp_changes_do_not() 
         .dhcp
         .static_leases
         .push(crate::config::StaticLease {
+            egress: None,
             mac: "02:00:00:00:00:01".into(),
             ip: "10.89.0.50".parse().unwrap(),
         });

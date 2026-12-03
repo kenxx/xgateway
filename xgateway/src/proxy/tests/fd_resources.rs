@@ -123,6 +123,7 @@ async fn local_resource_errors_never_penalize_selected_node_health() {
     let manager =
         Arc::new(GroupManager::new(&groups(nodes, LbStrategy::RoundRobin), nodes).unwrap());
     let selected = SelectedNode {
+        upstream_destination: None,
         node: ResolvedTarget::Proxy(Arc::new(node.config.clone())),
         groups: manager.clone(),
         attribution: SessionAttribution::default(),

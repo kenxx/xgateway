@@ -5,6 +5,7 @@ use aya::{Ebpf, maps::MapData};
 pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
     for name in [
         "CONFIG",
+        "DHCP_EGRESS",
         "LAN_PREFIXES",
         "FLOW_LOCK",
         "GROUP_PORT",
@@ -27,6 +28,14 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
         ensure!(ebpf.map(name).is_some(), "missing eBPF map {name}");
     }
     for (name, map_type, key_size, value_size, max_entries, map_flags) in [
+        (
+            "DHCP_EGRESS",
+            aya::maps::MapType::Hash,
+            8,
+            2,
+            xgateway_common::MAX_DHCP_EGRESS,
+            0,
+        ),
         (
             "DEST_TRAFFIC",
             aya::maps::MapType::PerCpuHash,
