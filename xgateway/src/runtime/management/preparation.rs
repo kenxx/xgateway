@@ -20,6 +20,20 @@ pub(in crate::runtime) fn restart_fields(old: &Config, next: &Config) -> Vec<Str
     if before != after {
         changed.push("lans".into());
     }
+    fn bindings(config: &Config) -> BTreeMap<(&str, Ipv4Addr, String), &crate::config::DhcpEgress> {
+        config
+            .egress_bindings()
+            .map(|(lan, lease, egress)| {
+                (
+                    (lan.name.as_str(), lease.ip, lease.mac.to_ascii_lowercase()),
+                    egress,
+                )
+            })
+            .collect()
+    }
+    if bindings(old) != bindings(next) {
+        changed.push("dhcp.static.egress".into());
+    }
     if old.wan.interface != next.wan.interface {
         changed.push("wan.interface".into());
     }

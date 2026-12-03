@@ -116,6 +116,38 @@ pub fn nft_rules_with_metrics(
             protections.join("\n        ")
         )
     };
+    let mut forwarding_guard = String::new();
+    let mut dns_guard = String::new();
+    for (lan, lease, _) in config.egress_bindings() {
+        use std::fmt::Write;
+        writeln!(
+            forwarding_guard,
+            "        iifname \"{}\" ip saddr {} drop;",
+            lan.interface, lease.ip
+        )?;
+        writeln!(
+            forwarding_guard,
+            "        iifname \"{}\" meta nfproto ipv6 ether saddr {} drop;",
+            lan.interface,
+            lease.mac.to_ascii_lowercase()
+        )?;
+        for port in config.dns.ingress_ports() {
+            for protocol in ["tcp", "udp"] {
+                writeln!(
+                    dns_guard,
+                    "        iifname \"{}\" ip saddr {} {protocol} dport {port} meta mark != {} drop;",
+                    lan.interface, lease.ip, config.routing.fwmark
+                )?;
+            }
+        }
+    }
+    let dns_guard = if dns_guard.is_empty() {
+        dns_guard
+    } else {
+        format!(
+            "    chain dhcp_egress_dns {{\n        type filter hook input priority -9;\n        policy accept;\n{dns_guard}    }}\n"
+        )
+    };
     let mut text = String::new();
     if replace {
         text.push_str("delete table inet xgateway\n")
@@ -132,10 +164,10 @@ pub fn nft_rules_with_metrics(
         hook ingress priority 0;
         devices = {{ {devices} }};
     }}
-{input}    chain forward {{
+{input}{dns_guard}    chain forward {{
         type filter hook forward priority 0;
         policy accept;
-        ct state established,related flow add @ft;
+{forwarding_guard}        ct state established,related flow add @ft;
     }}
     chain postrouting {{
         type nat hook postrouting priority 100;

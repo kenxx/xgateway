@@ -4,6 +4,7 @@
 Guest root capabilities stay inside the VM. No host namespaces, routes, firewall,
 or root privileges are needed. Debian packages are pinned by version and SHA256.
 The first run downloads about 160 MB through the inherited HTTPS proxy.
+Packages removed from the current mirror are fetched from a pinned snapshot.
 """
 from __future__ import annotations
 
@@ -19,11 +20,14 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT_DIR = Path(__file__).resolve().parent
 KERNEL = "6.12.107+deb13-amd64"
+DEBIAN_MIRROR = "https://deb.debian.org/debian/"
+DEBIAN_SNAPSHOT = "https://snapshot.debian.org/archive/debian/20261014T120000Z/"
 
 
 def cargo_test_binary(target: str, name: str | None = None) -> Path:
@@ -55,8 +59,16 @@ def packages(cache: Path) -> Path:
         if archive.exists() and hashlib.sha256(archive.read_bytes()).hexdigest() == record["SHA256"]:
             return
         print(f"download {name} {record['Version']}", flush=True)
-        url = "https://deb.debian.org/debian/" + record["Filename"]
-        with urllib.request.urlopen(url, timeout=120) as response:
+        filename = record["Filename"]
+        try:
+            response = urllib.request.urlopen(DEBIAN_MIRROR + filename, timeout=120)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            error.close()
+            print(f"fetch {name} {record['Version']} from the Debian snapshot", flush=True)
+            response = urllib.request.urlopen(DEBIAN_SNAPSHOT + filename, timeout=120)
+        with response:
             content = response.read()
         if hashlib.sha256(content).hexdigest() != record["SHA256"]:
             raise RuntimeError(f"SHA256 mismatch for {name}")
@@ -182,6 +194,7 @@ def prepare_guest(host: Path, cache: Path, args) -> Path:
         "export RUST_BACKTRACE=1", "echo XGATEWAY_GUEST_BEGIN",
         "/app/tests bpf::tests::bpf_object_schema --exact --ignored --nocapture",
         "/app/tests bpf::tests::bpf_kernel_verifier --exact --ignored --nocapture",
+        "/app/tests bpf::tests::bpf_kernel_dhcp_egress_binding --exact --ignored --nocapture",
         "/app/tests proxy::tests::transport::privileged_transparent_listener_marks_and_cancellation --exact --ignored --nocapture",
     ]
     if args.integration_binary:

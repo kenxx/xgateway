@@ -169,10 +169,12 @@ async fn offers_reserve_addresses_until_expiry_without_duplicates() {
 async fn reservations_are_exclusive_and_can_be_outside_dynamic_pool() {
     let (mut config, lan) = configuration();
     config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:01".into(),
         ip: config.range[0],
     });
     config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:03".into(),
         ip: "10.0.0.10".parse().unwrap(),
     });
@@ -245,6 +247,7 @@ async fn changed_reservations_preserve_incompatible_restored_ack_promises() {
     let ip = acknowledge(&mut manager, 1, 100).await;
     drop(manager);
     config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:02".into(),
         ip,
     });
@@ -532,6 +535,7 @@ async fn live_pool_and_static_refresh_preserves_ownership_until_release() {
     config.range = ["10.0.0.101".parse().unwrap(), "10.0.0.102".parse().unwrap()];
     config.lease = Duration::from_secs(900);
     config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:03".into(),
         ip: old_ip,
     });
@@ -1066,6 +1070,7 @@ async fn revoke_guard_blocks_every_identity_survives_refresh_and_restart() {
     );
     let mut changed = config.clone();
     changed.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:02".into(),
         ip,
     });
@@ -1101,6 +1106,7 @@ async fn revoke_static_fails_and_effect_failure_rolls_back_every_persistent_chan
     let store = Store::open(":memory:").await.unwrap();
     let clock = FakeClock::new(100);
     config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:02".into(),
         ip: config.range[1],
     });
@@ -1715,6 +1721,7 @@ async fn multi_lan_revoke_static_binding_guard_and_expiration_remain_scoped() {
     let (mut guest_config, guest_lan) = multi_lan_configuration(1);
     home_config.lease = Duration::from_secs(60);
     guest_config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:01".into(),
         ip: guest_config.range[0],
     });
@@ -1805,6 +1812,7 @@ async fn multi_lan_revoke_static_binding_guard_and_expiration_remain_scoped() {
 
     // A newly bound static address must still honor this LAN's prior ACK guard.
     home_config.static_leases.push(StaticLease {
+        egress: None,
         mac: "02:00:00:00:00:01".into(),
         ip: home_ip,
     });

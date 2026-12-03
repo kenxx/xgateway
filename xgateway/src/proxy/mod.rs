@@ -54,6 +54,7 @@ pub struct SelectedNode {
     pub node: ResolvedTarget,
     pub groups: Arc<GroupManager>,
     pub attribution: SessionAttribution,
+    pub upstream_destination: Option<SocketAddr>,
 }
 impl SelectedNode {
     fn passive_success(&self) {
@@ -156,6 +157,7 @@ impl NodeSelector for StaticSelector {
             bail!("IPv4 proxy selection required")
         };
         Ok(SelectedNode {
+            upstream_destination: None,
             node: self.0.select_target(group, client, destination, None)?,
             groups: self.0.clone(),
             attribution: SessionAttribution::default(),
@@ -180,6 +182,7 @@ impl NodeSelector for StaticSelector {
             bail!("IPv4 proxy selection required")
         };
         Ok(SelectedNode {
+            upstream_destination: None,
             node: self
                 .0
                 .select_target(group, client, Ipv4Addr::UNSPECIFIED, Some(hostname))?,
@@ -348,6 +351,7 @@ where
         socket2::SockRef::from(&stream).set_tcp_nodelay(true)?;
     }
     let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
+    let destination = selected.upstream_destination.unwrap_or(destination);
     let upstream_result = match outbound {
         Some(permit) => {
             ss.connect_target_with_permit(&selected.node, destination.into(), permit)
@@ -563,7 +567,8 @@ async fn udp_session(
         }
         return Ok(());
     }
-    let mut session = match ss.udp_target(&selected.node, key.1.into()).await {
+    let destination = selected.upstream_destination.unwrap_or(key.1);
+    let mut session = match ss.udp_target(&selected.node, destination.into()).await {
         Ok(session) => session,
         Err(error) => {
             selected.passive_failure(&error);

@@ -24,7 +24,7 @@
 # 或使用管理 API 的配置校验/候选提交流程。加载失败保留上一有效配置。
 # 可热更新：节点、组、规则、provider、DHCP 池/租期/绑定、DNS 上游/策略/grace、
 # flow、proxy.block-quic、API tokens。已有连接通常继续使用原来的选择。
-# 需要重启：LAN 增删/名称/接口/地址、WAN 接口、storage.path、routing、dns.listen-port、
+# 需要重启：LAN 增删/名称/接口/地址、DHCP 绑定的 egress、WAN 接口、storage.path、routing、dns.listen-port、
 # proxy.port-base，以及 API 启停/listen/unix-socket/ui-directory/allow-lan/metrics-auth。
 # 涉及接口、地址或路由的变化应先按部署步骤停机重配，再启动服务。
 #
@@ -137,6 +137,12 @@ dhcp:
   static:
     - mac: "aa:bb:cc:dd:ee:ff"
       ip: 10.88.0.10
+      # 可选：经本机转发的 IPv4 TCP/UDP 固定走已有 SS2022 节点。
+      # 向本 LAN 网关发出的 DNS 请求也经该节点发到指定的 IPv4 DNS 服务器。
+      # 新增、修改或删除 egress 需要重启服务。
+      # egress:
+      #   node: hk1
+      #   dns: 1.1.1.1
 
   # 不使用固定分配时可将上面的 static 整段替换为：
   # static: []

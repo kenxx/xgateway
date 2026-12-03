@@ -20,6 +20,71 @@ fn snapshot(config: Config) -> Arc<Snapshot> {
 fn config() -> Config {
     Config::parse(include_str!("../../../config.example.yaml")).unwrap()
 }
+
+#[test]
+fn dhcp_egress_pins_a_node_and_redirects_only_gateway_dns() {
+    let previous = config();
+    let mut bound = previous.clone();
+    bound.lans[0].dhcp.static_leases[0].egress = Some(crate::config::DhcpEgress {
+        node: "hk1".into(),
+        dns: "1.1.1.1".parse().unwrap(),
+    });
+    bound.validate().unwrap();
+    assert!(reload_compatible(&previous, &bound).is_err());
+    bound.dns.listen_port = 1053;
+    let current = snapshot(bound.clone());
+    let target = current
+        .registry
+        .active_target(crate::config::DHCP_EGRESS_LISTENER)
+        .unwrap();
+    assert!(
+        Rules::compile(
+            &[format!("MATCH,{}", crate::config::DHCP_EGRESS_LISTENER)],
+            &current.registry.target_map(),
+            &BTreeMap::new()
+        )
+        .is_err()
+    );
+    let live = selector(current.clone());
+    let groups = current.groups.clone();
+    let mut flow = xgateway_common::FlowEntry::new(target, u16::MAX, 1, 10);
+    flow.cookie = 8;
+    for (destination, expected) in [
+        ("10.88.0.1:53", Some("1.1.1.1:53".parse().unwrap())),
+        ("10.88.0.1:1053", Some("1.1.1.1:53".parse().unwrap())),
+        ("9.9.9.9:53", None),
+        ("9.9.9.9:443", None),
+    ] {
+        let selected = live
+            .select_dhcp_egress(
+                groups.clone(),
+                flow,
+                "10.88.0.10:49152".parse().unwrap(),
+                destination.parse().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(selected.node.name(), "hk1");
+        assert_eq!(selected.upstream_destination, expected);
+        assert_eq!(selected.attribution.expected_flow_cookie, Some(8));
+        assert_eq!(selected.attribution.rule_index, None);
+    }
+    assert!(
+        live.select_dhcp_egress(
+            groups,
+            flow,
+            "10.88.0.11:49152".parse().unwrap(),
+            "9.9.9.9:443".parse().unwrap()
+        )
+        .is_err()
+    );
+
+    bound.lans[0].dhcp.static_leases[0]
+        .egress
+        .as_mut()
+        .unwrap()
+        .node = "DIRECT".into();
+    assert!(bound.validate().is_err());
+}
 fn multi_lan_config() -> Config {
     let mut config = config();
     let mut office = config.lans[0].clone();

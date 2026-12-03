@@ -390,6 +390,70 @@ fn bpf_kernel_verifier() {
     verify_interface_recreation_requires_restart(&mut recovered);
 }
 
+#[test]
+#[ignore = "requires the eBPF ELF object and CAP_BPF/CAP_NET_ADMIN"]
+fn bpf_kernel_dhcp_egress_binding() {
+    let object = std::env::var("XGATEWAY_EBPF_OBJECT").expect("compiled eBPF object");
+    let mut bpf = Bpf::load(object).unwrap();
+    bpf.set_config(Config {
+        dns_port: 53,
+        fwmark: 1,
+        generation: 1,
+        flags: xgateway_common::DHCP_EGRESS_ENABLED | xgateway_common::BLOCK_QUIC,
+        ..Config::default()
+    })
+    .unwrap();
+    bpf.attach("lo").unwrap();
+    let source = xgateway_common::ipv4_key([198, 51, 100, 61]);
+    let foreign = xgateway_common::ipv4_key([203, 0, 113, 61]);
+    let binding = xgateway_common::dhcp_egress_key(0, source);
+    let mut map =
+        HashMap::<_, u64, u16>::try_from(bpf.ebpf.map_mut("DHCP_EGRESS").unwrap()).unwrap();
+    map.insert(binding, 3, 0).unwrap();
+    let classifier: &SchedClassifier = bpf
+        .ebpf
+        .program("xgateway_ingress")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let fd = classifier.fd().unwrap().as_fd().as_raw_fd();
+    for (proto, dport, length) in [(6, 443u16, 40usize), (17, 443, 28), (17, 53, 28)] {
+        let mut packet = [0u8; 54];
+        packet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+        packet[14] = 0x45;
+        packet[16..18].copy_from_slice(&(length as u16).to_be_bytes());
+        packet[23] = proto;
+        packet[26..30].copy_from_slice(&source.to_ne_bytes());
+        packet[30..34].copy_from_slice(&foreign.to_ne_bytes());
+        packet[34..36].copy_from_slice(&49152u16.to_be_bytes());
+        packet[36..38].copy_from_slice(&dport.to_be_bytes());
+        if proto == 6 {
+            packet[46] = 0x50;
+            packet[47] = 0x02;
+        } else {
+            packet[38..40].copy_from_slice(&8u16.to_be_bytes());
+        }
+        let key = FlowKey {
+            saddr: source,
+            daddr: foreign,
+            sport: 49152,
+            dport,
+            proto,
+            _pad: [0; 3],
+        };
+        assert_eq!(program_test_run(fd, &packet[..14 + length]).unwrap(), 2);
+        let decision = bpf.flow_identity(key).unwrap().unwrap();
+        assert_eq!(
+            decision.target, 3,
+            "bound packet must precede default and DNS policy"
+        );
+        assert_eq!(decision.rule_id, xgateway_common::RECOVERED_RULE);
+    }
+    let mut map =
+        HashMap::<_, u64, u16>::try_from(bpf.ebpf.map_mut("DHCP_EGRESS").unwrap()).unwrap();
+    map.remove(&binding).unwrap();
+}
+
 fn verify_client_traffic(bpf: &mut Bpf) {
     use xgateway_common::{CidrPrefix, ipv4_key};
     bpf.set_config(Config {
@@ -1052,6 +1116,7 @@ fn bpf_object_schema() {
         ("LOCAL_TCP", 1, 8, 4, 4096, 1),
         ("CONFIG", 1, 4, 24, xgateway_common::MAX_LANS * 2 + 1, 0),
         ("LAN_PREFIXES", 11, 8, 4, xgateway_common::MAX_LANS * 2, 1),
+        ("DHCP_EGRESS", 1, 8, 2, xgateway_common::MAX_DHCP_EGRESS, 0),
         ("FLOW_LOCK", 2, 4, 8, xgateway_common::FLOW_LOCK_BUCKETS, 0),
         ("FLOW_CONTENTION", 6, 4, 8, 2, 0),
         ("STATS", 5, 8, 24, 8_192, 0),

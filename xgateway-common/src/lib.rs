@@ -7,7 +7,9 @@ pub type Target = u16;
 pub const DIRECT: Target = 0;
 pub const REJECT: Target = 1;
 pub const MAX_GROUPS: u32 = 64;
+pub const MAX_DHCP_EGRESS: u32 = 4_096;
 pub const BLOCK_QUIC: u32 = 1;
+pub const DHCP_EGRESS_ENABLED: u32 = 1 << 1;
 pub const CLOSING: u64 = 1 << 63;
 pub const TIME_MASK: u64 = !CLOSING;
 pub const REFRESH_NS: u64 = 1_000_000_000;
@@ -19,6 +21,10 @@ const GROUP_SOCKET_MARK: u32 = 0x5847_0000;
 /// Maps store addresses as their four bytes on the wire, including on LE hosts.
 pub const fn ipv4_key(octets: [u8; 4]) -> u32 {
     u32::from_ne_bytes(octets)
+}
+
+pub const fn dhcp_egress_key(ifindex: u32, address: u32) -> u64 {
+    ((ifindex as u64) << 32) | address as u64
 }
 pub const fn group_target(group: u32) -> Target {
     group as Target + 2

@@ -40,7 +40,11 @@ pub(super) fn nanos(duration: Duration) -> u64 {
     duration.as_nanos().min(u64::MAX as u128) as u64
 }
 pub(super) fn group_names(config: &Config) -> Vec<String> {
-    config.groups.iter().map(|g| g.name.clone()).collect()
+    let mut names: Vec<_> = config.groups.iter().map(|g| g.name.clone()).collect();
+    if config.egress_bindings().next().is_some() {
+        names.push(crate::config::DHCP_EGRESS_LISTENER.into());
+    }
+    names
 }
 pub(super) fn cidrs(
     rules: &Rules,
@@ -71,17 +75,25 @@ pub(super) fn bpf_configs(snapshot: &Snapshot) -> Vec<(String, xgateway_common::
         .lans
         .iter()
         .map(|lan| {
+            let mut flags = 0;
+            if snapshot.config.proxy.block_quic {
+                flags |= xgateway_common::BLOCK_QUIC;
+            }
+            if lan
+                .dhcp
+                .static_leases
+                .iter()
+                .any(|lease| lease.egress.is_some())
+            {
+                flags |= xgateway_common::DHCP_EGRESS_ENABLED;
+            }
             (
                 lan.interface.clone(),
                 xgateway_common::Config {
                     lan_addr: xgateway_common::ipv4_key(lan.address.addr().octets()),
                     dns_port: snapshot.config.dns.listen_port,
                     default_target: default.target,
-                    flags: if snapshot.config.proxy.block_quic {
-                        xgateway_common::BLOCK_QUIC
-                    } else {
-                        0
-                    },
+                    flags,
                     generation: snapshot.generation,
                     fwmark: snapshot.config.routing.fwmark,
                     default_rule_id: default.rule_id,
