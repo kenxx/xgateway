@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { act, createElement, Fragment, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { Window } from 'happy-dom';
 import { GatewayProvider, useGateway } from '../src/hooks/useGateway.tsx';
 import { useServiceMutation } from '../src/hooks/useServiceMutation.ts';
@@ -72,7 +73,7 @@ async function mountGateway(t: TestContext, child: () => ReactNode) {
 
 test('traffic polling retains slow requests and displayed charts, while filter changes and unmount abort', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 10, 12) });
-  const app = await mountGateway(t, () => createElement(TrafficPage));
+  const app = await mountGateway(t, () => createElement(MemoryRouter, null, createElement(TrafficPage)));
   assert.equal(app.requests.length, 1);
   const first = app.requests[0];
   const firstEnd = Number(first.url.searchParams.get('to'));
@@ -241,4 +242,21 @@ test('changing connections cannot apply an old mutation callback or clear a new 
   });
   assert.equal(newCallback, 1);
   assert.equal(mutation.operation?.id, 'new');
+});
+
+test('traffic landing scope is sent to the API and clearing removes the scope', async (t) => {
+  const app = await mountGateway(t, () => createElement(MemoryRouter, {
+    initialEntries: ['/traffic?lan=office&ip=10.0.0.20'],
+  }, createElement(TrafficPage)));
+  const first = app.requests[0];
+  assert.equal(first.url.searchParams.get('lan'), 'office');
+  assert.equal(first.url.searchParams.get('ip'), '10.0.0.20');
+  assert.match(app.container.textContent ?? '', /IP：10\.0\.0\.20/);
+  const clear = [...app.container.querySelectorAll('button')].find((node) => node.textContent === '清除筛选');
+  assert.ok(clear);
+  await act(async () => clear.click());
+  assert.equal(first.signal.aborted, true);
+  assert.equal(app.requests.length, 2);
+  assert.equal(app.requests[1].url.searchParams.has('lan'), false);
+  assert.equal(app.requests[1].url.searchParams.has('ip'), false);
 });

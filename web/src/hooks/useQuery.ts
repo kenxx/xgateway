@@ -12,6 +12,8 @@ interface ReadOptions {
 }
 interface QueryOptions extends ReadOptions {
   refreshIntervalMs?: number;
+  /** Keep the last read failure visible until a refresh succeeds. */
+  retainRefreshError?: boolean;
   /** Keep this callback stable; changing it starts a new query identity. */
   prepareQuery?: (query: Query) => Query;
 }
@@ -60,7 +62,7 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
   const key = queryKey(query);
   const stableQuery = useMemo(() => Object.fromEntries(JSON.parse(key)) as Query, [key]);
   const enabled = options.enabled !== false;
-  const { prepareQuery, refreshIntervalMs } = options;
+  const { prepareQuery, refreshIntervalMs, retainRefreshError = false } = options;
   const refresh = useCallback(() => refreshRequest.current(), []);
   const familyKey = JSON.stringify(options.eventFamilies ?? null);
   const families = useMemo(() => JSON.parse(familyKey) as string[] | undefined, [familyKey]);
@@ -79,14 +81,17 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
     const controller = new AbortController();
     const queue = refreshQueue(async () => {
       setLoading(true);
-      setError(null);
+      if (!retainRefreshError) setError(null);
       try {
         // Rolling time bounds are captured when a queued request starts. Timer
         // ticks keep the same identity and cannot cancel a slow request.
         const parameters = prepareQuery ? prepareQuery(stableQuery) : stableQuery;
         const value = await client.get<T>(path, parameters, { signal: controller.signal });
         if (path === '/traffic') trafficValue(value);
-        if (!controller.signal.aborted) setData(value);
+        if (!controller.signal.aborted) {
+          setData(value);
+          setError(null);
+        }
       } catch (failure) {
         if (!controller.signal.aborted && !aborted(failure)) setError(failure);
       } finally {
@@ -105,7 +110,7 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
       controller.abort();
       refreshRequest.current = () => undefined;
     };
-  }, [client, enabled, path, key, stableQuery, prepareQuery, refreshIntervalMs]);
+  }, [client, enabled, path, key, stableQuery, prepareQuery, refreshIntervalMs, retainRefreshError]);
   const current =
     source.current !== null &&
     source.current.client === client &&
