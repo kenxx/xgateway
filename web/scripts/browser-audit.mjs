@@ -88,6 +88,12 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
     writes.push({name,body:req.postDataJSON()});
     return route.fulfill({json:op('group',{selected:'tokyo-backup'})});
   }
+  if(req.method()==='POST'&&name==='/nodes/tokyo-backup/healthcheck'){
+    writes.push({name,body:req.postDataJSON()});
+    return route.fulfill({json:op('node-health',{config_generation:7,checks:[{
+      node:'tokyo-backup',definition_id:'tokyo-backup',up:false,latency_ms:null,applied:true,reason:null,error:'模拟探测确认不可达',
+    }]})});
+  }
   if(req.method()!=='GET'){errors.push([device,current,'unexpected write '+name]);return route.abort();}
   if(name==='/events')return route.fulfill({contentType:'text/event-stream',body:'id: fixture:1\nevent: stream.ready\ndata: {}\n\n'});
   if(name==='/traffic'&&trafficError)return route.fulfill({status:502,json:{error:{code:'fixture_unavailable',message:'模拟读取失败'}}});
@@ -260,20 +266,36 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
  {
    current='/nodes';
    await page.evaluate(()=>location.hash='#/nodes');
-   await page.getByRole('cell',{name:'hk-primary',exact:false}).first().waitFor();
-   if(width<=390){
-    const wrap=page.getByRole('region',{name:'表格数据'}).first();
-    await wrap.focus();
-    assert.equal(await wrap.getAttribute('tabindex'),'0');
-    await page.keyboard.press('End');
-    await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(()=>[...document.querySelectorAll('[role=region]')].some(e=>e.getAttribute('aria-label')==='表格数据'&&e.scrollLeft>0));
-   }
+   if (width<1024) {
+    const nodeList=page.getByRole('list',{name:'节点状态'});
+    const down=nodeList.getByRole('listitem').filter({hasText:'tokyo-backup'});
+    await down.getByText('不可用',{exact:true}).waitFor();
+    await down.getByText('模拟连接超时',{exact:true}).waitFor();
+    await down.getByText('global',{exact:true}).waitFor();
+    assert.ok((await down.boundingBox()).y<height);
+    await down.getByText('探测时间、连接与流量',{exact:true}).click();
+    await down.getByText('连续失败 3 次',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('table').count(),0);
+   } else await page.getByRole('cell',{name:'hk-primary',exact:false}).first().waitFor();
+   await page.getByRole('button',{name:'测速 tokyo-backup',exact:true}).click();
+   const result=page.getByRole('region',{name:'节点测速结果'});
+   await result.getByText('模拟探测确认不可达',{exact:true}).waitFor();
+   assert.equal(await result.evaluate(e=>document.activeElement===e),true);
+   assert.deepEqual(writes.filter(w=>w.name==='/nodes/tokyo-backup/healthcheck').map(w=>w.body),
+     [{expected_generation:7}]);
    current='/traffic';
    await page.evaluate(()=>location.hash='#/traffic');
    await page.getByText('用量分布',{exact:true}).waitFor();
    assert.match(await page.locator('table').last().innerText(),/[0-9]+[.][0-9]%/);
+   if(width<=390){
+    const wrap=page.getByRole('region',{name:'客户端用量',exact:true});
+    await wrap.focus();
+    assert.equal(await wrap.getAttribute('tabindex'),'0');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(()=>[...document.querySelectorAll('[role=region]')].some(e=>e.getAttribute('aria-label')==='客户端用量'&&e.scrollLeft>0));
+   }
  }
+
  {
    current='/operations';
    await page.evaluate(()=>location.hash='#/config');
@@ -335,14 +357,22 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
   await page.evaluate(()=>location.hash='#/nodes');
   await page.getByRole('button',{name:'下一页'}).click();
   await page.getByText(/第 2 页/).waitFor();
-  await page.getByRole('cell',{name:'tokyo-backup',exact:false}).first().waitFor();
+  await page.getByText('tokyo-backup',{exact:true}).filter({visible:true}).first().waitFor();
   nodeMode='failed';
   await page.getByRole('button',{name:'新快照'}).click();
   await page.getByText('模拟读取节点失败',{exact:true}).waitFor();
   await page.getByText(/第 2 页/).waitFor();
   await page.getByRole('button',{name:'上一页'}).click();
   await page.getByText(/第 1 页/).waitFor();
-  await page.getByRole('cell',{name:'hk-primary',exact:false}).first().waitFor();
+  await page.getByText('hk-primary',{exact:true}).filter({visible:true}).first().waitFor();
+  await page.evaluate(()=>location.hash='#/connection');
+  await page.getByRole('heading',{name:'连接设置'}).waitFor();
+  await page.evaluate(()=>location.hash='#/nodes');
+  await page.getByText('模拟读取节点失败',{exact:true}).waitFor();
+  assert.equal(await page.getByText('没有匹配的节点',{exact:true}).count(),0);
+  nodeMode='normal';
+  await page.getByRole('button',{name:'重试',exact:true}).click();
+  await page.getByText('hk-primary',{exact:true}).filter({visible:true}).first().waitFor();
  }
  await page.close();
 }
