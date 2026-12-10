@@ -25,3 +25,9 @@
 监控线程不可阻塞，也不能因为队列满就静默漏掉一次真正的写入。保留正常路径过滤，使用固定容量，满队列、原生重扫通知和 watcher 错误走独立的合并信号；读打开事件仍忽略。用极小容量验证溢出边界。
 
 验证：`cargo test -p xgateway --lib config_watch --locked`。test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 638 filtered out; finished in 0.10s
+
+## 5. 配置监听目录：注册成功才记账，注销失效目录
+
+启动和配置发布共用同一个目录同步逻辑，空父目录统一为当前目录。注册失败不污染已监听集合，下一次同步仍能重试；已经不再使用的目录注销。用真实本地 watcher 检查失败后可重试。
+
+验证：`cargo test -p xgateway --lib config_watch --locked`。test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 638 filtered out; finished in 0.10s

@@ -301,26 +301,21 @@ pub(super) async fn run_initialized(
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(128);
     let rescan = Arc::new(tokio::sync::Notify::new());
     let watch_rescan = rescan.clone();
-    use notify::Watcher;
     let mut watcher = notify::recommended_watcher(move |result| {
         config_watch::enqueue(&event_tx, &watch_rescan, result);
     })?;
-    watcher.watch(
-        config_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-        notify::RecursiveMode::NonRecursive,
+    let mut watched_parents = BTreeSet::new();
+    config_watch::sync_parents(
+        &mut watcher,
+        &mut watched_parents,
+        std::iter::once(config_path).chain(
+            bootstrap
+                .inputs
+                .local
+                .iter()
+                .map(|input| input.path.as_path()),
+        ),
     )?;
-    let mut watched_parents =
-        BTreeSet::from([config_path.parent().unwrap_or(Path::new(".")).to_owned()]);
-    for input in &bootstrap.inputs.local {
-        if let Some(parent) = input.path.parent()
-            && watched_parents.insert(parent.to_owned())
-        {
-            watcher.watch(parent, notify::RecursiveMode::NonRecursive)?;
-        }
-    }
     let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -412,11 +407,10 @@ pub(super) async fn run_initialized(
                         match apply_api_reload(request,&api,ReloadContext {selector:&selector,dns:&dns,bpf:&bpf,listeners:&mut listeners,manager,store:&store,dhcp:&dhcp_tx}).await {
                             Ok(true)=>{
                                 let next=selector.snapshot.load_full();
-                                if let Ok(inputs)=api.effective.lock() {
-                                    for input in &inputs.local {
-                                        if let Some(parent)=input.path.parent() && watched_parents.insert(parent.to_owned())
-                                            && let Err(error)=watcher.watch(parent,notify::RecursiveMode::NonRecursive) {tracing::warn!(%error,"cannot watch configuration dependency");}
-                                    }
+                                if let Ok(inputs)=api.effective.lock()
+                                    && let Err(error)=config_watch::sync_parents(&mut watcher,&mut watched_parents,
+                                        std::iter::once(config_path).chain(inputs.local.iter().map(|input|input.path.as_path()))) {
+                                    tracing::warn!(%error,"cannot synchronize configuration dependency watches");
                                 }
                                 let _=health_tx.send(true);
                                 stop_background(&mut health_task.task).await;
