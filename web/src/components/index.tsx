@@ -12,6 +12,7 @@ import { ApiError, OperationFailure, errorMessage } from '../api/client';
 import { formatDate } from '../api/format';
 import type { Meta, Snapshot } from '../api/types';
 import { Button, IconButton } from './controls';
+import { TableScroll } from './TableScroll';
 
 export { Button, Checkbox, Field, IconButton, Input, Select } from './controls';
 
@@ -181,7 +182,7 @@ export function DataTable<T>({
 }) {
   if (!rows.length) return empty ?? <EmptyState title="暂无记录" />;
   return (
-    <div className="max-w-full overflow-x-auto">
+    <TableScroll>
       <table className="w-max min-w-full text-left text-xs">
         <thead className="bg-[#edf2f5]">
           <tr className="border-y border-[#cbd6de]">
@@ -223,7 +224,7 @@ export function DataTable<T>({
           })}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 export function Pagination({

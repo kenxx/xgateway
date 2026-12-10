@@ -1,3 +1,4 @@
+import { TableScroll } from '../components/TableScroll';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
@@ -208,9 +209,9 @@ export default function TrafficPage() {
         </div>
       </details>
       <Card title={'客户端用量 · ' + report.client_count} description="点击 IP 查看该客户端趋势；累计值不随历史保留期清零。">
-        <div className="overflow-x-auto"><table className="w-full">
+        <TableScroll label="客户端用量"><table className="w-full">
           <thead className="bg-[#f1f4f6]"><tr>{['客户端 / LAN', 'MAC', ...(ipv4Available ? ['上传', '下载', '总量'] : []), '代理上传', '代理下载', '代理总量', ...(ipv4Available ? ['累计总量'] : []), '累计代理']
-            .map((label) => <th key={label} className={headerClass}>{label}</th>)}</tr></thead>
+            .map((label) => <th scope="col" key={label} className={headerClass}>{label}</th>)}</tr></thead>
           <tbody>{report.clients.map((value) => <tr key={value.client_id} className="border-b border-[#e3e9ed] hover:bg-[#f6fafb]">
             <td className={cellClass}><button className="font-mono font-semibold text-[#126577] underline decoration-dotted"
               title={value.client_id} onClick={() => { setClient(value.client_id); setNode(''); }}>{value.ip}</button>
@@ -222,7 +223,7 @@ export default function TrafficPage() {
               ...(ipv4Available ? [value.lifetime.total_bytes] : []), value.lifetime.proxy_total_bytes]
               .map((bytes, index) => <td key={index} className={cellClass + ' font-mono'}>{formatBytes(bytes)}</td>)}
           </tr>)}</tbody>
-        </table>{!report.clients.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无客户端流量。</p>}</div>
+        </table>{!report.clients.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无客户端流量。</p>}</TableScroll>
         {report.clients_truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.clients.length} 个客户端，请使用 LAN 或 IP 筛选；汇总包含全部匹配客户端。</p>}
       </Card>
       <Card title={'访问目标用量 · ' + report.destinations.count}
@@ -244,9 +245,9 @@ export default function TrafficPage() {
             <span>匹配用量：上传 {formatBytes(report.destinations.upload_bytes)} / 下载 {formatBytes(report.destinations.download_bytes)} / 总量 {formatBytes(report.destinations.total_bytes)}</span>
             <Badge tone={report.destinations.complete ? 'success' : 'warning'}>{report.destinations.complete ? '目标明细完整' : '目标明细覆盖不完整'}</Badge>
           </div>
-          <div className="overflow-x-auto"><table className="w-full">
+          <TableScroll label="访问目标用量"><table className="w-full">
             <thead className="bg-[#f1f4f6]"><tr>{['客户端 / LAN', '访问域名（DNS 推测）', '目标 IP', '上传', '下载', '总量']
-              .map((label) => <th key={label} className={headerClass}>{label}</th>)}</tr></thead>
+              .map((label) => <th scope="col" key={label} className={headerClass}>{label}</th>)}</tr></thead>
             <tbody>{report.destinations.items.map((value) => <tr
               key={JSON.stringify([value.lan_id, value.ip, value.destination_ip, value.domain])}
               className="border-b border-[#e3e9ed] hover:bg-[#f6fafb]">
@@ -261,7 +262,7 @@ export default function TrafficPage() {
               {[value.upload_bytes, value.download_bytes, value.total_bytes].map((bytes, index) =>
                 <td key={index} className={cellClass + ' font-mono'}>{formatBytes(bytes)}</td>)}
             </tr>)}</tbody>
-          </table>{!report.destinations.items.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无访问目标流量。</p>}</div>
+          </table>{!report.destinations.items.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无访问目标流量。</p>}</TableScroll>
           {report.destinations.truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.destinations.items.length} 条，请按客户端、域名或目标 IP 筛选；匹配用量包含全部结果。</p>}
         </>}
         <p className="mt-3 text-[10px] leading-5 text-slate-500">
@@ -273,22 +274,30 @@ export default function TrafficPage() {
         </p>
       </Card>
       <Card title={'代理节点用量 · ' + report.node_count} description="按实际选中的节点名称累计，DIRECT 成员不计入代理用量。">
-        <div className="overflow-x-auto"><table className="w-full">
+        <TableScroll label="代理节点用量"><table className="w-full">
           <thead className="bg-[#f1f4f6]"><tr>{['节点', '用量分布', '上传', '下载', '总量', '累计上传', '累计下载', '累计总量']
-            .map((label) => <th key={label} className={headerClass}>{label}</th>)}</tr></thead>
+            .map((label) => <th scope="col" key={label} className={headerClass}>{label}</th>)}</tr></thead>
           <tbody>{report.nodes.map((value) => <tr key={value.name} className="border-b border-[#e3e9ed]">
             <td className={cellClass}><button className="font-semibold text-[#126577]" onClick={() => setNode(value.name)}>{value.name}</button></td>
-            <td className={cellClass + ' min-w-32'}><div className="h-2 bg-[#edf3f6]">
-              <div className="h-2 bg-[#16838d]" style={{ width: Math.min(100,
-                100 * Number(value.counters.proxy_total_bytes) / Math.max(1, Number(report.totals.proxy_total_bytes))) + '%' }} />
-            </div></td>
+            <td className={cellClass + ' min-w-32'}><NodeShare bytes={value.counters.proxy_total_bytes} total={report.totals.proxy_total_bytes} /></td>
             {[value.counters.proxy_upload_bytes, value.counters.proxy_download_bytes, value.counters.proxy_total_bytes,
               value.lifetime.proxy_upload_bytes, value.lifetime.proxy_download_bytes, value.lifetime.proxy_total_bytes]
               .map((bytes, index) => <td key={index} className={cellClass + ' font-mono'}>{formatBytes(bytes)}</td>)}
           </tr>)}</tbody>
-        </table>{!report.nodes.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无代理节点流量。</p>}</div>
+        </table>{!report.nodes.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无代理节点流量。</p>}</TableScroll>
         {report.nodes_truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.nodes.length} 个节点，请使用节点筛选查看其余记录。</p>}
       </Card>
     </> : data.error == null && <Card><p className="flex items-center gap-2 py-8 text-xs text-slate-500"><ArrowUpRight size={16} />正在读取历史流量…</p></Card>}
+  </div>;
+}
+
+function NodeShare({ bytes, total }: { bytes: string; total: string }) {
+  if (total === '0') return <span className="text-slate-500">—</span>;
+  const share = Math.min(100, 100 * Number(bytes) / Number(total));
+  return <div className="flex items-center gap-2">
+    <div className="h-2 flex-1 bg-[#edf3f6]" aria-hidden="true">
+      <div className="h-2 bg-[#16838d]" style={{ width: share + '%' }} />
+    </div>
+    <span className="min-w-9 whitespace-nowrap text-right tabular-nums">{share > 0 && share < 0.1 ? '<0.1' : share.toFixed(1)}%</span>
   </div>;
 }
