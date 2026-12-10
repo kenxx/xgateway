@@ -206,6 +206,8 @@ mod tests {
         fn native_config_reads_do_not_schedule_reload() {
             let directory = tempfile::tempdir().unwrap();
             let config = directory.path().join("config.yaml");
+            let barrier = directory.path().join("barrier");
+            std::fs::write(&barrier, "before").unwrap();
             std::fs::write(&config, "rules: [MATCH,DIRECT]\n").unwrap();
             let (_watcher, receiver) = watch(directory.path());
 
@@ -218,12 +220,14 @@ mod tests {
                 assert!(matches!(event.kind, EventKind::Access(AccessKind::Open(_))));
                 assert!(!should_reload(&event), "read triggered reload: {event:?}");
             }
-            while let Ok(event) = receiver.recv_timeout(Duration::from_millis(100)) {
-                let event = event.unwrap();
+            std::fs::write(&barrier, "after").unwrap();
+            receive_matching(&receiver, |event| {
                 if event.paths.contains(&config) {
-                    assert!(!should_reload(&event), "read triggered reload: {event:?}");
+                    assert!(!should_reload(event), "read triggered reload: {event:?}");
                 }
-            }
+                event.paths.contains(&barrier)
+                    && matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)))
+            });
         }
 
         #[test]

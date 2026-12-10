@@ -49,3 +49,9 @@
 归一化交给 serde_json 的对象排序，数组次序不动；参数仍忽略 wait、按键值排序。加入先前格式的固定哈希样本，验证和已存签名完全兼容。
 
 验证：`cargo test -p xgateway --lib api:: --locked`。test result: ok. 144 passed; 0 failed; 0 ignored; 0 measured; 502 filtered out; finished in 1.63s
+
+## 9. native watcher 回归：用同队列的真实事件作结束屏障
+
+原测试读完后赌 100 ms 内通知都来齐；改为等待同一个 inotify watcher 里、最后一次读之后写入另一文件的变更，并检查此前全部相关事件。保留三次真实读与 OPEN 断言，也不缩减实际内核覆盖。
+
+验证：`cargo test -p xgateway --lib config_watch --locked`。test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 640 filtered out; finished in 0.00s
