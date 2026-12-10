@@ -59,13 +59,33 @@ pub(super) fn sync_parents<'a>(
         })
         .map(Path::to_owned)
         .collect();
+    let mut first_error = None;
     for parent in wanted.difference(registered).cloned().collect::<Vec<_>>() {
-        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
-        registered.insert(parent);
+        match watcher.watch(&parent, RecursiveMode::NonRecursive) {
+            Ok(()) => {
+                registered.insert(parent);
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = first_error {
+        // Keep earlier watches until all new locations are covered.
+        return Err(error);
     }
     for parent in registered.difference(&wanted).cloned().collect::<Vec<_>>() {
-        watcher.unwatch(&parent)?;
-        registered.remove(&parent);
+        match watcher.unwatch(&parent) {
+            Ok(()) => {
+                registered.remove(&parent);
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
     Ok(())
 }
@@ -188,15 +208,26 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let old = root.path().join("old");
             let late = root.path().join("late");
+            let working = root.path().join("working");
             std::fs::create_dir(&old).unwrap();
+            std::fs::create_dir(&working).unwrap();
             let mut watcher = notify::recommended_watcher(|_| {}).unwrap();
             let mut registered = std::collections::BTreeSet::new();
             let previous = old.join("config.yaml");
             let next = late.join("config.yaml");
+            let another = working.join("rules.yaml");
             sync_parents(&mut watcher, &mut registered, [previous.as_path()]).unwrap();
-            assert!(sync_parents(&mut watcher, &mut registered, [next.as_path()]).is_err());
+            assert!(
+                sync_parents(
+                    &mut watcher,
+                    &mut registered,
+                    [next.as_path(), another.as_path()]
+                )
+                .is_err()
+            );
             assert!(registered.contains(&old));
             assert!(!registered.contains(&late));
+            assert!(registered.contains(&working));
             std::fs::create_dir(&late).unwrap();
             sync_parents(&mut watcher, &mut registered, [next.as_path()]).unwrap();
             assert_eq!(registered, [late].into());

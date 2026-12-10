@@ -55,3 +55,11 @@
 原测试读完后赌 100 ms 内通知都来齐；改为等待同一个 inotify watcher 里、最后一次读之后写入另一文件的变更，并检查此前全部相关事件。保留三次真实读与 OPEN 断言，也不缩减实际内核覆盖。
 
 验证：`cargo test -p xgateway --lib config_watch --locked`。test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 640 filtered out; finished in 0.00s
+
+## 10. 202 异步操作测试：显式暂停任务，再验证断开后完成
+
+去掉 mock 在成功路径上的统一定时器。专门用例通过通知放行，先验证客户端收到 202 并丢弃响应时任务尚未结束，再观察任务进入终态、执行且只执行一次。等待真实完成而非固定睡 150 ms。
+
+最终交叉复核：目录监听的单个注册失败不应挡住后续可用目录；先尝试所有新目录，失败时暂不移除旧目录并保留重试资格。补部分失败验收。
+
+最终本地验收：Rust workspace：675 项通过，14 项需额外前置条件而忽略。 Python 部署和打包 26 项通过；格式与 Clippy（-D warnings）通过。真实系统未变更，内核 VM 以 GitHub CI 单独验收。
