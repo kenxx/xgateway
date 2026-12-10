@@ -1,11 +1,15 @@
 //! Bounded destination history. These L3 bytes are a breakdown, never added to client totals.
 use super::*;
 use anyhow::ensure;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, params, params_from_iter, types::Value as SqlValue,
+};
 
 mod coverage;
 
 type Key = (i64, String, String, String, String);
+type DestinationKey = (String, String, String, String);
+type RankedDestination = (u128, DestinationKey, u128, u128);
 
 #[derive(Default)]
 pub(super) struct Pending {
@@ -212,83 +216,121 @@ pub(super) fn prepare(connection: &Connection, batches: &[Batch]) -> Result<Pend
     Ok(pending)
 }
 
-pub(super) fn read(connection: &Connection, q: &TrafficQuery, pending: &Pending) -> Result<Value> {
-    let mut rows = BTreeMap::<(String, String, String, String), (u128, u128)>::new();
-    let mut add = |minute: i64,
-                   lan: String,
-                   ip: String,
-                   target: String,
-                   domain: String,
-                   up: u128,
-                   down: u128| {
-        if minute < q.from
-            || minute >= q.to
-            || q.lan.as_ref().is_some_and(|v| v != &lan)
-            || q.ip.as_ref().is_some_and(|v| v != &ip)
-            || q.client
-                .as_ref()
-                .is_some_and(|v| *v != client_id(&lan, &ip))
-            || q.node.is_some()
-            || q.user.is_some()
-            || q.destination_ip.as_ref().is_some_and(|v| v != &target)
-            || q.domain.as_ref().is_some_and(|v| v != &domain)
-        {
-            return;
+fn stored_rows(
+    connection: &Connection,
+    q: &TrafficQuery,
+    mut add: impl FnMut(String, String, String, String, u128, u128),
+) -> Result<()> {
+    let hours = q.interval >= 3600;
+    let mut values = vec![SqlValue::Integer(q.from), SqlValue::Integer(q.to)];
+    if hours {
+        values.extend([
+            SqlValue::Integer((q.from + 3599) / 3600 * 3600),
+            SqlValue::Integer(q.to / 3600 * 3600),
+        ]);
+    }
+    let mut filters = String::new();
+    for (column, value) in [
+        ("lan", &q.lan),
+        ("ip", &q.ip),
+        ("destination_ip", &q.destination_ip),
+        ("domain", &q.domain),
+    ] {
+        if let Some(value) = value {
+            use std::fmt::Write;
+            values.push(SqlValue::Text(value.clone()));
+            write!(filters, " AND {column}=?{}", values.len())?;
         }
-        let entry = rows.entry((lan, ip, target, domain)).or_default();
-        entry.0 += up;
-        entry.1 += down;
-    };
-    let source = if q.interval >= 3600 {
-        "(SELECT * FROM traffic_destination_hours WHERE minute>=?3 AND minute<?4
-        UNION ALL SELECT * FROM traffic_destination_minutes WHERE minute<?3 OR minute>=?4)"
+    }
+    let columns = "lan,ip,destination_ip,domain,upload,download";
+    let sql = if hours {
+        format!(
+            "SELECT {columns} FROM traffic_destination_hours
+                WHERE minute>=?3 AND minute<?4{filters}
+             UNION ALL SELECT {columns} FROM traffic_destination_minutes
+                WHERE minute>=?1 AND minute<?2 AND (minute<?3 OR minute>=?4){filters}"
+        )
     } else {
-        "traffic_destination_minutes"
+        format!(
+            "SELECT {columns} FROM traffic_destination_minutes WHERE minute>=?1 AND minute<?2{filters}"
+        )
     };
-    let mut statement = connection.prepare(&format!(
-        "SELECT minute,lan,ip,destination_ip,domain,upload,download FROM {source}
-        WHERE minute>=?1 AND minute<?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL"
-    ))?;
-    let mut stored = statement.query(params![
-        q.from,
-        q.to,
-        (q.from + 3599) / 3600 * 3600,
-        q.to / 3600 * 3600
-    ])?;
-    while let Some(r) = stored.next()? {
+    let mut statement = connection.prepare(&sql)?;
+    let mut stored = statement.query(params_from_iter(values))?;
+    while let Some(row) = stored.next()? {
         add(
-            r.get(0)?,
-            r.get(1)?,
-            r.get(2)?,
-            r.get(3)?,
-            r.get(4)?,
-            r.get::<_, String>(5)?.parse()?,
-            r.get::<_, String>(6)?.parse()?,
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get::<_, String>(4)?.parse()?,
+            row.get::<_, String>(5)?.parse()?,
         );
     }
-    for ((at, lan, ip, target, domain), &(up, down)) in &pending.deltas {
-        add(
-            *at,
-            lan.clone(),
-            ip.clone(),
-            target.clone(),
-            domain.clone(),
-            up,
-            down,
-        );
+    Ok(())
+}
+
+pub(super) fn read(connection: &Connection, q: &TrafficQuery, pending: &Pending) -> Result<Value> {
+    let available = q.node.is_none() && q.user.is_none();
+    let mut rows = BTreeMap::<DestinationKey, (u128, u128)>::new();
+    if available {
+        let mut add =
+            |lan: String, ip: String, target: String, domain: String, up: u128, down: u128| {
+                if q.client
+                    .as_ref()
+                    .is_some_and(|id| *id != client_id(&lan, &ip))
+                {
+                    return;
+                }
+                let entry = rows.entry((lan, ip, target, domain)).or_default();
+                entry.0 += up;
+                entry.1 += down;
+            };
+        stored_rows(connection, q, &mut add)?;
+        for ((minute, lan, ip, target, domain), &(up, down)) in &pending.deltas {
+            if *minute >= q.from
+                && *minute < q.to
+                && q.lan.as_ref().is_none_or(|value| value == lan)
+                && q.ip.as_ref().is_none_or(|value| value == ip)
+                && q.destination_ip
+                    .as_ref()
+                    .is_none_or(|value| value == target)
+                && q.domain.as_ref().is_none_or(|value| value == domain)
+            {
+                add(
+                    lan.clone(),
+                    ip.clone(),
+                    target.clone(),
+                    domain.clone(),
+                    up,
+                    down,
+                );
+            }
+        }
     }
     let mut total = (0u128, 0u128);
-    let mut rows = rows.into_iter().filter(|(_,v)| *v != (0,0)).map(|((lan,ip,target,domain),(up,down))| {
-        total.0 += up; total.1 += down;
-        (up+down,json!({"client_id":client_id(&lan,&ip),"lan_id":lan,"ip":ip,"destination_ip":target,
+    let mut ranked: Vec<RankedDestination> = rows
+        .into_iter()
+        .filter(|(_, bytes)| *bytes != (0, 0))
+        .map(|(key, (up, down))| {
+            total.0 += up;
+            total.1 += down;
+            (up + down, key, up, down)
+        })
+        .collect();
+    let count = ranked.len();
+    let rank =
+        |a: &RankedDestination, b: &RankedDestination| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1));
+    if count > q.top {
+        ranked.select_nth_unstable_by(q.top, rank);
+        ranked.truncate(q.top);
+    }
+    ranked.sort_unstable_by(rank);
+    let items = ranked.into_iter().map(|(bytes, (lan, ip, target, domain), up, down)| {
+        json!({"client_id":client_id(&lan,&ip),"lan_id":lan,"ip":ip,"destination_ip":target,
             "domain":(!domain.is_empty()).then_some(&domain),"domain_source":(!domain.is_empty()).then_some("dns_mapping_observed_at_collection"),
-            "upload_bytes":up.to_string(),"download_bytes":down.to_string(),"total_bytes":(up+down).to_string()}))
+            "upload_bytes":up.to_string(),"download_bytes":down.to_string(),"total_bytes":bytes.to_string()})
     }).collect::<Vec<_>>();
-    rows.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1.to_string().cmp(&b.1.to_string()))
-    });
-    let count = rows.len();
     let health: Option<(i64,String,String)> = connection.query_row("SELECT started_at,lost_upload,lost_download FROM traffic_destination_health WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     let (started, up, down) = health.map_or(
         (pending.started_at, "0".into(), "0".into()),
@@ -298,13 +340,11 @@ pub(super) fn read(connection: &Connection, q: &TrafficQuery, pending: &Pending)
         up.parse::<u128>()? + pending.lost.0,
         down.parse::<u128>()? + pending.lost.1,
     );
-    let complete = pending.coverage.covers(connection, q.from, q.to)?;
-    Ok(
-        json!({"items":rows.into_iter().take(q.top).map(|(_,v)|v).collect::<Vec<_>>(),"count":count,"truncated":count>q.top,
+    let complete = available && pending.coverage.covers(connection, q.from, q.to)?;
+    Ok(json!({"items":items,"count":count,"truncated":count>q.top,
         "upload_bytes":total.0.to_string(),"download_bytes":total.1.to_string(),"total_bytes":(total.0+total.1).to_string(),
         "started_at":started,"unattributed_upload_bytes":lost.0.to_string(),"unattributed_download_bytes":lost.1.to_string(),
-        "available":q.node.is_none() && q.user.is_none(),"complete":complete}),
-    )
+        "available":available,"complete":complete}))
 }
 
 pub(super) use coverage::prune as prune_coverage;

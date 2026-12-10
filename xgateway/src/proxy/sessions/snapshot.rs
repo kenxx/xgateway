@@ -10,16 +10,17 @@ use std::{
 
 impl SessionRegistry {
     pub fn prune(&self) {
-        self.prune_rows(&mut self.rows.lock().unwrap());
+        self.prune_rows(&mut self.rows.lock().unwrap(), Instant::now());
     }
 
-    pub(super) fn prune_rows(&self, rows: &mut Rows) {
+    pub(super) fn prune_rows(&self, rows: &mut Rows, now: Instant) {
         while rows.closed_order.first().is_some_and(|(closed, _)| {
-            closed.elapsed() >= self.retention || rows.closed_order.len() > self.max_closed
+            now.saturating_duration_since(*closed) >= self.retention
+                || rows.closed_order.len() > self.max_closed
         }) {
             if let Some((closed, id)) = rows.closed_order.pop_first() {
-                if closed.elapsed() < self.retention {
-                    rows.last_capacity_eviction = Some(Instant::now());
+                if now.saturating_duration_since(closed) < self.retention {
+                    rows.last_capacity_eviction = Some(now);
                 }
                 rows.entries.remove(&id);
             }
@@ -61,7 +62,7 @@ impl SessionRegistry {
     ) -> SessionScan {
         let started = Instant::now();
         let mut rows = self.rows.lock().unwrap();
-        self.prune_rows(&mut rows);
+        self.prune_rows(&mut rows, Instant::now());
         let mut selected = Vec::with_capacity(limit.min(10_000));
         let mut examined = 0;
         let mut reason = if include_closed
@@ -126,7 +127,7 @@ impl SessionRegistry {
     ) -> SessionScan {
         let started = Instant::now();
         let mut rows = self.rows.lock().unwrap();
-        self.prune_rows(&mut rows);
+        self.prune_rows(&mut rows, Instant::now());
         let mut reason = if include_closed
             && rows
                 .last_capacity_eviction

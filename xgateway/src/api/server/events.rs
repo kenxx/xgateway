@@ -31,8 +31,6 @@ enum PublicationUpdate {
 #[derive(Default)]
 pub(super) struct EventUpdates {
     sender: Mutex<Weak<watch::Sender<PublicationUpdate>>>,
-    #[cfg(test)]
-    polls: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl EventUpdates {
     fn subscribe(self: &Arc<Self>, control: ControlStore) -> watch::Receiver<PublicationUpdate> {
@@ -45,8 +43,6 @@ impl EventUpdates {
         let (sender, receiver) = watch::channel(PublicationUpdate::Pending);
         let sender = Arc::new(sender);
         *existing = Arc::downgrade(&sender);
-        #[cfg(test)]
-        let polls = self.polls.clone();
         let owner = self.clone();
         tokio::spawn(async move {
             loop {
@@ -61,8 +57,6 @@ impl EventUpdates {
                         Err(_) => PublicationUpdate::Unavailable,
                     },
                 };
-                #[cfg(test)]
-                polls.fetch_add(1, Ordering::Relaxed);
                 // Wake idle streams too so token revocation and shutdown are
                 // checked promptly, without an extra database query per stream.
                 sender.send_replace(update);
@@ -92,8 +86,12 @@ impl EventUpdates {
         true
     }
     #[cfg(test)]
-    pub(super) fn poll_count(&self) -> usize {
-        self.polls.load(Ordering::Relaxed)
+    pub(super) fn receiver_count(&self) -> Option<usize> {
+        self.sender
+            .lock()
+            .unwrap()
+            .upgrade()
+            .map(|sender| sender.receiver_count())
     }
 }
 

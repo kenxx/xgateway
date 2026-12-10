@@ -186,24 +186,21 @@ async fn idle_subscribers_share_polling_and_stop_it_when_dropped() {
     let fixture = fixture().await;
     let router = router(fixture.app.clone(), false);
     let mut bodies = Vec::new();
-    for _ in 0..4 {
+    for count in 1..=4 {
         let mut body = subscribe(&router, None).await;
         sse_text_until(&mut body, "stream.ready").await;
         bodies.push(body);
+        // The current poller owns all four receivers, not one per subscriber.
+        assert_eq!(fixture.app.event_receiver_count(), Some(count));
     }
-    let before = fixture.app.event_poll_count();
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    let polls = fixture.app.event_poll_count() - before;
-    assert!(
-        (1..=4).contains(&polls),
-        "idle polls must be shared, got {polls}"
-    );
     drop(bodies);
-    // Allow a query already running on the blocking pool to finish.
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let stopped = fixture.app.event_poll_count();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(fixture.app.event_poll_count(), stopped);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while fixture.app.event_receiver_count().is_some() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the last client should retire the shared poller");
     // A later subscriber starts a new poller after the previous one shut down.
     let mut body = subscribe(&router, None).await;
     sse_text_until(&mut body, "stream.ready").await;
