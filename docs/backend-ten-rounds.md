@@ -37,3 +37,9 @@
 定时任务每次取最早到期的一个，发布仍走原有候选、提交和回执路径。失败只退避该项，其他到期项下一轮可继续。手动整批操作不变；代价是多个变化可能形成多个发布代次。补足同批一坏一好的调度回归。
 
 验证：`cargo test -p xgateway --lib providers --locked`。test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 636 filtered out; finished in 0.03s
+
+## 7. 持久签名：统一十六进制编码，避免逐字节分配
+
+候选内容、规则代次归档、幂等签名共用定长 SHA-256 小写十六进制编码。一趟写入预分配字符串，保留已有字节格式，避免让新版本无法读取旧记录。
+
+验证：`cargo test -p xgateway --lib api:: --locked`。test result: ok. 144 passed; 0 failed; 0 ignored; 0 measured; 502 filtered out; finished in 0.63s

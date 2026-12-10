@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::{fs::MetadataExt, fs::OpenOptionsExt},
@@ -47,10 +47,7 @@ pub fn opaque_id(prefix: &str) -> String {
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    super::sha256_hex(bytes)
 }
 
 #[derive(Clone)]
