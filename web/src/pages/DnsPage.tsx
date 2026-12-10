@@ -1,3 +1,4 @@
+import { Tabs } from '../components/Tabs';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Database, Globe2, ListFilter, RefreshCw, Trash2 } from 'lucide-react';
 import type { Query } from '../api/types';
@@ -127,24 +128,9 @@ export default function DnsPage() {
         }
       />
       <MutationStatus mutation={mutation} />
-      <div
-        className="console-tabs"
-        role="tablist"
-        aria-label="DNS 资源"
-      >
-        {tabs.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => changeTab(key)}
-            className="console-tab"
-          >
-            <Icon className="size-4" />
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="DNS 资源" items={tabs.map(({ key, label, icon: Icon }) =>
+        ({ key, label: <><Icon className="size-4" />{label}</> }))}
+        value={tab} onChange={changeTab}>
       {tab === 'upstreams' && (
         <details className="rounded-none border border-slate-200 bg-white p-3 text-sm text-slate-600">
           <summary className="cursor-pointer font-medium text-slate-800">
@@ -410,6 +396,7 @@ export default function DnsPage() {
       <p className="text-xs leading-5 text-slate-400">
         域名映射解释最近一次解析，不代表已有连接的固定路由。清理响应缓存后，下一次客户端查询会按当前策略重新解析。
       </p>
+      </Tabs>
       <ConfirmDialog
         open={clearOpen}
         title="清理 DNS 响应缓存"

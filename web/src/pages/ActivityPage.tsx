@@ -1,3 +1,4 @@
+import { Tabs } from '../components/Tabs';
 import { useMemo, useState } from 'react';
 import { Activity, Radio, RefreshCw, Search } from 'lucide-react';
 import type { Change } from '../api/types';
@@ -83,35 +84,10 @@ export default function ActivityPage() {
           </Badge>
         }
       />
-      <div
-        className="console-tabs"
-        role="tablist"
-        aria-label="活动视图"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'audit'}
-          onClick={() => setTab('audit')}
-          className="console-tab"
-        >
-          <Activity size={16} />
-          持久审计
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'live'}
-          onClick={() => setTab('live')}
-          className="console-tab"
-        >
-          <Radio size={16} />
-          实时事件
-          <span className="rounded-none bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">
-            {live.length}
-          </span>
-        </button>
-      </div>
+      <Tabs label="活动视图" value={tab} onChange={setTab} items={[
+        {key:'audit',label:<><Activity size={16} />持久审计</>},
+        {key:'live',label:<><Radio size={16} />实时事件 <span className="bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{live.length}</span></>},
+      ]}>
       {tab === 'audit' ? (
         <>
           <Card
@@ -398,6 +374,7 @@ export default function ActivityPage() {
           </div>
         </Card>
       )}
+      </Tabs>
     </div>
   );
 }
