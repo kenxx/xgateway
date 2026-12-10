@@ -77,15 +77,17 @@ pub(super) fn record(tx: &Transaction<'_>, batch: &Batch, limit: i64) -> Result<
         .chain(batch.destinations.iter().map(|r| r.source.as_str()));
     let existing: i64 =
         tx.query_row("SELECT COUNT(*) FROM traffic_checkpoints", [], |r| r.get(0))?;
-    let mut added = 0;
-    for source in sources {
-        let exists: bool = tx.query_row(
+    let added = {
+        let mut exists = tx.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM traffic_checkpoints WHERE epoch=?1 AND source=?2)",
-            params![batch.epoch, source],
-            |r| r.get(0),
         )?;
-        added += i64::from(!exists);
-    }
+        let mut added = 0;
+        for source in sources {
+            let found: bool = exists.query_row(params![batch.epoch, source], |row| row.get(0))?;
+            added += i64::from(!found);
+        }
+        added
+    };
     ensure!(
         existing + added <= limit,
         "destination checkpoint capacity exhausted"
