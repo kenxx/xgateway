@@ -20,6 +20,26 @@ pub(super) fn should_reload(event: &Event) -> bool {
         )
 }
 
+pub(super) fn enqueue(
+    sender: &tokio::sync::mpsc::Sender<Event>,
+    rescan: &tokio::sync::Notify,
+    result: notify::Result<Event>,
+) {
+    match result {
+        Ok(event) if event.need_rescan() => rescan.notify_one(),
+        Ok(event) if should_reload(&event) => {
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) = sender.try_send(event) {
+                rescan.notify_one();
+            }
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(%error, "configuration watcher requested a rescan after an error");
+            rescan.notify_one();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +78,36 @@ mod tests {
         let overflow = Event::new(EventKind::Other).set_flag(Flag::Rescan);
         assert!(overflow.paths.is_empty());
         assert!(should_reload(&overflow));
+    }
+
+    #[tokio::test]
+    async fn event_overflow_keeps_one_rescan_signal() {
+        use futures::FutureExt;
+        let (send, mut receive) = tokio::sync::mpsc::channel(1);
+        let rescan = tokio::sync::Notify::new();
+        enqueue(
+            &send,
+            &rescan,
+            Ok(Event::new(EventKind::Access(AccessKind::Read))),
+        );
+        assert!(receive.try_recv().is_err());
+        for _ in 0..8 {
+            enqueue(&send, &rescan, Ok(Event::new(EventKind::Any)));
+        }
+        assert!(receive.try_recv().is_ok());
+        assert!(receive.try_recv().is_err());
+        tokio::time::timeout(std::time::Duration::from_secs(1), rescan.notified())
+            .await
+            .unwrap();
+        assert!(rescan.notified().now_or_never().is_none());
+        enqueue(
+            &send,
+            &rescan,
+            Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(1), rescan.notified())
+            .await
+            .unwrap();
     }
 
     #[cfg(target_os = "linux")]

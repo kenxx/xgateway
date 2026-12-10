@@ -298,12 +298,12 @@ pub(super) async fn run_initialized(
     );
     // Every fallible supervisor preflight is complete before launching tasks or
     // attaching tc. Sockets drop automatically if one of these steps fails.
-    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(128);
+    let rescan = Arc::new(tokio::sync::Notify::new());
+    let watch_rescan = rescan.clone();
     use notify::Watcher;
-    let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-        if result.as_ref().map_or(true, config_watch::should_reload) {
-            let _ = event_tx.send(result);
-        }
+    let mut watcher = notify::recommended_watcher(move |result| {
+        config_watch::enqueue(&event_tx, &watch_rescan, result);
     })?;
     watcher.watch(
         config_path
@@ -403,8 +403,9 @@ pub(super) async fn run_initialized(
                 _=term.recv()=>{break Ok(())},
                 _=hup.recv()=>{reload_actor=Some("signal:SIGHUP".into())},
                 result=tasks.join_next(),if !tasks.is_empty()=>{break Err(match result {Some(Ok(Err(error)))=>error,Some(Err(error))=>error.into(),_=>anyhow!("gateway service stopped unexpectedly")})},
+                _=rescan.notified()=>{reload_actor=Some("system:inotify".into());},
                 event=event_rx.recv()=>{
-                    if let Some(Ok(event))=event && (event.need_rescan() || event.paths.iter().any(|path|watched_input(path,config_path,&api))){reload_actor=Some("system:inotify".into());}
+                    if let Some(event)=event && event.paths.iter().any(|path|watched_input(path,config_path,&api)){reload_actor=Some("system:inotify".into());}
                 },
                 request=reload_rx.recv()=>{
                     if let Some(request)=request {

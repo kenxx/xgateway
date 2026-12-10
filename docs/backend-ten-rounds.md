@@ -19,3 +19,9 @@
 首批、分页回放、实时追赶原来分别先序列化计预算，再序列化输出。统一逻辑，先完整检查整批上限，超限仍发送原重同步信号，不发送半批；照常保留事件类型与游标。
 
 验证：`cargo test -p xgateway --lib events --locked`。test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 627 filtered out; finished in 0.36s
+
+## 4. 配置变更通知：队列有界，溢出请求全量重扫
+
+监控线程不可阻塞，也不能因为队列满就静默漏掉一次真正的写入。保留正常路径过滤，使用固定容量，满队列、原生重扫通知和 watcher 错误走独立的合并信号；读打开事件仍忽略。用极小容量验证溢出边界。
+
+验证：`cargo test -p xgateway --lib config_watch --locked`。test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 638 filtered out; finished in 0.10s
