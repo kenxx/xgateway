@@ -52,7 +52,7 @@ function useEventRefresh(
 
 export function useQuery<T>(path: string, query?: Query, options: QueryOptions = {}) {
   const { client, invalidations } = useGateway();
-  const [data, setData] = useState<T>();
+  const [snapshot, setSnapshot] = useState<{ value: T; receivedAt: number }>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const refreshRequest = useRef<() => void>(() => undefined);
@@ -69,7 +69,7 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
   const eventRevision = invalidationRevision(invalidations, path, families);
   useEventRefresh(eventRevision, refresh);
   useEffect(() => {
-    setData(undefined);
+    setSnapshot(undefined);
     setError(null);
   }, [client, path, key, prepareQuery]);
   useEffect(() => {
@@ -89,7 +89,7 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
         const value = await client.get<T>(path, parameters, { signal: controller.signal });
         if (path === '/traffic') trafficValue(value);
         if (!controller.signal.aborted) {
-          setData(value);
+          setSnapshot({ value, receivedAt: Date.now() });
           setError(null);
         }
       } catch (failure) {
@@ -118,7 +118,8 @@ export function useQuery<T>(path: string, query?: Query, options: QueryOptions =
     source.current.key === key &&
     source.current.prepareQuery === prepareQuery;
   return {
-    data: enabled && current ? data : undefined,
+    data: enabled && current ? snapshot?.value : undefined,
+    receivedAt: enabled && current ? snapshot?.receivedAt : undefined,
     loading: !!client && enabled && (!current || loading),
     error: enabled && current ? error : null,
     refresh,

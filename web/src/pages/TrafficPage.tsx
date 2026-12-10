@@ -118,9 +118,11 @@ export default function TrafficPage() {
     const to = Math.floor(Date.now() / 1000) + 1;
     return { ...parameters, from: to - selectedRange.seconds, to };
   }, [selectedRange]);
-  const data = useQuery<Traffic>('/traffic', query, { prepareQuery, refreshIntervalMs: 15000 });
+  const data = useQuery<Traffic>('/traffic', query, { prepareQuery, refreshIntervalMs: 15000, retainRefreshError: true });
   const system = useQuery<System>('/system', undefined, { eventFamilies: ['config'] });
   const report = data.data;
+  const ipv4Available = !node;
+  const readFailed = data.error != null;
   function clearTargets() { setDestinationIp(''); setTargetDraft(''); setDomain(''); setDomainDraft(''); }
   function clear() { updateScope('', ''); setIpDraft(''); setClient(''); setNode(''); clearTargets(); }
   return <div className="space-y-3 animate-rise">
@@ -173,22 +175,24 @@ export default function TrafficPage() {
     {report ? <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
         <span>{time(report.from)} — {time(report.to)} · 分钟明细 {report.minute_retention_hours} 小时 · 小时汇总 {report.retention_days} 天</span>
-        <Badge tone={report.status.stale || !report.status.complete ? 'warning' : 'success'}>
+        {readFailed ? <Badge tone="warning">上次成功读取：{data.receivedAt == null ? '时间未知' : time(data.receivedAt / 1000)}</Badge> :
+        <Badge tone={report.status.stale || !report.status.complete || report.status.attribution_limited || report.status.history_complete === false ? 'warning' : 'success'}>
           {report.status.stale ? '采集延迟 / 尚未采集' : report.status.attribution_limited ? '身份容量已满，部分流量未归属' : report.status.history_complete === false ? '部分历史已按容量清理' : report.status.complete ? '采集正常' : '存在未归属流量或采集点缺失'}
-        </Badge>
+        </Badge>}
       </div>
-      <div className="grid grid-cols-2 gap-2">{[
-        ['所选时间 · IPv4 总量', report.totals.total_bytes, '上传 ' + formatBytes(report.totals.upload_bytes) + ' / 下载 ' + formatBytes(report.totals.download_bytes)],
+      {!ipv4Available && <p className="border border-cyan-200 bg-cyan-50 p-3 text-xs text-cyan-900">IPv4 总量不按节点统计</p>}
+      <div className={`grid gap-2 ${ipv4Available ? 'grid-cols-2' : 'grid-cols-1'}`}>{[
+        ...(ipv4Available ? [['所选时间 · IPv4 总量', report.totals.total_bytes, '上传 ' + formatBytes(report.totals.upload_bytes) + ' / 下载 ' + formatBytes(report.totals.download_bytes)]] : []),
         ['所选时间 · 代理有效载荷', report.totals.proxy_total_bytes, '上传 ' + formatBytes(report.totals.proxy_upload_bytes) + ' / 下载 ' + formatBytes(report.totals.proxy_download_bytes)],
       ].map(([label, value, hint]) => <Card key={label}>
         <p className="text-[11px] font-semibold text-[#51697a]">{label}</p>
         <p className="console-number my-2 break-words text-xl sm:text-2xl font-semibold text-[#172f43]">{formatBytes(value)}</p>
         <p className="border-t border-[#e3e9ed] pt-2 text-[10px] text-slate-500">{hint}</p>
       </Card>)}</div>
-      <div className="grid gap-3 xl:grid-cols-2">
-        <Card title="IPv4 总流量趋势" description={(report.interval_seconds === 86400 ? '每天' : report.interval_seconds === 60 ? '每分钟' : '每小时') + '上下行用量，包含 IP 和传输层头部。'}>
+      <div className={`grid gap-3 ${ipv4Available ? 'xl:grid-cols-2' : ''}`}>
+        {ipv4Available && <Card title="IPv4 总流量趋势" description={(report.interval_seconds === 86400 ? '每天' : report.interval_seconds === 60 ? '每分钟' : '每小时') + '上下行用量，包含 IP 和传输层头部。'}>
           <TrafficChart points={report.series} interval={report.interval_seconds} proxy={false} />
-        </Card>
+        </Card>}
         <Card title="代理有效载荷趋势" description="实际代理节点的业务字节，不含加密封装与重传。">
           <TrafficChart points={report.series} interval={report.interval_seconds} proxy />
         </Card>
@@ -196,14 +200,14 @@ export default function TrafficPage() {
       <details className="border border-[#cbd6de] bg-white px-3">
         <summary className="min-h-10 cursor-pointer py-2.5 text-xs font-semibold text-[#126577]">累计用量与统计口径</summary>
         <div className="space-y-1 border-t border-slate-200 py-3 text-xs leading-5 text-slate-700">
-          <p>持久累计：IPv4 总量 {formatBytes(report.lifetime.total_bytes)} · 代理有效载荷 {formatBytes(report.lifetime.proxy_total_bytes)}</p>
+          <p>持久累计：{ipv4Available && <>IPv4 总量 {formatBytes(report.lifetime.total_bytes)} · </>}代理有效载荷 {formatBytes(report.lifetime.proxy_total_bytes)}</p>
           <p>IPv4 总量含直连和代理；代理只计算有效载荷，两者不能直接相减。客户端按 LAN 和 IP 归属，IP 重新分配后仍保留该地址的历史。</p>
           {node && <p>已筛选节点，只显示该节点可归属的代理用量。</p>}
         </div>
       </details>
       <Card title={'客户端用量 · ' + report.client_count} description="点击 IP 查看该客户端趋势；累计值不随历史保留期清零。">
         <div className="overflow-x-auto"><table className="w-full">
-          <thead className="bg-[#f1f4f6]"><tr>{['客户端 / LAN', 'MAC', '上传', '下载', '总量', '代理上传', '代理下载', '代理总量', '累计总量', '累计代理']
+          <thead className="bg-[#f1f4f6]"><tr>{['客户端 / LAN', 'MAC', ...(ipv4Available ? ['上传', '下载', '总量'] : []), '代理上传', '代理下载', '代理总量', ...(ipv4Available ? ['累计总量'] : []), '累计代理']
             .map((label) => <th key={label} className={headerClass}>{label}</th>)}</tr></thead>
           <tbody>{report.clients.map((value) => <tr key={value.client_id} className="border-b border-[#e3e9ed] hover:bg-[#f6fafb]">
             <td className={cellClass}><button className="font-mono font-semibold text-[#126577] underline decoration-dotted"
@@ -211,9 +215,9 @@ export default function TrafficPage() {
               <span className="ml-2 text-[10px] text-slate-500">{value.lan_id}</span>
               {value.user_id && <span className="ml-2">{value.user_id}</span>}</td>
             <td className={cellClass + ' font-mono text-slate-500'}>{value.mac ?? '—'}</td>
-            {[value.counters.upload_bytes, value.counters.download_bytes, value.counters.total_bytes,
+            {[...(ipv4Available ? [value.counters.upload_bytes, value.counters.download_bytes, value.counters.total_bytes] : []),
               value.counters.proxy_upload_bytes, value.counters.proxy_download_bytes, value.counters.proxy_total_bytes,
-              value.lifetime.total_bytes, value.lifetime.proxy_total_bytes]
+              ...(ipv4Available ? [value.lifetime.total_bytes] : []), value.lifetime.proxy_total_bytes]
               .map((bytes, index) => <td key={index} className={cellClass + ' font-mono'}>{formatBytes(bytes)}</td>)}
           </tr>)}</tbody>
         </table>{!report.clients.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无客户端流量。</p>}</div>
