@@ -1,3 +1,4 @@
+import { TableScroll } from '../components/TableScroll';
 import { Badge, EmptyState } from '../components';
 import { counter, dateLabel } from './ServiceUi';
 import type { DnsUpstream } from './serviceTypes';
@@ -22,7 +23,7 @@ export default function DnsUpstreamList({ rows }: { rows: DnsUpstream[] }) {
             <h3 className="text-[11px] font-semibold text-[#20394c]">{row.name}</h3>
             <Badge tone="info">经由 {row.via}</Badge>
           </div>
-          <div className="overflow-x-auto">
+          <TableScroll label={row.name + ' 的上游服务器'}>
             <table className="w-full min-w-[760px] text-left text-[11px]">
               <thead className="bg-[#f5f8fa] text-[10px] font-semibold uppercase tracking-wide text-[#51697a]">
                 <tr className="border-b border-[#dce4e9]">
@@ -63,7 +64,7 @@ export default function DnsUpstreamList({ rows }: { rows: DnsUpstream[] }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
     </div>

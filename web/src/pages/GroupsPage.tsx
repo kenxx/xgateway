@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   EmptyState,
   ErrorState,
   Field,
@@ -61,17 +62,27 @@ export default function GroupsPage() {
   const [notice, setNotice] = useState('');
   const [checks, setChecks] = useState<HealthcheckResult | null>(null);
   const [checkedGroup, setCheckedGroup] = useState('');
+  const [selection, setSelection] = useState<{ group: Group; action: 'select' | 'reset'; member: string } | null>(null);
   const data = collection.data;
   const isAdmin = connection.role === 'admin';
 
-  async function act(group: Group, action: 'select' | 'reset' | 'check') {
+  const latestSelection = selection && data?.items.find((group) =>
+    group.name === selection.group.name && group.config_generation === selection.group.config_generation);
+  const canApply = Boolean(selection && latestSelection && isAdmin && data && !busy &&
+    !collection.loading && !collection.snapshotExpired && !data.meta.updating && latestSelection.status === 'active' &&
+    latestSelection.selection_revision != null &&
+    latestSelection.selection_revision === selection.group.selection_revision &&
+    latestSelection.config_generation === data.meta.config_generation &&
+    (selection.action === 'reset' ? latestSelection.selected_source === 'api' : latestSelection.members.includes(selection.member)));
+
+  async function act(group: Group, action: 'select' | 'reset' | 'check', confirmedMember?: string) {
     if (!data || busy || !isAdmin || data.meta.updating || group.status !== 'active') return;
     if (group.config_generation !== data.meta.config_generation) return;
     if (action !== 'check' && group.selection_revision == null) return;
     setError(null);
     setNotice('');
     const path = `/groups/${encodeURIComponent(group.name)}`;
-    const member = drafts[`${group.config_generation}:${group.name}`] ?? group.selected ?? group.default;
+    const member = confirmedMember ?? drafts[`${group.config_generation}:${group.name}`] ?? group.selected ?? group.default;
     if (action === 'select' && (!member || !group.members.includes(member))) {
       setError(new Error('请选择当前策略组中的有效成员。'));
       return;
@@ -227,6 +238,7 @@ export default function GroupsPage() {
             isAdmin &&
             group.status === 'active' &&
             !data.meta.updating &&
+            !collection.loading && !collection.snapshotExpired &&
             group.config_generation === data.meta.config_generation &&
             !busy;
           const selectable =
@@ -329,7 +341,7 @@ export default function GroupsPage() {
                       </Select>
                       <Button
                         disabled={!selectable || !group.members.includes(selected)}
-                        onClick={() => void act(group, 'select')}
+                        onClick={() => setSelection({ group, action: 'select', member: selected })}
                       >
                         <Check size={14} />
                         {busy === `${group.name}:select` ? '正在切换…' : '应用选择'}
@@ -337,7 +349,7 @@ export default function GroupsPage() {
                       <Button
                         variant="secondary"
                         disabled={!selectable || group.selected_source !== 'api'}
-                        onClick={() => void act(group, 'reset')}
+                        onClick={() => setSelection({ group, action: 'reset', member: group.default ?? '' })}
                       >
                         <RotateCcw size={14} />
                         {busy === `${group.name}:reset` ? '正在恢复…' : '恢复默认'}
@@ -384,6 +396,23 @@ export default function GroupsPage() {
           <MetaLine meta={data.meta} />
         </>
       )}
+      <ConfirmDialog open={selection !== null}
+        title={selection?.action === 'reset' ? '恢复策略组默认选择？' : '切换策略组出口？'}
+        description="仅影响之后匹配此策略组的新连接，不会把现有连接迁移到新出口。"
+        confirmLabel="确认更改策略" danger={selection?.member === 'REJECT'}
+        confirmDisabled={!canApply} busy={!!busy} onClose={() => setSelection(null)}
+        onConfirm={() => {
+          if (!selection || !latestSelection || !canApply) return;
+          setSelection(null);
+          void act(latestSelection, selection.action, selection.member);
+        }}>
+        {selection && <div className="space-y-2 break-words bg-slate-50 p-3 text-sm">
+          <p>策略组：<strong>{selection.group.name}</strong></p>
+          <p>当前选择：{selection.group.selected ? memberLabel(selection.group.selected) : '未指定'}</p>
+          <p>新选择：<strong>{selection.member ? memberLabel(selection.member) : '服务端配置默认'}</strong></p>
+          {!canApply && <p className="text-amber-800">快照正在刷新或配置、选择已变化，请重新查看后再操作。</p>}
+        </div>}
+      </ConfirmDialog>
     </div>
   );
 }

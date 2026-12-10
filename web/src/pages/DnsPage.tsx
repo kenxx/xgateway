@@ -118,7 +118,12 @@ export default function DnsPage() {
               <Button
                 variant="secondary"
                 disabled={mutation.busy}
-                onClick={() => setClearOpen(true)}
+                onClick={() => {
+                  setClearDomain('');
+                  setClearType('');
+                  setClearAll(false);
+                  setClearOpen(true);
+                }}
               >
                 <Trash2 className="size-4" />
                 清理缓存
@@ -402,7 +407,8 @@ export default function DnsPage() {
         title="清理 DNS 响应缓存"
         description="操作不会移除域名映射或断开现有连接。"
         danger
-        confirmLabel="确认清理"
+        confirmLabel={clearAll ? "确认清理全部缓存" : "确认清理"}
+        confirmDisabled={!clearAll && !clearDomain.trim()}
         busy={mutation.busy}
         onClose={() => {
           if (!mutation.busy) setClearOpen(false);
@@ -435,6 +441,10 @@ export default function DnsPage() {
               placeholder="留空清理所有记录类型"
             />
           </Field>
+          {clearAll && <p className="text-sm font-semibold text-rose-800">范围：所有域名、所有记录类型。</p>}
+          {!clearAll && clearDomain.trim() && <p className="break-words text-sm text-slate-700">
+            范围：{clearDomain.trim()} · {clearType.trim().toUpperCase() || '所有记录类型'}
+          </p>}
           {!clearAll && !clearDomain.trim() && (
             <p className="text-xs text-amber-700">请填写精确域名，或勾选清理全部域名。</p>
           )}
