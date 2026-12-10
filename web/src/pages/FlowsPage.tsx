@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, Info, RefreshCw, Search, Unplug, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { Flow, Query } from '../api/types';
 import {
   Badge,
@@ -66,8 +67,12 @@ function stateTone(flow: Flow): 'success' | 'warning' | 'neutral' | 'info' {
 export default function FlowsPage() {
   const { connection } = useGateway();
   const mutation = useServiceMutation();
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [applied, setApplied] = useState<Filters>(emptyFilters);
+  const [params, setParams] = useSearchParams();
+  const sourceIp = params.get('client_ip') ?? '';
+  const [filters, setFilters] = useState<Filters>(() => ({ ...emptyFilters, client_ip: sourceIp }));
+  const [applied, setApplied] = useState<Filters>(() => ({ ...emptyFilters, client_ip: sourceIp }));
+  const detailHeading = useRef<HTMLSpanElement>(null);
+  const detailTrigger = useRef<HTMLButtonElement | null>(null);
   const query = useMemo<Query>(() => {
     const result: Query = { limit: 50 };
     for (const [key, raw] of Object.entries(applied)) {
@@ -85,6 +90,22 @@ export default function FlowsPage() {
   const [notice, setNotice] = useState('');
   const data = collection.data;
   const isAdmin = connection.role === 'admin';
+
+  useEffect(() => {
+    setFilters({ ...emptyFilters, client_ip: sourceIp });
+    setApplied({ ...emptyFilters, client_ip: sourceIp });
+    setSelected(null);
+  }, [sourceIp]);
+  useEffect(() => { if (selected) detailHeading.current?.focus(); }, [selected]);
+
+  function openDetails(flow: Flow, trigger: HTMLButtonElement) {
+    detailTrigger.current = trigger;
+    setSelected(flow);
+  }
+  function closeDetails() {
+    setSelected(null);
+    detailTrigger.current?.focus();
+  }
 
   function update(key: keyof Filters, value: string) {
     setFilters((current) => ({
@@ -146,6 +167,28 @@ export default function FlowsPage() {
             applyFilters();
           }}
         >
+          {sourceIp && <p className="text-xs text-slate-600">从设备或流量带入客户端 IP。这里查询当前记录，不按原 LAN 或历史时段筛选。</p>}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="客户端 IPv4">
+              <Input
+                value={filters.client_ip}
+                placeholder="例如 10.88.0.10"
+                onChange={(event) => update('client_ip', event.target.value)}
+              />
+            </Field>
+            <Field label="目的 IPv4">
+              <Input
+                value={filters.destination_ip}
+                placeholder="按完整 IPv4 查询"
+                onChange={(event) => update('destination_ip', event.target.value)}
+              />
+            </Field>
+          </div>
+          <details className="border-t border-slate-200 pt-1">
+            <summary className="cursor-pointer py-2 text-xs font-semibold text-[#126577]">
+              高级筛选{Object.entries(applied).filter(([key, value]) => value && !['client_ip', 'destination_ip'].includes(key)).length || '' }
+            </summary>
+            <div className="space-y-2 pb-2">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Field label="记录类型">
               <Select value={filters.kind} onChange={(event) => update('kind', event.target.value)}>
@@ -193,20 +236,6 @@ export default function FlowsPage() {
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="客户端 IPv4">
-              <Input
-                value={filters.client_ip}
-                placeholder="例如 10.88.0.10"
-                onChange={(event) => update('client_ip', event.target.value)}
-              />
-            </Field>
-            <Field label="目的 IPv4">
-              <Input
-                value={filters.destination_ip}
-                placeholder="按完整 IPv4 查询"
-                onChange={(event) => update('destination_ip', event.target.value)}
-              />
-            </Field>
             <Field label="目标策略">
               <Input
                 value={filters.target}
@@ -222,7 +251,6 @@ export default function FlowsPage() {
               />
             </Field>
           </div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="w-full sm:max-w-56">
               <Field label="指定配置版本">
                 <Input
@@ -236,11 +264,14 @@ export default function FlowsPage() {
                 />
               </Field>
             </div>
-            <div className="flex gap-2">
+            </div>
+          </details>
+          <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 onClick={() => {
+                  setParams({}, { replace: true });
                   setFilters({ ...emptyFilters });
                   setApplied({ ...emptyFilters });
                   setSelected(null);
@@ -253,7 +284,6 @@ export default function FlowsPage() {
                 <Search size={15} />
                 查询
               </Button>
-            </div>
           </div>
         </form>
       </Card>
@@ -314,6 +344,23 @@ export default function FlowsPage() {
         {collection.loading && !data ? (
           <p className="py-3 text-sm text-slate-500">正在采集连接与会话…</p>
         ) : (
+          <>
+          {!!data?.items.length && <ul aria-label="连接记录" className="divide-y divide-slate-200 lg:hidden">
+            {data.items.map((flow) => <li key={flow.id} className="py-3">
+              <button type="button" className="w-full space-y-2 text-left text-sm" onClick={(event) => openDetails(flow, event.currentTarget)}>
+                <span className="flex flex-wrap items-center gap-2">
+                  <Badge tone={stateTone(flow)}>{flow.kind === 'proxy_session' ? '代理会话' : '缓存观察'} · {flowStateLabel[flow.state]}</Badge>
+                  <span className="text-xs uppercase text-slate-600">{flow.protocol}</span>
+                </span>
+                <span className="block break-words font-mono text-xs">{endpoint(flow, 'client')} → {endpoint(flow, 'destination')}</span>
+                <span className="block break-words text-xs text-slate-700">{targetLabel(flow.target)} · 实际节点：{flow.node ?? '未知'}</span>
+                <span className="block text-xs font-semibold text-[#126577]">查看记录详情</span>
+              </button>
+              {isAdmin && canTerminate(flow) && <Button variant="ghost" size="sm" className="mt-1" disabled={busy}
+                onClick={() => setPending(flow)}>终止会话</Button>}
+            </li>)}
+          </ul>}
+          <div className={data?.items.length ? 'hidden lg:block' : ''}>
           <DataTable<Flow>
             rows={data?.items ?? []}
             rowKey={(flow) => flow.id}
@@ -410,7 +457,7 @@ export default function FlowsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => setSelected(flow)}
+                      onClick={(event) => openDetails(flow, event.currentTarget)}
                       aria-label={`查看 ${flow.id} 的详情`}
                     >
                       <Info size={14} />
@@ -435,17 +482,19 @@ export default function FlowsPage() {
               },
             ]}
           />
+          </div>
+          </>
         )}
       </Card>
       {selected && (
         <Card
-          title="记录详情"
+          title={<span ref={detailHeading} tabIndex={-1}>记录详情</span>}
           description="以下字段来自当前页的冻结快照。"
           action={
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setSelected(null)}
+              onClick={closeDetails}
               aria-label="关闭记录详情"
             >
               <X size={16} />
@@ -492,6 +541,10 @@ export default function FlowsPage() {
               />
             )}
           </dl>
+          <Link className="mt-3 inline-block py-2 text-xs font-semibold text-[#126577] underline"
+            to={{pathname:'/rules',search:new URLSearchParams({
+              client_ip:selected.client.ip, ip:selected.destination.ip, protocol:selected.protocol, dst_port:String(selected.destination.port),
+            }).toString()}}>普通规则预览（不含设备固定出口）</Link>
           {selected.rule && (
             <div className="mt-3 border-t border-slate-100 pt-4">
               <p className="mb-1.5 text-xs text-slate-500">

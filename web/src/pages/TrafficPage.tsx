@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Badge, Button, Card, ErrorState, Input, PageHeader, Select } from '../components';
 import { formatBytes } from '../api/format';
@@ -169,6 +169,8 @@ export default function TrafficPage() {
         {node && <Badge tone="info">节点：{node}</Badge>}
         {client && <Badge tone="info">客户端：{report?.clients.find((value) => value.client_id === client)?.ip ?? client.slice(0, 16)}</Badge>}
         <Button size="sm" variant="ghost" onClick={clear}>清除筛选</Button>
+        {ip && <Link className="py-2 text-xs font-semibold text-[#126577] underline"
+          to={{pathname:'/flows',search:new URLSearchParams({client_ip:ip}).toString()}}>查看该 IP 的当前连接</Link>}
       </div>}
     </Card>
     {data.error != null && <ErrorState error={data.error} onRetry={data.refresh} />}
