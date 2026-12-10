@@ -13,3 +13,9 @@
 先对现有聚合及键比较，截断后再填响应。保持相同计量口径、原有并列次序、总行数和截断标记。检查客户端与分节点排名及大整数测试。
 
 验证：`cargo test -p xgateway --lib traffic:: --locked`。test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 595 filtered out; finished in 1.64s
+
+## 3. SSE 回放：每条业务事件只编码一次
+
+首批、分页回放、实时追赶原来分别先序列化计预算，再序列化输出。统一逻辑，先完整检查整批上限，超限仍发送原重同步信号，不发送半批；照常保留事件类型与游标。
+
+验证：`cargo test -p xgateway --lib events --locked`。test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 627 filtered out; finished in 0.36s
