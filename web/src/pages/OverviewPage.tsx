@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  ChevronRight,
+  CircleHelp,
   ArrowDownLeft,
   ArrowUpRight,
   Clock3,
@@ -27,11 +30,28 @@ import {
   PageHeader,
 } from '../components';
 
+const quickLink = 'inline-flex min-h-8 shrink-0 items-center gap-1 text-xs font-semibold text-[#126577] hover:underline';
+const componentInfo: Record<string, { label: string; to: string; linkLabel?: string }> = {
+  host_state: { label: '宿主网络', to: '/host' },
+  ebpf: { label: 'eBPF 数据面', to: '/host', linkLabel: '宿主状态' },
+  termination_enforcement: { label: '连接终止保护', to: '/host', linkLabel: '宿主状态' },
+  proxy: { label: '代理服务', to: '/nodes', linkLabel: '代理节点' },
+  control: { label: '控制面', to: '/operations', linkLabel: '操作中心' },
+  statistics: { label: '流量采集', to: '/traffic', linkLabel: '流量统计' },
+  nodes: { label: '代理节点', to: '/nodes' },
+  dns: { label: 'DNS', to: '/dns' },
+  dhcp: { label: 'DHCP', to: '/dhcp' },
+  direct: { label: 'DIRECT 直连', to: '/nodes', linkLabel: '出口探测' },
+  config: { label: '配置', to: '/config' },
+  storage: { label: '本地存储', to: '/host', linkLabel: '宿主状态' },
+};
+
 export default function OverviewPage() {
   const { connection, events, operations } = useGateway();
   const system = useQuery<System>('/system', undefined, { eventFamilies: ['config', 'host'] });
   const health = useQuery<Health>('/system/health', undefined, {
     eventFamilies: ['config', 'host', 'node'],
+    retainRefreshError: true,
   });
   const stats = useQuery<Stats>('/stats', undefined, { eventFamilies: ['config'] });
   const groups = useCollection<Group>('/groups', { status: 'active', limit: 5 });
@@ -66,10 +86,30 @@ export default function OverviewPage() {
   } catch {
     /* malformed counters remain unknown */
   }
+  const components = Object.entries(health.data?.components ?? {}).sort(([, a], [, b]) =>
+    ({ failed: 0, degraded: 1, ok: 2 })[a.status] - ({ failed: 0, degraded: 1, ok: 2 })[b.status],
+  );
+  const issues = components.filter(([, component]) => component.status !== 'ok');
+  // A failed read must not present the previous healthy snapshot as current.
+  const state = health.error != null ? 'unknown' : health.data?.status ?? 'loading';
+  const summary = {
+    ok: { title: '网关运行正常', border: 'border-l-emerald-600', icon: ShieldCheck, color: 'text-emerald-700 bg-emerald-50' },
+    degraded: { title: issues.length ? `${issues.length} 个组件需要关注` : '部分组件需要关注', border: 'border-l-amber-500', icon: AlertTriangle, color: 'text-amber-800 bg-amber-50' },
+    failed: { title: '网关健康检查失败', border: 'border-l-rose-600', icon: AlertTriangle, color: 'text-rose-700 bg-rose-50' },
+    unknown: { title: '健康状态无法确认', border: 'border-l-slate-500', icon: CircleHelp, color: 'text-slate-700 bg-slate-100' },
+    loading: { title: '正在读取网关状态', border: 'border-l-slate-300', icon: Activity, color: 'text-slate-700 bg-slate-100' },
+  }[state];
+  const StateIcon = summary.icon;
+  const eventLabel = {
+    idle: '事件未连接', connecting: '事件连接中', live: '事件在线',
+    reconnecting: '事件重连中', stopped: '事件已停止',
+  }[connection.eventStatus];
+
   function refresh() {
     system.refresh();
     health.refresh();
     stats.refresh();
+    groups.refresh();
   }
   const cards = [
     {
@@ -80,14 +120,14 @@ export default function OverviewPage() {
       color: 'text-[#126577]',
     },
     {
-      label: '累计接收',
+      label: '代理累计下载',
       value: formatBytes(sample?.proxy.payload_to_client_total),
       hint: '代理有效载荷 · 发往客户端',
       icon: ArrowDownLeft,
       color: 'text-[#126577]',
     },
     {
-      label: '累计发送',
+      label: '代理累计上传',
       value: formatBytes(sample?.proxy.payload_from_client_total),
       hint: '代理有效载荷 · 来自客户端',
       icon: ArrowUpRight,
@@ -110,13 +150,13 @@ export default function OverviewPage() {
   return (
     <div className="space-y-3 animate-rise">
       <PageHeader
-        eyebrow="GATEWAY OVERVIEW"
+        eyebrow="运行监控"
         title="网关概览"
-        description="查看运行状态、代理流量与当前网络策略。"
+        description="先确认网关状态，再查看出口策略和流量。"
         actions={
           <Button
             variant="secondary"
-            disabled={system.loading || health.loading || stats.loading}
+            disabled={system.loading || health.loading || stats.loading || groups.loading}
             onClick={refresh}
           >
             <RefreshCw size={15} />
@@ -124,50 +164,71 @@ export default function OverviewPage() {
           </Button>
         }
       />
-      <div className="flex flex-wrap items-center justify-between gap-2 border border-[#cbd6de] border-l-[3px] border-l-[#16838d] bg-white px-3 py-2">
-        <div className="flex items-center gap-2">
-          <span
-            className={`flex size-7 items-center justify-center border ${health.data?.status === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-500'}`}
-          >
-            <ShieldCheck size={15} />
-          </span>
-          <div>
-            <p className="text-xs font-semibold text-[#20394c]">
-              {health.data?.status === 'ok'
-                ? '网关运行正常'
-                : health.data?.status === 'degraded'
-                  ? '部分组件需要关注'
-                  : health.data?.status === 'failed'
-                    ? '网关健康检查失败'
-                    : '正在读取网关状态'}
-            </p>
-            <p className="mt-0.5 font-mono text-[10px] text-slate-500">
-              {data
-                ? `xgateway ${data.version} · ${data.kernel ?? '内核版本未提供'}`
-                : '以 API 返回的运行状态为准'}
-            </p>
+      <section aria-labelledby="gateway-health" className={`border border-[#cbd6de] border-l-4 bg-white p-4 sm:px-5 ${summary.border}`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className={`flex size-10 shrink-0 items-center justify-center ${summary.color}`}>
+              <StateIcon size={20} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2 id="gateway-health" role="status" className="break-words text-lg font-semibold leading-snug text-[#172f43]">{summary.title}</h2>
+              <p className="mt-1 break-words text-xs text-slate-600">
+                {state === 'unknown' && health.data
+                  ? '以下组件信息来自上次成功读取。'
+                  : health.data ? `检查于 ${formatDate(health.data.meta.observed_at)}`
+                  : '等待网关返回健康检查结果'}
+              </p>
+            </div>
           </div>
+          <Badge tone={connection.eventStatus === 'live' ? 'success' : 'neutral'}>
+            <span className="size-1.5 bg-current" />{eventLabel}
+          </Badge>
         </div>
-        <Badge tone={connection.eventStatus === 'live' ? 'success' : 'warning'}>
-          <span className="size-1.5 bg-current" />
-          {connection.eventStatus === 'live' ? '事件连接正常' : '事件正在连接'}
-        </Badge>
-      </div>
+        {(state === 'failed' || state === 'degraded') && issues.length > 0 && (
+          <ul aria-label="需要关注的组件" className="mt-3 divide-y divide-slate-200 border-t border-slate-200">
+            {issues.slice(0, 3).map(([name, component]) => {
+              const info = componentInfo[name];
+              const affected = component.affected_targets?.map((target) => target.name).join('、');
+              return <li key={name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-2.5 pb-2 last:pb-0">
+                <div className="min-w-0 text-xs leading-5">
+                  <span className="font-semibold text-[#20394c]">{info?.label ?? name}</span>
+                  {(affected || component.message) && <span className="ml-2 break-words text-slate-600">{affected || component.message}</span>}
+                </div>
+                {info && <Link to={info.to} className={quickLink}>查看{info.linkLabel ?? info.label}<ChevronRight size={14} /></Link>}
+              </li>;
+            })}
+            {issues.length > 3 && <li className="pt-2"><span className="text-xs text-slate-600">其余异常见下方组件健康</span></li>}
+          </ul>
+        )}
+      </section>
+      <nav aria-label="常用排查" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {([
+          ['/traffic', '查流量', ArrowUpRight],
+          ['/dhcp', '查设备租约', Network],
+          ['/rules', '查路由规则', Layers3],
+          ['/flows', '查连接与会话', Activity],
+        ] as const).map(([to, label, ItemIcon]) => (
+          <Link key={to} to={to} className="flex min-h-11 min-w-0 items-center gap-2 border border-[#cbd6de] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#126577] hover:border-[#16838d] hover:bg-cyan-50 sm:text-sm">
+            <ItemIcon size={16} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 break-words">{label}</span><ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+          </Link>
+        ))}
+      </nav>
       {[system, health, stats]
         .filter((query) => query.error != null)
         .map((query, index) => (
           <ErrorState key={index} error={query.error} onRetry={query.refresh} />
         ))}
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
         {cards.map(({ label, value, hint, icon: Icon, color }) => (
           <Card key={label}>
             <div className="flex items-center justify-between">
-              <p className="text-[11px] font-semibold text-[#51697a]">{label}</p>
+              <p className="text-xs font-semibold text-[#51697a]">{label}</p>
               <span className={color}>
                 <Icon size={14} />
               </span>
             </div>
-            <p className="console-number mt-2 break-words text-2xl font-semibold leading-none text-[#172f43]">
+            <p className="console-number mt-2 break-words text-xl font-semibold leading-none sm:text-2xl text-[#172f43]">
               {value}
             </p>
             <p className="mt-2 border-t border-[#e3e9ed] pt-1.5 text-[10px] text-slate-500">{hint}</p>
@@ -182,7 +243,7 @@ export default function OverviewPage() {
               出口策略
             </span>
           }
-          description="当前策略组的实际选择。切换只影响新连接。"
+          description="显示可确定的出口或当前选择；切换只影响新连接。"
           action={
             <Link
               to="/groups"
@@ -211,7 +272,7 @@ export default function OverviewPage() {
                   label: '当前出口',
                   render: (group) => (
                     <span className="font-medium text-[#126577]">
-                      {group.selected ?? group.resolution.node ?? '—'}
+                      {group.resolution.target?.name ?? group.resolution.node ?? group.selected ?? (group.type === 'lb' ? '按连接分配' : '—')}
                     </span>
                   ),
                 },
@@ -298,15 +359,15 @@ export default function OverviewPage() {
               组件健康
             </span>
           }
-          description="状态来自 daemon 的最新检查。"
+          description={state === 'unknown' ? '上次成功读取的组件信息，不代表当前状态。' : '由网关报告，异常排在前面。'}
         >
           {health.data ? (
             <div className="grid gap-2 sm:grid-cols-2">
-              {Object.entries(health.data.components).map(([name, component]) => (
+              {components.map(([name, component]) => (
                 <div key={name} className="border border-[#dce4e9] bg-[#fbfcfd] p-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-slate-700">
-                      {name === 'nodes' ? 'SS 节点' : name === 'direct' ? 'DIRECT 直连' : name}
+                      {componentInfo[name]?.label ?? name}
                     </span>
                     <Badge
                       tone={

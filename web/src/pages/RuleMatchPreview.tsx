@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import type { Query } from '../api/types';
@@ -47,13 +48,17 @@ const inputLabels: Record<string, string> = {
 };
 
 export default function RuleMatchPreview() {
+  const [params] = useSearchParams();
+  return <Preview params={params} key={params.toString()} />;
+}
+function Preview({ params }: { params: URLSearchParams }) {
   const { client, connection } = useGateway();
   const [draft, setDraft] = useState({
     domain: '',
-    ip: '',
-    client_ip: '',
-    protocol: '',
-    dst_port: '',
+    ip: params.get('ip') ?? '',
+    client_ip: params.get('client_ip') ?? '',
+    protocol: params.get('protocol') ?? '',
+    dst_port: params.get('dst_port') ?? '',
     resolve: false,
   });
   const [result, setResult] = useState<RulePreview | null>(null);
@@ -113,7 +118,7 @@ export default function RuleMatchPreview() {
   }
 
   return (
-    <Card title="规则匹配预览" description="检查新流的规则判定；现有会话仍保留创建时的路由。">
+    <Card title="规则匹配预览" description="只预览普通规则，不含设备固定出口；现有会话保留创建时的路由。">
       <form onSubmit={(event) => void preview(event)} className="space-y-2">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="域名">

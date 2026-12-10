@@ -1,3 +1,4 @@
+import { Tabs } from '../components/Tabs';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Database, Globe2, ListFilter, RefreshCw, Trash2 } from 'lucide-react';
 import type { Query } from '../api/types';
@@ -64,6 +65,7 @@ export default function DnsPage() {
   }, [client]);
 
   function changeTab(value: Tab) {
+    if (value === tab) return;
     setTab(value);
     setFilters({ limit: Number(draft.limit) });
     setDraft((previous) => ({
@@ -117,7 +119,12 @@ export default function DnsPage() {
               <Button
                 variant="secondary"
                 disabled={mutation.busy}
-                onClick={() => setClearOpen(true)}
+                onClick={() => {
+                  setClearDomain('');
+                  setClearType('');
+                  setClearAll(false);
+                  setClearOpen(true);
+                }}
               >
                 <Trash2 className="size-4" />
                 清理缓存
@@ -127,24 +134,9 @@ export default function DnsPage() {
         }
       />
       <MutationStatus mutation={mutation} />
-      <div
-        className="console-tabs"
-        role="tablist"
-        aria-label="DNS 资源"
-      >
-        {tabs.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => changeTab(key)}
-            className="console-tab"
-          >
-            <Icon className="size-4" />
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="DNS 资源" items={tabs.map(({ key, label, icon: Icon }) =>
+        ({ key, label: <><Icon className="size-4" />{label}</> }))}
+        value={tab} onChange={changeTab}>
       {tab === 'upstreams' && (
         <details className="rounded-none border border-slate-200 bg-white p-3 text-sm text-slate-600">
           <summary className="cursor-pointer font-medium text-slate-800">
@@ -410,12 +402,14 @@ export default function DnsPage() {
       <p className="text-xs leading-5 text-slate-400">
         域名映射解释最近一次解析，不代表已有连接的固定路由。清理响应缓存后，下一次客户端查询会按当前策略重新解析。
       </p>
+      </Tabs>
       <ConfirmDialog
         open={clearOpen}
         title="清理 DNS 响应缓存"
         description="操作不会移除域名映射或断开现有连接。"
         danger
-        confirmLabel="确认清理"
+        confirmLabel={clearAll ? "确认清理全部缓存" : "确认清理"}
+        confirmDisabled={!clearAll && !clearDomain.trim()}
         busy={mutation.busy}
         onClose={() => {
           if (!mutation.busy) setClearOpen(false);
@@ -448,6 +442,10 @@ export default function DnsPage() {
               placeholder="留空清理所有记录类型"
             />
           </Field>
+          {clearAll && <p className="text-sm font-semibold text-rose-800">范围：所有域名、所有记录类型。</p>}
+          {!clearAll && clearDomain.trim() && <p className="break-words text-sm text-slate-700">
+            范围：{clearDomain.trim()} · {clearType.trim().toUpperCase() || '所有记录类型'}
+          </p>}
           {!clearAll && !clearDomain.trim() && (
             <p className="text-xs text-amber-700">请填写精确域名，或勾选清理全部域名。</p>
           )}

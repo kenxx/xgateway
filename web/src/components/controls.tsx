@@ -2,6 +2,7 @@ import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
 } from 'react';
 
@@ -9,6 +10,7 @@ type ControlSize = 'sm' | 'md';
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   size?: ControlSize;
+  ref?: Ref<HTMLButtonElement>;
 };
 
 export function Button({

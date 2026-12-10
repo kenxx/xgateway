@@ -12,6 +12,7 @@ import { ApiError, OperationFailure, errorMessage } from '../api/client';
 import { formatDate } from '../api/format';
 import type { Meta, Snapshot } from '../api/types';
 import { Button, IconButton } from './controls';
+import { TableScroll } from './TableScroll';
 
 export { Button, Checkbox, Field, IconButton, Input, Select } from './controls';
 
@@ -181,7 +182,7 @@ export function DataTable<T>({
 }) {
   if (!rows.length) return empty ?? <EmptyState title="暂无记录" />;
   return (
-    <div className="max-w-full overflow-x-auto">
+    <TableScroll>
       <table className="w-max min-w-full text-left text-xs">
         <thead className="bg-[#edf2f5]">
           <tr className="border-y border-[#cbd6de]">
@@ -223,7 +224,7 @@ export function DataTable<T>({
           })}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 export function Pagination({
@@ -339,11 +340,15 @@ export function ConfirmDialog({
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const heading = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      cancel.current?.focus({ preventScroll: true });
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
   return (
@@ -354,7 +359,7 @@ export function ConfirmDialog({
         event.preventDefault();
         if (!busy) onClose();
       }}
-      className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-lg border border-[#aebfcb] bg-white p-4 shadow-xl backdrop:bg-slate-950/50"
+      className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-h-[calc(100dvh_-_2rem)] max-w-lg overflow-y-auto border border-[#aebfcb] bg-white p-4 shadow-xl backdrop:bg-slate-950/50"
     >
       <div className="flex items-start justify-between gap-4">
         <h2 id={heading} className="text-lg font-semibold text-slate-900">
@@ -372,7 +377,7 @@ export function ConfirmDialog({
       {description && <p className="mt-2 text-xs leading-5 text-slate-500">{description}</p>}
       {children && <div className="mt-4">{children}</div>}
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="secondary" onClick={onClose} disabled={busy}>
+        <Button ref={cancel} variant="secondary" onClick={onClose} disabled={busy}>
           取消
         </Button>
         <Button

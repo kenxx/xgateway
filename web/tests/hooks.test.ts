@@ -1,7 +1,9 @@
+import { useCollection } from '../src/hooks/useQuery.ts';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { act, createElement, Fragment, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { Window } from 'happy-dom';
 import { GatewayProvider, useGateway } from '../src/hooks/useGateway.tsx';
 import { useServiceMutation } from '../src/hooks/useServiceMutation.ts';
@@ -72,7 +74,7 @@ async function mountGateway(t: TestContext, child: () => ReactNode) {
 
 test('traffic polling retains slow requests and displayed charts, while filter changes and unmount abort', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 10, 12) });
-  const app = await mountGateway(t, () => createElement(TrafficPage));
+  const app = await mountGateway(t, () => createElement(MemoryRouter, null, createElement(TrafficPage)));
   assert.equal(app.requests.length, 1);
   const first = app.requests[0];
   const firstEnd = Number(first.url.searchParams.get('to'));
@@ -241,4 +243,54 @@ test('changing connections cannot apply an old mutation callback or clear a new 
   });
   assert.equal(newCallback, 1);
   assert.equal(mutation.operation?.id, 'new');
+});
+
+test('traffic landing scope is sent to the API and clearing removes the scope', async (t) => {
+  const app = await mountGateway(t, () => createElement(MemoryRouter, {
+    initialEntries: ['/traffic?lan=office&ip=10.0.0.20'],
+  }, createElement(TrafficPage)));
+  const first = app.requests[0];
+  assert.equal(first.url.searchParams.get('lan'), 'office');
+  assert.equal(first.url.searchParams.get('ip'), '10.0.0.20');
+  assert.match(app.container.textContent ?? '', /IP：10\.0\.0\.20/);
+  const clear = [...app.container.querySelectorAll('button')].find((node) => node.textContent === '清除筛选');
+  assert.ok(clear);
+  await act(async () => clear.click());
+  assert.equal(first.signal.aborted, true);
+  assert.equal(app.requests.length, 2);
+  assert.equal(app.requests[1].url.searchParams.has('lan'), false);
+  assert.equal(app.requests[1].url.searchParams.has('ip'), false);
+});
+
+test('a failed collection refresh preserves the current page and can go back', async (t) => {
+  let list!: ReturnType<typeof useCollection<{ name: string }>>;
+  function Probe() { list = useCollection('/groups'); return null; }
+  const app = await mountGateway(t, () => createElement(Probe));
+  const firstPage = (id: string, item: string, next: string | null) => ({
+    meta: report().meta,
+    snapshot: { id, started_at: new Date().toISOString(), completed_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60000).toISOString(), complete: true,
+      consistency: 'database_snapshot', captured_count: 2, truncation_reason: null },
+    items: [{ name: item }], next_cursor: next, total: 2,
+  });
+  await act(async () => app.requests[0].response.resolve(Response.json(firstPage('a', 'first', 'next'))));
+  await act(async () => list.next());
+  assert.equal(app.requests[1].url.searchParams.get('cursor'), 'next');
+  await act(async () => app.requests[1].response.resolve(Response.json(firstPage('a', 'second', null))));
+  assert.equal(list.pageIndex, 1);
+  await act(async () => list.refresh());
+  assert.equal(list.pageIndex, 1);
+  assert.equal(list.data?.items[0].name, 'second');
+  await act(async () => app.requests[2].response.resolve(Response.json({ error: { code: 'gateway_error', message: 'unavailable' } }, { status: 502 })));
+  assert.equal(list.pageIndex, 1);
+  assert.equal(list.canPrevious, true);
+  assert.ok(list.error);
+  await act(async () => list.previous());
+  assert.equal(list.pageIndex, 0);
+  assert.equal(list.data?.items[0].name, 'first');
+  await act(async () => list.refresh());
+  await act(async () => app.requests[3].response.resolve(Response.json(firstPage('b', 'fresh', null))));
+  assert.equal(list.error, null);
+  assert.equal(list.canPrevious, false);
+  assert.equal(list.data?.items[0].name, 'fresh');
 });

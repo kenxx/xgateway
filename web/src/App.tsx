@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -21,26 +21,28 @@ import {
   ShieldCheck,
   Waypoints,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useGateway } from './hooks/useGateway';
 import { Badge, Button, Card, IconButton, PageHeader } from './components';
+import { PageBoundary } from './components/PageBoundary';
 import OverviewPage from './pages/OverviewPage';
 import ConnectPage from './pages/ConnectPage';
-import GroupsPage from './pages/GroupsPage';
-import NodesPage from './pages/NodesPage';
-import FlowsPage from './pages/FlowsPage';
-import TrafficPage from './pages/TrafficPage';
-import DnsPage from './pages/DnsPage';
-import DhcpPage from './pages/DhcpPage';
-import RulesPage from './pages/RulesPage';
-import ProvidersPage from './pages/ProvidersPage';
-import ConfigPage from './pages/ConfigPage';
-import HostPage from './pages/HostPage';
-import ActivityPage from './pages/ActivityPage';
-import OperationsPage from './pages/OperationsPage';
+const GroupsPage = lazy(() => import('./pages/GroupsPage'));
+const NodesPage = lazy(() => import('./pages/NodesPage'));
+const FlowsPage = lazy(() => import('./pages/FlowsPage'));
+const TrafficPage = lazy(() => import('./pages/TrafficPage'));
+const DnsPage = lazy(() => import('./pages/DnsPage'));
+const DhcpPage = lazy(() => import('./pages/DhcpPage'));
+const RulesPage = lazy(() => import('./pages/RulesPage'));
+const ProvidersPage = lazy(() => import('./pages/ProvidersPage'));
+const ConfigPage = lazy(() => import('./pages/ConfigPage'));
+const HostPage = lazy(() => import('./pages/HostPage'));
+const ActivityPage = lazy(() => import('./pages/ActivityPage'));
+const OperationsPage = lazy(() => import('./pages/OperationsPage'));
 
-const sections = [
+const sections: { label: string; items: { path: string; label: string; icon: LucideIcon; page: typeof OverviewPage | typeof GroupsPage }[] }[] = [
   {
     label: '工作空间',
     items: [{ path: '/', label: '网关概览', icon: LayoutDashboard, page: OverviewPage }],
@@ -111,21 +113,22 @@ function ConnectionPage() {
 export default function App() {
   const { connection, disconnect } = useGateway();
   const location = useLocation();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const mobile = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => { if (desktop.matches) mobile.current?.close(); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, []);
+  useLayoutEffect(() => {
+    mobile.current?.close();
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [location.pathname]);
   if (connection.status !== 'connected') return <ConnectPage />;
   const current = pages.find((page) => page.path === location.pathname);
-  return (
-    <div className="min-h-screen bg-[#eef2f5]">
-      {mobileOpen && (
-        <button
-          aria-label="关闭导航"
-          onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"
-        />
-      )}
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-52 flex-col border-r border-[#0c2639] bg-[#142b3d] text-[#b1c2ce] transition-transform lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
-      >
+  const closeMenu = () => mobile.current?.close();
+  const sidebar = (compact: boolean) => (
+    <>
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/15 px-3">
           <span className="flex size-7 items-center justify-center border border-[#397585] bg-[#1d4857] text-[#a8e3e6]">
             <Waypoints size={16} strokeWidth={1.8} />
@@ -134,13 +137,13 @@ export default function App() {
             <span className="block text-[13px] font-semibold tracking-tight text-white">xgateway</span>
             <span className="mt-1 block font-mono text-[9px] tracking-[0.14em] text-[#7ea1ae]">CONTROL PLANE</span>
           </div>
-          <IconButton
+          {compact && <IconButton
             aria-label="关闭导航"
-            className="ml-auto text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
-            onClick={() => setMobileOpen(false)}
+            className="ml-auto min-h-11 min-w-11 text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
+            onClick={closeMenu}
           >
             <X size={18} />
-          </IconButton>
+          </IconButton>}
         </div>
         <nav aria-label="主导航" className="scrollbar-thin flex-1 overflow-y-auto px-2 py-2">
           {sections.map((section) => (
@@ -153,9 +156,9 @@ export default function App() {
                   key={path}
                   to={path}
                   end={path === '/'}
-                  onClick={() => setMobileOpen(false)}
+                  onClick={closeMenu}
                   className={({ isActive }) =>
-                    `my-0.5 flex min-h-8 items-center gap-2 border-l-2 px-2 text-[11px] transition-colors ${isActive ? 'border-[#51cad2] bg-[#25485a] font-semibold text-white' : 'border-transparent text-[#a8bac7] hover:bg-white/5 hover:text-white'}`
+                    `my-0.5 flex min-h-11 items-center gap-2 border-l-2 px-2 text-sm lg:min-h-8 lg:text-xs transition-colors ${isActive ? 'border-[#51cad2] bg-[#25485a] font-semibold text-white' : 'border-transparent text-[#a8bac7] hover:bg-white/5 hover:text-white'}`
                   }
                 >
                   <Icon size={14} strokeWidth={1.8} />
@@ -168,7 +171,7 @@ export default function App() {
         <div className="shrink-0 border-t border-white/15 p-2">
           <NavLink
             to="/connection"
-            onClick={() => setMobileOpen(false)}
+            onClick={closeMenu}
             className="flex items-center gap-2 p-1.5 text-[11px] hover:bg-white/5"
           >
             <span className="flex size-7 items-center justify-center border border-white/15 bg-white/5 text-[#aed9df]">
@@ -192,14 +195,35 @@ export default function App() {
             </span>
           </div>
         </div>
+    </>
+  );
+  return (
+    <div className="min-h-screen bg-[#eef2f5]">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:bg-white focus:p-3 focus:text-sm focus:text-[#126577]"
+        onClick={(event) => { event.preventDefault(); document.getElementById('main-content')?.focus(); }}>
+        跳到主内容
+      </a>
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-52 flex-col border-r border-[#0c2639] bg-[#142b3d] text-[#b1c2ce] lg:flex">
+        {sidebar(false)}
       </aside>
+      <dialog
+        ref={mobile}
+        id="mobile-navigation"
+        aria-label="主导航"
+        onClick={(event) => { if (event.target === event.currentTarget) closeMenu(); }}
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(82vw,18rem)] max-w-none overflow-visible border-r border-[#0c2639] bg-[#142b3d] p-0 text-[#b1c2ce] backdrop:bg-slate-950/55 lg:hidden"
+      >
+        <div className="flex h-full flex-col">{sidebar(true)}</div>
+      </dialog>
       <div className="min-w-0 lg:ml-52">
         <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-2 border-b border-[#cbd6de] bg-white px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <IconButton
               aria-label="打开导航"
-              onClick={() => setMobileOpen(true)}
-              className="text-slate-500 hover:text-[#126577] lg:hidden"
+              aria-haspopup="dialog"
+              aria-controls="mobile-navigation"
+              onClick={() => mobile.current?.showModal()}
+              className="min-h-11 min-w-11 text-slate-600 hover:text-[#126577] lg:hidden"
             >
               <Menu size={21} />
             </IconButton>
@@ -233,7 +257,9 @@ export default function App() {
             </IconButton>
           </div>
         </header>
-        <main className="mx-auto max-w-[1920px] p-3 sm:p-4">
+        <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1920px] scroll-mt-16 p-3 sm:p-4">
+          <PageBoundary key={location.pathname}>
+            <Suspense fallback={<div role="status" className="border border-slate-200 bg-white p-4 text-sm text-slate-600">正在加载此页面…</div>}>
           <Routes>
             {pages.map(({ path, page: Page }) => (
               <Route key={path} path={path} element={<Page />} />
@@ -241,6 +267,8 @@ export default function App() {
             <Route path="/connection" element={<ConnectionPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+            </Suspense>
+          </PageBoundary>
           <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd6de] pt-2 font-mono text-[9px] text-[#718796]">
             <span className="flex items-center gap-1.5">
               <Radio size={12} />

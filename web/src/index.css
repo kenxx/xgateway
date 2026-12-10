@@ -21,6 +21,9 @@ body {
   margin: 0;
   min-width: 320px;
 }
+body:has(#mobile-navigation[open]) {
+  overflow: hidden;
+}
 button {
   cursor: pointer;
 }
