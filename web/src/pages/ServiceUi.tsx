@@ -1,3 +1,4 @@
+import { errorOperationId, operationHref } from '../api/operationLinks';
 import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, LoaderCircle } from 'lucide-react';
 import { formatCounter, formatDate, formatDuration } from '../api/format';
@@ -118,6 +119,7 @@ export function MutationStatus({ mutation, showSuccess = true }: { mutation: Ret
     'partial' in mutation.operation.result &&
     mutation.operation.result.partial === true;
   const failed = mutation.operation?.status === 'failed';
+  const knownId = mutation.operation?.id ?? errorOperationId(mutation.error);
   return (
     <>
       {mutation.error != null && <ErrorState error={mutation.error} />}
@@ -128,7 +130,8 @@ export function MutationStatus({ mutation, showSuccess = true }: { mutation: Ret
       )}
       {mutation.uncertain && (
         <p className="rounded-none border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-          暂未确认操作的最终结果。请查看任务记录；保持当前连接并重试相同请求时，会复用原幂等键以查询已有操作。
+          暂未确认操作的最终结果。保持当前连接并重试相同请求时，会复用原幂等键以查询已有操作。
+          <a className="ml-2 font-semibold underline" href={operationHref(knownId)}>查看操作状态</a>
         </p>
       )}
       {mutation.operation && (showSuccess || failed || partial) && (
@@ -147,7 +150,7 @@ export function MutationStatus({ mutation, showSuccess = true }: { mutation: Ret
               : partial
                 ? '操作已完成，部分项目未成功'
                 : '操作已完成'}{' '}
-            <span className="ml-auto break-all font-mono text-xs">{mutation.operation.id}</span>
+            <a className="ml-auto break-all font-mono text-xs underline" href={operationHref(mutation.operation.id)}>{mutation.operation.id}</a>
           </div>
           {mutation.operation.result !== null && (
             <details className="mt-3" open={failed || partial}>

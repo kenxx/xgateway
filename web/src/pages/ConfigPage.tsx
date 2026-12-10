@@ -15,7 +15,7 @@ import {
   MetaLine,
   PageHeader,
 } from '../components';
-import { Link } from 'react-router-dom';
+import { errorOperationId, operationHref } from '../api/operationLinks';
 import { names, record, reloadEffects, reloadOutcome } from './configOutcome';
 import { dateTime, DetailJson, objectValue, scalar, uncertainWrite } from './controlHelpers';
 
@@ -206,7 +206,7 @@ export default function ConfigPage() {
           {effects.recoveryRequired && <p className="mb-2 text-sm text-rose-800">不要重新提交。先核对运行状态与持久化配置。</p>}
           {effects.confirmed.length > 0 && <p className="mb-1 break-words text-sm">已确认：{effects.confirmed.join('；')}</p>}
           {effects.unknown.length > 0 && <p className="mb-1 break-words text-sm text-amber-900">未确认：{effects.unknown.join('；')}</p>}
-          <Link className="text-sm text-[#126577] underline" to="/operations">到操作中心核对任务</Link>
+          <a className="text-sm text-[#126577] underline" href={operationHref(errorOperationId(error))}>到操作中心核对任务</a>
         </Card>}
       {error != null && <ErrorState error={error} />}
       {validateUnavailable && admin && (
@@ -394,6 +394,7 @@ export default function ConfigPage() {
               {reloadUncertain ? (
                 <p className="mb-2 rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-800">
                   本次提交的最终结果尚未确认。可在操作中心查询已接受的任务，或手动重试同一次提交；重试使用相同幂等标识，已接受的请求会返回原操作。
+                  <a className="ml-2 font-semibold underline" href={operationHref(errorOperationId(error))}>查看操作状态</a>
                 </p>
               ) : (
                 (expired || conflict) && (
@@ -428,6 +429,7 @@ export default function ConfigPage() {
                 {outcome.invalidated.length > 0 && <p>失效的持久选择：{outcome.invalidated.join('、')}</p>}
                 {outcome.draining.length > 0 && <p>旧版本排空中的策略组：{outcome.draining.join('、')}</p>}
               </div>
+              <a className="mb-2 inline-block text-sm text-[#126577] underline" href={operationHref(reloadResult.id)}>查看持久操作</a>
               <DetailJson title="查看提交回执" value={reloadResult.result} />
             </Card>
           )}

@@ -1,3 +1,4 @@
+import { operationHref } from '../api/operationLinks';
 import { Tabs } from '../components/Tabs';
 import { useMemo, useState } from 'react';
 import { Activity, Radio, RefreshCw, Search } from 'lucide-react';
@@ -293,6 +294,8 @@ export default function ActivityPage() {
                     <DetailJson title="变更前" value={row.before} />
                     <DetailJson title="变更后" value={row.after} />
                   </div>
+                  {row.operation_id && <a className="inline-block text-sm text-[#126577] underline"
+                    href={operationHref(row.operation_id)}>查看对应操作</a>}
                   <DetailJson
                     title="目标、操作与错误详情"
                     value={{

@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { CircleCheck, Clock3, ListChecks, RefreshCw, Search } from 'lucide-react';
 import { useGateway } from '../hooks/useGateway';
@@ -26,7 +27,10 @@ export default function OperationsPage() {
   const { client, connection, operations, refreshOperation } = useGateway();
   const activeClient = useRef(client);
   activeClient.current = client;
-  const [lookup, setLookup] = useState('');
+  const [params] = useSearchParams();
+  const linkedId = params.get('id')?.trim().slice(0, 128) ?? '';
+  const detail = useRef<HTMLSpanElement>(null);
+  const [lookup, setLookup] = useState(linkedId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -38,11 +42,12 @@ export default function OperationsPage() {
   const failed = operations.filter((operation) => operation.status === 'failed').length;
 
   useEffect(() => {
-    setLookup('');
-    setSelectedId(null);
+    setLookup(linkedId);
+    setSelectedId(linkedId || null);
     setError(null);
     setBusyId(null);
-  }, [connection.endpoint, connection.actor, connection.status]);
+  }, [connection.endpoint, connection.actor, connection.status, linkedId]);
+  useEffect(() => { if (selected?.id) detail.current?.focus(); }, [selected?.id]);
 
   async function refresh(id: string) {
     if (!id || busyId) return;
@@ -122,6 +127,74 @@ export default function OperationsPage() {
         </form>
       </Card>
       {error != null && <ErrorState error={error} />}
+      {selected && (
+        <Card
+          title={<span ref={detail} tabIndex={-1}>操作详情</span>}
+          action={
+            <div className="flex items-center gap-3">
+              <OperationBadge status={selected.status} />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void refresh(selected.id)}
+                disabled={!!busyId}
+              >
+                <RefreshCw size={14} />
+                刷新状态
+              </Button>
+            </div>
+          }
+        >
+          <p className="mb-3 break-all font-mono text-xs text-slate-500">{selected.id}</p>
+          <dl className="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              ['操作类型', selected.type],
+              ['当前阶段', phaseLabels[selected.phase] ?? selected.phase],
+              ['操作身份', selected.actor],
+              ['创建时间', dateTime(selected.created_at)],
+              ['开始时间', dateTime(selected.started_at)],
+              ['结束时间', dateTime(selected.finished_at)],
+              ['基准版本', selected.base_generation ?? '—'],
+              ['目标版本', selected.target_generation ?? '—'],
+              ['请求 ID', selected.request_id],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-slate-400">{label}</dt>
+                <dd className="mt-1.5 break-all font-medium text-slate-800">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {selected.status === 'pending' || selected.status === 'running' ? (
+            <p className="mt-3 rounded-none bg-cyan-50 p-3 text-sm text-cyan-900">
+              服务端仍在处理此操作。客户端停止等待不会取消操作，可稍后刷新持久状态。
+            </p>
+          ) : null}
+          {selected.error && (
+            <div className="mt-3 rounded-none border border-rose-200 bg-rose-50 p-3">
+              <div className="mb-2 flex flex-wrap gap-2">
+                <Badge tone="danger">{selected.error.code}</Badge>
+                {selected.error.http_status && <Badge>HTTP {selected.error.http_status}</Badge>}
+              </div>
+              <p className="text-sm leading-6 text-rose-800">{selected.error.message}</p>
+              {selected.error.details != null && (
+                <div className="mt-3">
+                  <DetailJson title="查看错误细节" value={selected.error.details} />
+                </div>
+              )}
+            </div>
+          )}
+          <div className="mt-3">
+            <DetailJson
+              title={
+                selected.status === 'failed' && selected.result
+                  ? '查看已完成的部分结果'
+                  : '查看业务结果'
+              }
+              value={selected.result}
+            />
+          </div>
+        </Card>
+      )}
       <Card
         title="当前连接的操作"
         description="已接受的后台任务不会因浏览器停止等待而取消。此列表只包含本次连接发起或主动查询的操作。"
@@ -198,74 +271,6 @@ export default function OperationsPage() {
           }
         />
       </Card>
-      {selected && (
-        <Card
-          title="操作详情"
-          action={
-            <div className="flex items-center gap-3">
-              <OperationBadge status={selected.status} />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void refresh(selected.id)}
-                disabled={!!busyId}
-              >
-                <RefreshCw size={14} />
-                刷新状态
-              </Button>
-            </div>
-          }
-        >
-          <p className="mb-3 break-all font-mono text-xs text-slate-500">{selected.id}</p>
-          <dl className="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              ['操作类型', selected.type],
-              ['当前阶段', phaseLabels[selected.phase] ?? selected.phase],
-              ['操作身份', selected.actor],
-              ['创建时间', dateTime(selected.created_at)],
-              ['开始时间', dateTime(selected.started_at)],
-              ['结束时间', dateTime(selected.finished_at)],
-              ['基准版本', selected.base_generation ?? '—'],
-              ['目标版本', selected.target_generation ?? '—'],
-              ['请求 ID', selected.request_id],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-slate-400">{label}</dt>
-                <dd className="mt-1.5 break-all font-medium text-slate-800">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {selected.status === 'pending' || selected.status === 'running' ? (
-            <p className="mt-3 rounded-none bg-cyan-50 p-3 text-sm text-cyan-900">
-              服务端仍在处理此操作。客户端停止等待不会取消操作，可稍后刷新持久状态。
-            </p>
-          ) : null}
-          {selected.error && (
-            <div className="mt-3 rounded-none border border-rose-200 bg-rose-50 p-3">
-              <div className="mb-2 flex flex-wrap gap-2">
-                <Badge tone="danger">{selected.error.code}</Badge>
-                {selected.error.http_status && <Badge>HTTP {selected.error.http_status}</Badge>}
-              </div>
-              <p className="text-sm leading-6 text-rose-800">{selected.error.message}</p>
-              {selected.error.details != null && (
-                <div className="mt-3">
-                  <DetailJson title="查看错误细节" value={selected.error.details} />
-                </div>
-              )}
-            </div>
-          )}
-          <div className="mt-3">
-            <DetailJson
-              title={
-                selected.status === 'failed' && selected.result
-                  ? '查看已完成的部分结果'
-                  : '查看业务结果'
-              }
-              value={selected.result}
-            />
-          </div>
-        </Card>
-      )}
     </div>
   );
 }

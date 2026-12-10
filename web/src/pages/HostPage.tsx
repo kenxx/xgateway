@@ -1,3 +1,4 @@
+import { operationHref } from '../api/operationLinks';
 import { useEffect, useRef, useState } from 'react';
 import { ClipboardCheck, Cpu, Network, RefreshCw, Shield, Wrench } from 'lucide-react';
 import type { Host, Json, Operation } from '../api/types';
@@ -488,6 +489,7 @@ export default function HostPage() {
                     {applyResult.result.failed.length} 项。
                   </p>
                 )}
+                <a className="mb-2 inline-block text-sm text-[#126577] underline" href={operationHref(applyResult.id)}>查看持久操作</a>
                 <DetailJson title="查看已完成、失败与验证结果" value={applyResult.result} />
               </div>
             )}
