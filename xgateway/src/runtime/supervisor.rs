@@ -428,7 +428,8 @@ pub(super) async fn run_initialized(
                         let resource_blocked=error.downcast_ref::<ApiError>().is_some_and(|error| error.code=="resource_limit");
                         let wait=manager.record_failure(&automatic_providers, selector.snapshot.load().config.runtime.provider_retry_max, resource_blocked);
                         if let Ok(mut observations)=api.provider_observations.lock() { for name in &automatic_providers { let entry=observations.entry(name.clone()).or_insert_with(||json!({})); entry["status"]=json!("stale"); entry["last_error"]=json!(error.downcast_ref::<ApiError>().map(|e|e.message.as_str()).unwrap_or("provider update failed")); entry["next_update_at"]=json!((chrono::Utc::now()+chrono::Duration::from_std(wait).unwrap_or_default()).to_rfc3339()); } }
-                        tracing::error!(%error,retry_seconds=wait.as_secs(),"automatic update rejected");retry_at=Instant::now()+Duration::from_secs(5);
+                        tracing::error!(%error,retry_seconds=wait.as_secs(),"automatic update rejected");
+                        if automatic_providers.is_empty() { retry_at=Instant::now()+Duration::from_secs(5); }
                     }
                     automatic_providers.clear();
                 },
@@ -436,7 +437,7 @@ pub(super) async fn run_initialized(
                     if let Err(error)=api.runner.check() {break Err(error);}
                     let current=selector.snapshot.load_full();
                     if automatic.is_none() && Instant::now()>=retry_at {
-                        let providers=if reload_actor.is_none() {manager.due_names(&current.config.rule_providers)} else {BTreeSet::new()};
+                        let providers=if reload_actor.is_none() {manager.next_due(&current.config.rule_providers).into_iter().collect::<BTreeSet<_>>()} else {BTreeSet::new()};
                         if reload_actor.is_some() || !providers.is_empty() {
                             let actor=reload_actor.take().unwrap_or_else(||"scheduler:providers".into());
                             let api=api.clone();

@@ -31,3 +31,9 @@
 启动和配置发布共用同一个目录同步逻辑，空父目录统一为当前目录。注册失败不污染已监听集合，下一次同步仍能重试；已经不再使用的目录注销。用真实本地 watcher 检查失败后可重试。
 
 验证：`cargo test -p xgateway --lib config_watch --locked`。test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 638 filtered out; finished in 0.10s
+
+## 6. 规则集自动刷新：把故障和退避限制在一个规则集
+
+定时任务每次取最早到期的一个，发布仍走原有候选、提交和回执路径。失败只退避该项，其他到期项下一轮可继续。手动整批操作不变；代价是多个变化可能形成多个发布代次。补足同批一坏一好的调度回归。
+
+验证：`cargo test -p xgateway --lib providers --locked`。test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 636 filtered out; finished in 0.03s

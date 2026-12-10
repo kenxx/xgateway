@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use std::time::Duration;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -212,7 +212,7 @@ impl ProviderManager {
         }
         delay
     }
-    pub fn due_names(&self, specs: &BTreeMap<String, ProviderConfig>) -> BTreeSet<String> {
+    pub fn next_due(&self, specs: &BTreeMap<String, ProviderConfig>) -> Option<String> {
         let now = Instant::now();
         specs
             .iter()
@@ -227,8 +227,15 @@ impl ProviderManager {
                         .get(*name)
                         .is_none_or(|(_, next)| now >= *next)
             })
+            .min_by_key(|(name, spec)| {
+                (
+                    self.last
+                        .get(*name)
+                        .and_then(|last| last.checked_add(spec.interval)),
+                    *name,
+                )
+            })
             .map(|(name, _)| name.clone())
-            .collect()
     }
 }
 
@@ -340,6 +347,29 @@ mod tests {
         different.behavior = Some("ipcidr".into());
         assert!(parse_provider(&different, b"cache-sharing.example").is_err());
     }
+    #[test]
+    fn a_failed_automatic_provider_does_not_postpone_a_healthy_due_provider() {
+        let path = tempfile::tempdir().unwrap();
+        let mut manager = ProviderManager::new(path.path());
+        let specs = BTreeMap::from([
+            ("broken".into(), spec(None)),
+            ("healthy".into(), spec(None)),
+        ]);
+        let now = Instant::now();
+        manager
+            .last
+            .insert("broken".into(), now - Duration::from_secs(10));
+        manager
+            .last
+            .insert("healthy".into(), now - Duration::from_secs(5));
+        assert_eq!(manager.next_due(&specs).as_deref(), Some("broken"));
+        manager.record_failure(
+            &BTreeSet::from(["broken".into()]),
+            Duration::from_secs(60),
+            true,
+        );
+        assert_eq!(manager.next_due(&specs).as_deref(), Some("healthy"));
+    }
     #[tokio::test]
     async fn due_selection_and_retry_state_survive_other_provider_updates() {
         let temp = tempfile::tempdir().unwrap();
@@ -356,7 +386,7 @@ mod tests {
         manager
             .last
             .insert("b".into(), Instant::now() - Duration::from_secs(2));
-        assert_eq!(manager.due_names(&specs), BTreeSet::from(["b".into()]));
+        assert_eq!(manager.next_due(&specs).as_deref(), Some("b"));
         let maximum = Duration::from_secs(1800);
         assert_eq!(
             manager.record_failure(&BTreeSet::from(["b".into()]), maximum, true),
@@ -370,7 +400,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(manager.due_names(&specs).is_empty());
+        assert_eq!(manager.next_due(&specs), None);
         assert!(manager.failures.contains_key("b"));
         manager
             .publish_frozen(
@@ -488,7 +518,7 @@ mod tests {
         manager
             .last
             .insert("slow".into(), now - Duration::from_secs(86399));
-        assert_eq!(manager.due_names(&specs), BTreeSet::from(["fast".into()]));
+        assert_eq!(manager.next_due(&specs).as_deref(), Some("fast"));
         let slow_clock = manager.last["slow"];
         let slow_metadata = std::fs::metadata(manager.cache_path("slow").unwrap())
             .unwrap()
@@ -525,7 +555,7 @@ mod tests {
         manager
             .last
             .insert("slow".into(), now - Duration::from_secs(86401));
-        assert_eq!(manager.due_names(&specs), BTreeSet::from(["slow".into()]));
+        assert_eq!(manager.next_due(&specs).as_deref(), Some("slow"));
         assert!(manager.cache_path("../../escape").is_err());
     }
 }
