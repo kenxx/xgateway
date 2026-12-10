@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileCheck2, FileText, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { Candidate, Config, Json, Operation } from '../api/types';
-import { OperationUnavailable } from '../api/client';
+import { ApiError, OperationUnavailable } from '../api/client';
 import { useGateway } from '../hooks/useGateway';
 import { useQuery } from '../hooks/useQuery';
 import {
@@ -15,6 +15,8 @@ import {
   MetaLine,
   PageHeader,
 } from '../components';
+import { Link } from 'react-router-dom';
+import { names, record, reloadEffects, reloadOutcome } from './configOutcome';
 import { dateTime, DetailJson, objectValue, scalar, uncertainWrite } from './controlHelpers';
 
 function Changes({ value }: { value: Json | undefined }) {
@@ -57,6 +59,13 @@ export default function ConfigPage() {
   const [now, setNow] = useState(Date.now());
   const admin = connection.role === 'admin';
   const config = query.data;
+  const outcome = reloadResult ? reloadOutcome(reloadResult.result) : null;
+  const effects = error instanceof ApiError ? reloadEffects(error.details) : null;
+  const candidateOverrides = names(record(candidate?.diff.overrides).invalidated);
+  const changedProviders = Array.isArray(candidate?.diff.providers)
+    ? candidate.diff.providers.map(record).filter((item) => item.content_changed === true).map((item) => item.name)
+      .filter((name): name is string => typeof name === 'string')
+    : [];
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -192,6 +201,13 @@ export default function ConfigPage() {
         }
       />
       {query.error != null && <ErrorState error={query.error} onRetry={query.refresh} />}
+      {effects && (effects.recoveryRequired || effects.confirmed.length > 0 || effects.unknown.length > 0) &&
+        <Card title={effects.recoveryRequired ? '配置恢复待确认' : '发布失败：已确认的影响'}>
+          {effects.recoveryRequired && <p className="mb-2 text-sm text-rose-800">不要重新提交。先核对运行状态与持久化配置。</p>}
+          {effects.confirmed.length > 0 && <p className="mb-1 break-words text-sm">已确认：{effects.confirmed.join('；')}</p>}
+          {effects.unknown.length > 0 && <p className="mb-1 break-words text-sm text-amber-900">未确认：{effects.unknown.join('；')}</p>}
+          <Link className="text-sm text-[#126577] underline" to="/operations">到操作中心核对任务</Link>
+        </Card>}
       {error != null && <ErrorState error={error} />}
       {validateUnavailable && admin && (
         <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void validate(true)}>
@@ -343,6 +359,12 @@ export default function ConfigPage() {
                 <span>DNS 映射重新归类：{scalar(candidate.diff.dns_ip_reclassification)}</span>
                 <span>宿主结构变化：{scalar(objectValue(candidate.diff.host).changed)}</span>
               </div>
+              {(changedProviders.length > 0 || candidateOverrides.length > 0) && (
+                <div className="mb-3 space-y-1 break-words border-l-2 border-cyan-600 bg-cyan-50 p-3 text-sm">
+                  {changedProviders.length > 0 && <p>内容变化的规则集：{changedProviders.join('、')}</p>}
+                  {candidateOverrides.length > 0 && <p>可能失效的持久选择：{candidateOverrides.join('、')}</p>}
+                </div>
+              )}
               {candidate.diagnostics.length > 0 && (
                 <div className="mb-2 space-y-2">
                   {candidate.diagnostics.map((diagnostic, index) => (
@@ -361,7 +383,7 @@ export default function ConfigPage() {
               )}
               {candidate.restart_required && (
                 <div className="mb-2 rounded-none bg-amber-50 p-3 text-sm leading-6 text-amber-800">
-                  此候选包含不能热更新的字段，需在服务器安排服务重启。
+                  整个候选无法热更新，不会单独发布其余改动。请在服务器安排服务重启。
                   {candidate.restart_fields?.length ? (
                     <p className="mt-1 break-words font-mono text-xs">
                       {candidate.restart_fields.join('、')}
@@ -394,9 +416,19 @@ export default function ConfigPage() {
               </div>
             </Card>
           )}
-          {reloadResult && (
-            <Card title="配置提交完成" action={<Badge tone="success">已生效</Badge>}>
-              <DetailJson title="查看提交结果" value={reloadResult.result} />
+          {reloadResult && outcome && (
+            <Card title="配置提交结果" action={<Badge tone={outcome.kind === 'published' ? 'success' : 'neutral'}>
+              {outcome.kind === 'unchanged' ? '无变更' : outcome.kind === 'published' ? '已发布' : '版本变化未确认'}
+            </Badge>}>
+              <div role="status" className="mb-3 space-y-1 break-words text-sm">
+                {outcome.kind === 'unchanged' && <p>没有配置变化，仍是版本 {scalar(outcome.to)}。</p>}
+                {outcome.kind === 'published' && <p>提交回执：版本 {scalar(outcome.from)} → {scalar(outcome.to)}。</p>}
+                {outcome.kind === 'unknown' && <p>操作已完成，但回执未确认配置版本变化。请核对当前生效配置。</p>}
+                {outcome.preserved.length > 0 && <p>保留的持久选择：{outcome.preserved.join('、')}</p>}
+                {outcome.invalidated.length > 0 && <p>失效的持久选择：{outcome.invalidated.join('、')}</p>}
+                {outcome.draining.length > 0 && <p>旧版本排空中的策略组：{outcome.draining.join('、')}</p>}
+              </div>
+              <DetailJson title="查看提交回执" value={reloadResult.result} />
             </Card>
           )}
           <Card
