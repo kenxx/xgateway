@@ -43,3 +43,9 @@
 候选内容、规则代次归档、幂等签名共用定长 SHA-256 小写十六进制编码。一趟写入预分配字符串，保留已有字节格式，避免让新版本无法读取旧记录。
 
 验证：`cargo test -p xgateway --lib api:: --locked`。test result: ok. 144 passed; 0 failed; 0 ignored; 0 measured; 502 filtered out; finished in 0.63s
+
+## 8. 幂等请求：移除手写的递归 JSON 重建
+
+归一化交给 serde_json 的对象排序，数组次序不动；参数仍忽略 wait、按键值排序。加入先前格式的固定哈希样本，验证和已存签名完全兼容。
+
+验证：`cargo test -p xgateway --lib api:: --locked`。test result: ok. 144 passed; 0 failed; 0 ignored; 0 measured; 502 filtered out; finished in 1.63s

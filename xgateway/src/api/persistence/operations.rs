@@ -10,7 +10,6 @@ use super::{
 use anyhow::{Context, Result, bail};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 impl ControlStore {
     /// Persist an accepted operation and its idempotency binding atomically.
@@ -281,22 +280,10 @@ pub fn canonical_request_signature(
         .cloned()
         .collect::<Vec<_>>();
     query.sort();
-    let canonical = json!({"method":method.to_ascii_uppercase(),"path":path,"query":query,"body":canonical_json(body)});
+    let mut canonical =
+        json!({"method":method.to_ascii_uppercase(),"path":path,"query":query,"body":body});
+    canonical.sort_all_objects();
     crate::api::sha256_hex(
         &serde_json::to_vec(&canonical).expect("JSON value serialization cannot fail"),
     )
-}
-fn canonical_json(value: &Value) -> Value {
-    match value {
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), canonical_json(value)))
-                .collect::<BTreeMap<_, _>>()
-                .into_iter()
-                .collect(),
-        ),
-        Value::Array(array) => Value::Array(array.iter().map(canonical_json).collect()),
-        _ => value.clone(),
-    }
 }

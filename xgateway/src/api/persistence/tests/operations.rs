@@ -15,7 +15,14 @@ fn canonical_signature_ignores_wait_and_object_order() {
         &json!({"a":{"a":3,"b":2},"z":1}),
     );
     assert_eq!(a, b);
-    assert_eq!(a.len(), 64);
+    assert_ne!(
+        canonical_request_signature("POST", "/test", &[], &json!({"ordered":[1,2]})),
+        canonical_request_signature("POST", "/test", &[], &json!({"ordered":[2,1]}))
+    );
+    assert_eq!(
+        a,
+        "4e55a762666ffe0b9a4476a39267ad59194bfa1a89b0acf267cfbad5844e4c58"
+    );
     assert_ne!(
         a,
         canonical_request_signature("DELETE", "/api/v1/config/reload", &[], &Value::Null)
