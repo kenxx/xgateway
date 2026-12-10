@@ -286,6 +286,25 @@ fn history_complete(status: &Value, q: &TrafficQuery) -> bool {
         && (last_hour >= q.to || q.from.max(last_hour) > minute)
 }
 
+fn top_rows<T>(
+    rows: BTreeMap<String, T>,
+    limit: usize,
+    bytes: impl Fn(&T) -> u128,
+) -> Vec<(u128, String, T)> {
+    let mut rows: Vec<_> = rows
+        .into_iter()
+        .map(|(id, row)| (bytes(&row), id, row))
+        .collect();
+    let rank =
+        |a: &(u128, String, T), b: &(u128, String, T)| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1));
+    if rows.len() > limit {
+        rows.select_nth_unstable_by(limit, rank);
+        rows.truncate(limit);
+    }
+    rows.sort_unstable_by(rank);
+    rows
+}
+
 pub(super) fn read(
     connection: &Connection,
     q: &TrafficQuery,
@@ -301,41 +320,33 @@ pub(super) fn read(
         true,
         chrono::Utc::now().timestamp(),
     )?;
-    let mut clients = aggregated
-        .clients
-        .into_values()
-        .map(|client| {
-            let mut value = client.metadata;
-            value["counters"] = client.period.json();
-            value["lifetime"] = client.lifetime.json();
-            let bytes = if q.node.is_some() {
-                client.period.proxy_upload + client.period.proxy_download
-            } else {
-                client.period.upload + client.period.download
-            };
-            (bytes, value)
+    let client_count = aggregated.clients.len();
+    let node_count = aggregated.nodes.len();
+    let clients = top_rows(aggregated.clients, q.top, |client| {
+        if q.node.is_some() {
+            client.period.proxy_upload + client.period.proxy_download
+        } else {
+            client.period.upload + client.period.download
+        }
+    })
+    .into_iter()
+    .map(|(_, _, client)| {
+        let mut value = client.metadata;
+        value["counters"] = client.period.json();
+        value["lifetime"] = client.lifetime.json();
+        value
+    })
+    .collect::<Vec<_>>();
+    let nodes = top_rows(aggregated.nodes, q.top, |node| {
+        node.period.proxy_upload + node.period.proxy_download
+    })
+    .into_iter()
+    .map(|(_, name, node)| {
+        json!({
+            "name":name,"counters":node.period.json(),"lifetime":node.lifetime.json()
         })
-        .collect::<Vec<_>>();
-    clients.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1["client_id"].as_str().cmp(&b.1["client_id"].as_str()))
-    });
-    let mut nodes = aggregated
-        .nodes
-        .into_iter()
-        .map(|(name, node)| {
-            (
-                node.period.proxy_upload + node.period.proxy_download,
-                json!({"name":name,"counters":node.period.json(),"lifetime":node.lifetime.json()}),
-            )
-        })
-        .collect::<Vec<_>>();
-    nodes.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1["name"].as_str().cmp(&b.1["name"].as_str()))
-    });
-    let client_count = clients.len();
-    let node_count = nodes.len();
+    })
+    .collect::<Vec<_>>();
     // Empty buckets are explicit, so a graph cannot bridge a zero-traffic gap.
     let mut series = Vec::new();
     let mut bucket = q.from - q.from % q.interval;
@@ -364,8 +375,8 @@ pub(super) fn read(
         "measures":{"total":"lan_ipv4_l3","proxy":"client_payload","node":"client_payload"},
         "destinations":destinations,
         "status":status,"totals":aggregated.period.json(),"lifetime":aggregated.lifetime.json(),"series":series,
-        "clients":clients.into_iter().take(q.top).map(|(_,v)|v).collect::<Vec<_>>(),
-        "nodes":nodes.into_iter().take(q.top).map(|(_,v)|v).collect::<Vec<_>>(),
+        "clients":clients,
+        "nodes":nodes,
         "client_count":client_count,"node_count":node_count,"clients_truncated":client_count>q.top,"nodes_truncated":node_count>q.top}),
     )
 }

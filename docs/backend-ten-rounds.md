@@ -7,3 +7,9 @@
 同一批中检查点存在性 SQL 完全相同。复用事务内预编译语句；容量预检、溢出计数、回滚和提交边界不改。
 
 验证：`cargo test -p xgateway --lib traffic:: --locked`。test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 595 filtered out; finished in 1.17s
+
+## 2. 客户端及节点排行榜：只给 Top N 生成计数 JSON
+
+先对现有聚合及键比较，截断后再填响应。保持相同计量口径、原有并列次序、总行数和截断标记。检查客户端与分节点排名及大整数测试。
+
+验证：`cargo test -p xgateway --lib traffic:: --locked`。test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 595 filtered out; finished in 1.64s
