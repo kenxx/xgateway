@@ -70,3 +70,24 @@
 - 当前 DNS 标签再次点击会清掉正在使用的条件；已经激活的标签不重新初始化筛选。
 
 验收：27 项测试、合同、类型及构建通过；四尺寸全站通过。模拟第 2 页刷新失败仍显示第 2 页，上一页可返回旧快照，成功刷新再回到新第一页。
+
+## 第 10 轮：先加载值班首页，留下可重复的验收
+
+- 登录时一并下载所有业务界面的 JS；网络异常时切页也缺少恢复路径。按页面延迟加载，提供加载反馈；失败不吞掉整个控制台，保留导航和重新加载入口。
+- 浏览器巡检过去是临时脚本。将模拟网关、矩阵断言和失败门槛随分支保留。默认只允许本地预览地址，模拟写请求不得发送到任何真实网关。
+
+验收：27 项测试、OpenAPI 合同、TypeScript、生产构建均通过。四尺寸全部 15 页和重点交互通过，未见非预期的浏览器错误或警告；另做手机只读身份回归。三个设备宽度复核 57 张模拟网关截图。浏览器实际请求确认配置、宿主、流量代码不随首页下载。第 9 → 10 轮入口 JS gzip 从 144.98 kB 降至 109.06 kB（约 25%，构建体积，不是测速）。没有连接真实网关；不等同于 Safari 或 iOS 真机测试。
+
+### 复跑最终验收
+
+在 `web/` 下用 Node 24 和项目声明的 pnpm 执行 `pnpm test && pnpm build`，然后启动本地 `pnpm preview --port 5173`。浏览器巡检需要 Playwright 与 Chromium，可装在独立临时目录，不修改项目依赖：
+
+```sh
+qa=$(mktemp -d)
+npm install --prefix "$qa" playwright
+"$qa/node_modules/.bin/playwright" install chromium
+XG_PLAYWRIGHT_MODULE="$qa/node_modules/playwright/index.mjs" \
+  node --import tsx scripts/browser-audit.mjs
+```
+
+默认目标是 `http://127.0.0.1:5173/`。可用 `XG_SCREEN_DIR` 保存桌面、平板及手机截图，用 `XG_URL` 指定其他本地预览端口。模拟 API 读写都在浏览器拦截层处理，不需要真实网关或令牌。

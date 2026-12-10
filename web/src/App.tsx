@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -21,26 +21,28 @@ import {
   ShieldCheck,
   Waypoints,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useGateway } from './hooks/useGateway';
 import { Badge, Button, Card, IconButton, PageHeader } from './components';
+import { PageBoundary } from './components/PageBoundary';
 import OverviewPage from './pages/OverviewPage';
 import ConnectPage from './pages/ConnectPage';
-import GroupsPage from './pages/GroupsPage';
-import NodesPage from './pages/NodesPage';
-import FlowsPage from './pages/FlowsPage';
-import TrafficPage from './pages/TrafficPage';
-import DnsPage from './pages/DnsPage';
-import DhcpPage from './pages/DhcpPage';
-import RulesPage from './pages/RulesPage';
-import ProvidersPage from './pages/ProvidersPage';
-import ConfigPage from './pages/ConfigPage';
-import HostPage from './pages/HostPage';
-import ActivityPage from './pages/ActivityPage';
-import OperationsPage from './pages/OperationsPage';
+const GroupsPage = lazy(() => import('./pages/GroupsPage'));
+const NodesPage = lazy(() => import('./pages/NodesPage'));
+const FlowsPage = lazy(() => import('./pages/FlowsPage'));
+const TrafficPage = lazy(() => import('./pages/TrafficPage'));
+const DnsPage = lazy(() => import('./pages/DnsPage'));
+const DhcpPage = lazy(() => import('./pages/DhcpPage'));
+const RulesPage = lazy(() => import('./pages/RulesPage'));
+const ProvidersPage = lazy(() => import('./pages/ProvidersPage'));
+const ConfigPage = lazy(() => import('./pages/ConfigPage'));
+const HostPage = lazy(() => import('./pages/HostPage'));
+const ActivityPage = lazy(() => import('./pages/ActivityPage'));
+const OperationsPage = lazy(() => import('./pages/OperationsPage'));
 
-const sections = [
+const sections: { label: string; items: { path: string; label: string; icon: LucideIcon; page: typeof OverviewPage | typeof GroupsPage }[] }[] = [
   {
     label: '工作空间',
     items: [{ path: '/', label: '网关概览', icon: LayoutDashboard, page: OverviewPage }],
@@ -256,6 +258,8 @@ export default function App() {
           </div>
         </header>
         <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1920px] scroll-mt-16 p-3 sm:p-4">
+          <PageBoundary key={location.pathname}>
+            <Suspense fallback={<div role="status" className="border border-slate-200 bg-white p-4 text-sm text-slate-600">正在加载此页面…</div>}>
           <Routes>
             {pages.map(({ path, page: Page }) => (
               <Route key={path} path={path} element={<Page />} />
@@ -263,6 +267,8 @@ export default function App() {
             <Route path="/connection" element={<ConnectionPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+            </Suspense>
+          </PageBoundary>
           <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd6de] pt-2 font-mono text-[9px] text-[#718796]">
             <span className="flex items-center gap-1.5">
               <Radio size={12} />
