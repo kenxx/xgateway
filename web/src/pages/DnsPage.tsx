@@ -65,6 +65,7 @@ export default function DnsPage() {
   }, [client]);
 
   function changeTab(value: Tab) {
+    if (value === tab) return;
     setTab(value);
     setFilters({ limit: Number(draft.limit) });
     setDraft((previous) => ({

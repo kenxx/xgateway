@@ -1,3 +1,4 @@
+import { useCollection } from '../src/hooks/useQuery.ts';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { act, createElement, Fragment, type ReactNode } from 'react';
@@ -259,4 +260,37 @@ test('traffic landing scope is sent to the API and clearing removes the scope', 
   assert.equal(app.requests.length, 2);
   assert.equal(app.requests[1].url.searchParams.has('lan'), false);
   assert.equal(app.requests[1].url.searchParams.has('ip'), false);
+});
+
+test('a failed collection refresh preserves the current page and can go back', async (t) => {
+  let list!: ReturnType<typeof useCollection<{ name: string }>>;
+  function Probe() { list = useCollection('/groups'); return null; }
+  const app = await mountGateway(t, () => createElement(Probe));
+  const firstPage = (id: string, item: string, next: string | null) => ({
+    meta: report().meta,
+    snapshot: { id, started_at: new Date().toISOString(), completed_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60000).toISOString(), complete: true,
+      consistency: 'database_snapshot', captured_count: 2, truncation_reason: null },
+    items: [{ name: item }], next_cursor: next, total: 2,
+  });
+  await act(async () => app.requests[0].response.resolve(Response.json(firstPage('a', 'first', 'next'))));
+  await act(async () => list.next());
+  assert.equal(app.requests[1].url.searchParams.get('cursor'), 'next');
+  await act(async () => app.requests[1].response.resolve(Response.json(firstPage('a', 'second', null))));
+  assert.equal(list.pageIndex, 1);
+  await act(async () => list.refresh());
+  assert.equal(list.pageIndex, 1);
+  assert.equal(list.data?.items[0].name, 'second');
+  await act(async () => app.requests[2].response.resolve(Response.json({ error: { code: 'gateway_error', message: 'unavailable' } }, { status: 502 })));
+  assert.equal(list.pageIndex, 1);
+  assert.equal(list.canPrevious, true);
+  assert.ok(list.error);
+  await act(async () => list.previous());
+  assert.equal(list.pageIndex, 0);
+  assert.equal(list.data?.items[0].name, 'first');
+  await act(async () => list.refresh());
+  await act(async () => app.requests[3].response.resolve(Response.json(firstPage('b', 'fresh', null))));
+  assert.equal(list.error, null);
+  assert.equal(list.canPrevious, false);
+  assert.equal(list.data?.items[0].name, 'fresh');
 });

@@ -149,8 +149,7 @@ export function useCollection<T>(path: string, query?: Query, options: ReadOptio
   pageIndexRef.current = pageIndex;
   const refresh = useCallback(() => {
     if (request.current) { dirty.current = true; return; }
-    setPages([]);
-    setPageIndex(0);
+    // Keep the displayed page and its navigation until page one succeeds.
     loadRef.current();
   }, []);
   const familyKey = JSON.stringify(options.eventFamilies ?? null);

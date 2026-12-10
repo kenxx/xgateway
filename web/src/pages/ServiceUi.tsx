@@ -66,6 +66,9 @@ export function CollectionView<T>({
   return (
     <div aria-busy={state.loading}>
       {state.error != null && <ErrorState error={state.error} onRetry={state.refresh} />}
+      {state.error != null && state.data && !state.stale && !state.snapshotExpired && (
+        <p className="my-2 text-xs text-amber-900">读取失败，以下仍是上次成功读取的快照。</p>
+      )}
       {state.snapshotExpired && (
         <p className="mb-2 rounded-none bg-amber-50 px-3 py-3 text-sm text-amber-800">
           分页快照已过期，请刷新后继续查看。
@@ -81,9 +84,7 @@ export function CollectionView<T>({
           <LoaderCircle className="size-4 animate-spin" />
           正在读取网关数据
         </div>
-      ) : (
-        children
-      )}
+      ) : state.data || state.error == null ? children : null}
       {state.data && (
         <div className="mt-2 space-y-3">
           <MetaLine meta={state.data.meta} />
