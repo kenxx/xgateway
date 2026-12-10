@@ -15,6 +15,7 @@ export default function ConnectPage() {
   const { connection, connect } = useGateway();
   const [endpoint, setEndpoint] = useState(window.location.origin);
   const [token, setToken] = useState('');
+  const [showEndpoint, setShowEndpoint] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const busy = connection.status === 'connecting';
 
@@ -26,78 +27,38 @@ export default function ConnectPage() {
       setToken('');
     } catch (failure) {
       setToken('');
+      if (failure instanceof Error && 'code' in failure && ['invalid_endpoint', 'mixed_content', 'cross_origin_endpoint'].includes(String(failure.code))) setShowEndpoint(true);
       setError(failure);
     }
   }
 
   return (
-    <div className="grid min-h-screen bg-[#eef2f5] lg:grid-cols-[minmax(320px,0.8fr)_minmax(420px,1.2fr)]">
-      <section className="auth-grid flex min-h-64 flex-col border-b border-[#1c4554] bg-[#142b3d] p-5 text-white sm:p-8 lg:min-h-screen lg:border-b-0 lg:border-r lg:p-10">
-        <div className="flex items-center gap-3 border-b border-white/15 pb-4">
-          <span className="flex size-9 items-center justify-center border border-[#4d8d99] bg-[#1d4857] text-[#b4ebed]">
-            <Waypoints size={19} strokeWidth={1.8} />
-          </span>
-          <div>
-            <p className="text-base font-semibold leading-none tracking-tight">xgateway</p>
-            <p className="mt-1 font-mono text-[10px] tracking-[0.16em] text-[#8eb1bf]">CONTROL PLANE</p>
-          </div>
+    <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-[#eef2f5] lg:grid-rows-1 lg:grid-cols-[minmax(320px,0.8fr)_minmax(420px,1.2fr)]">
+      <header className="auth-grid flex items-center gap-3 border-b border-[#1c4554] bg-[#142b3d] px-4 py-3 text-white sm:px-8 lg:min-h-screen lg:flex-col lg:items-start lg:justify-center lg:border-b-0 lg:border-r lg:px-12">
+        <span className="flex size-9 shrink-0 items-center justify-center border border-[#4d8d99] bg-[#1d4857] text-[#b4ebed] lg:size-12">
+          <Waypoints size={21} strokeWidth={1.8} />
+        </span>
+        <div>
+          <p className="text-base font-semibold tracking-tight lg:text-3xl">xgateway</p>
+          <p className="text-xs text-[#b9d1dc] lg:mt-2">网关管理控制台</p>
         </div>
+        <p className="mt-4 hidden max-w-xs text-sm leading-6 text-[#b9d1dc] lg:block">检查连接、流量和出口策略，先查看，再决定是否改动配置。</p>
+      </header>
 
-        <div className="my-auto py-7 lg:py-12">
-          <p className="mb-4 font-mono text-[10px] font-semibold tracking-[0.2em] text-[#75d7dd]">
-            NETWORK OPERATIONS / 01
-          </p>
-          <h1 className="max-w-lg text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">
-            网关运行状态，
-            <br />
-            一目了然。
-          </h1>
-          <p className="mt-4 max-w-md text-xs leading-6 text-[#afc3ce]">
-            在同一工作台查看出口策略、连接、DNS、DHCP 与配置变更。
-          </p>
-          <div className="mt-7 grid max-w-md grid-cols-3 border border-white/20 text-[11px]">
-            {[
-              ['01', '运行监控'],
-              ['02', '策略控制'],
-              ['03', '变更审计'],
-            ].map(([number, label]) => (
-              <div key={number} className="border-r border-white/20 p-3 last:border-r-0">
-                <p className="font-mono text-[#75d7dd]">{number}</p>
-                <p className="mt-1 text-[#d2dfe5]">{label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-        <p className="border-t border-white/15 pt-3 font-mono text-[10px] tracking-wide text-[#8ea8b6]">
-          LINUX GATEWAY · IPv4 · SS2022
-        </p>
-      </section>
-
-      <main className="flex items-center justify-center p-4 sm:p-8">
+      <main className="flex items-start justify-center p-4 sm:p-8 lg:items-center">
         <div className="w-full max-w-md border border-[#cbd6de] bg-white">
           <div className="flex items-center justify-between border-b border-[#cbd6de] bg-[#f4f7f9] px-4 py-2.5">
             <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-[#527084]">
-              AUTHENTICATION
+              访问验证
             </span>
             <Cable size={15} className="text-[#126577]" />
           </div>
           <div className="p-4 sm:p-5">
-            <h2 className="text-lg font-semibold text-[#172f43]">连接网关</h2>
+            <h1 className="text-lg font-semibold text-[#172f43]">连接网关</h1>
             <p className="mt-1 text-xs leading-5 text-slate-500">
               使用管理员或只读 token 连接，权限由网关验证。
             </p>
             <form onSubmit={(event) => void submit(event)} className="mt-5 space-y-3">
-              <Field label="API 基础地址" hint="默认使用当前站点；独立部署时请代理 /api/v1。">
-                <Input
-                  value={endpoint}
-                  onChange={(event) => setEndpoint(event.target.value)}
-                  disabled={busy}
-                  required
-                  spellCheck={false}
-                  autoComplete="off"
-                  aria-label="API 基础地址"
-                />
-              </Field>
               <Field
                 label={
                   <span className="flex items-center gap-1.5">
@@ -118,6 +79,23 @@ export default function ConnectPage() {
                   aria-label="Bearer token"
                 />
               </Field>
+              <details open={showEndpoint} onToggle={(event) => setShowEndpoint(event.currentTarget.open)}>
+                <summary className="cursor-pointer break-all py-2 text-xs text-[#126577]">
+                  API 地址 · {endpoint === window.location.origin ? '当前站点' : endpoint || '当前站点'}
+                </summary>
+                <div className="mt-2">
+              <Field label="API 基础地址" hint="默认使用当前站点；独立部署时请代理 /api/v1。">
+                <Input
+                  value={endpoint}
+                  onChange={(event) => setEndpoint(event.target.value)}
+                  disabled={busy}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-label="API 基础地址"
+                />
+              </Field>
+                </div>
+              </details>
               {(error || connection.error) != null && (
                 <ErrorState error={error ?? connection.error} />
               )}

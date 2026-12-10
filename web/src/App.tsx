@@ -197,6 +197,10 @@ export default function App() {
   );
   return (
     <div className="min-h-screen bg-[#eef2f5]">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:bg-white focus:p-3 focus:text-sm focus:text-[#126577]"
+        onClick={(event) => { event.preventDefault(); document.getElementById('main-content')?.focus(); }}>
+        跳到主内容
+      </a>
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-52 flex-col border-r border-[#0c2639] bg-[#142b3d] text-[#b1c2ce] lg:flex">
         {sidebar(false)}
       </aside>
@@ -251,7 +255,7 @@ export default function App() {
             </IconButton>
           </div>
         </header>
-        <main className="mx-auto max-w-[1920px] p-3 sm:p-4">
+        <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1920px] scroll-mt-16 p-3 sm:p-4">
           <Routes>
             {pages.map(({ path, page: Page }) => (
               <Route key={path} path={path} element={<Page />} />
