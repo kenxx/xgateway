@@ -156,10 +156,11 @@ async fn old_incarnation_drop_and_delete_cannot_remove_new_tuple_owner() {
     drop(new);
     assert_eq!(control.deleted.load(Ordering::Acquire), 12);
 }
-#[tokio::test]
-async fn session_ids_are_instance_scoped_retained_briefly_and_never_reused() {
+#[test]
+fn session_ids_are_instance_scoped_retained_briefly_and_never_reused() {
     let control = TestFlows::new();
-    let registry = SessionRegistry::with_limits("inst_with_separator", 1, Duration::from_millis(1));
+    let retention = Duration::from_secs(30);
+    let registry = SessionRegistry::with_limits("inst_with_separator", 1, retention);
     let owner = register(&registry, SessionProtocol::Udp, control.clone(), 6);
     let old_id = owner.entry.id.clone();
     assert!(
@@ -178,7 +179,16 @@ async fn session_ids_are_instance_scoped_retained_briefly_and_never_reused() {
     );
     drop(owner);
     assert_eq!(registry.snapshot(true).len(), 1);
-    tokio::time::sleep(Duration::from_millis(3)).await;
+    {
+        let mut rows = registry.rows.lock().unwrap();
+        let closed = rows.closed_order.first().unwrap().0;
+        registry.prune_rows(&mut rows, closed + retention - Duration::from_millis(1));
+        assert!(
+            rows.entries.contains_key(&old_id),
+            "retained up to the expiry boundary"
+        );
+        registry.prune_rows(&mut rows, closed + retention);
+    }
     assert_eq!(
         registry.get(&old_id).unwrap_err(),
         SessionLookupError::NotFound

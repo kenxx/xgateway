@@ -63,8 +63,8 @@ impl App {
     }
 
     #[cfg(test)]
-    pub(super) fn event_poll_count(&self) -> usize {
-        self.event_updates.poll_count()
+    pub(super) fn event_receiver_count(&self) -> Option<usize> {
+        self.event_updates.receiver_count()
     }
 
     pub fn with_runner(mut self, runner: Arc<super::operation_runner::OperationRunner>) -> Self {

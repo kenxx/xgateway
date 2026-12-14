@@ -102,6 +102,16 @@ async fn destination_filters_rankings_and_hour_boundaries_match_pending_and_disk
         (vec![("ip", "10.0.0.2")], "450", 2),
         (vec![("lan", "other")], "0", 0),
         (vec![("destination_ip", "203.0.113.11")], "0", 0),
+        (
+            vec![
+                ("lan", "office"),
+                ("ip", "10.0.0.2"),
+                ("destination_ip", "203.0.113.10"),
+                ("domain", "two.test"),
+            ],
+            "150",
+            1,
+        ),
     ] {
         let before = store.traffic(query(&filter)).await.unwrap();
         assert_eq!(before["destinations"]["total_bytes"], expected);
@@ -117,10 +127,12 @@ async fn destination_filters_rankings_and_hour_boundaries_match_pending_and_disk
         "450"
     );
     for filter in [[("node", "proxy")], [("user_id", "future")]] {
-        assert_eq!(
-            store.traffic(query(&filter)).await.unwrap()["destinations"]["available"],
-            false
-        );
+        let unavailable = store.traffic(query(&filter)).await.unwrap();
+        let destinations = &unavailable["destinations"];
+        assert_eq!(destinations["available"], false);
+        assert_eq!(destinations["complete"], false);
+        assert_eq!(destinations["count"], 0);
+        assert_eq!(destinations["total_bytes"], "0");
     }
     let before = store.traffic(query(&[])).await.unwrap();
     store.flush_traffic().await.unwrap();
@@ -299,4 +311,66 @@ async fn destination_coverage_uses_the_query_range_and_survives_flush_and_reopen
         store.traffic(clean).await.unwrap()["destinations"]["complete"],
         false
     );
+}
+
+#[tokio::test]
+async fn destination_top_breaks_ties_consistently_without_losing_totals() {
+    let store = Store::open(":memory:").await.unwrap();
+    let mut batch = sample(AT, "tie", 12, 3, Some("z.test"));
+    for (source, domain, ip) in [
+        ("destination:2", "b.test", "10.0.0.3"),
+        ("destination:3", "a.test", "10.0.0.2"),
+    ] {
+        let mut reading = batch.destinations[0].clone();
+        reading.source = source.into();
+        reading.domain = Some(domain.into());
+        reading.ip = ip.into();
+        batch.destinations.push(reading);
+    }
+    batch.active_sources = None;
+    store.sample_traffic(batch).await.unwrap();
+    let q = query(&[("top", "1")]);
+    let pending = store.traffic(q.clone()).await.unwrap();
+    let destinations = &pending["destinations"];
+    assert_eq!(destinations["count"], 3);
+    assert_eq!(destinations["total_bytes"], "45");
+    assert_eq!(destinations["truncated"], true);
+    assert_eq!(destinations["items"].as_array().unwrap().len(), 1);
+    assert_eq!(destinations["items"][0]["domain"], "a.test");
+    store.flush_traffic().await.unwrap();
+    assert_eq!(
+        store.traffic(q).await.unwrap()["destinations"],
+        *destinations
+    );
+}
+
+#[tokio::test]
+async fn destination_hour_query_uses_minutes_only_at_partial_edges() {
+    let store = Store::open(":memory:").await.unwrap();
+    for (offset, upload) in [
+        (0, 90),
+        (60, 2),
+        (3600, 3),
+        (3660, 4),
+        (7200, 5),
+        (7260, 80),
+    ] {
+        // Independent counters give each stored interval an exact delta.
+        store
+            .record_traffic(sample(
+                AT + offset,
+                &format!("epoch-{offset}"),
+                upload,
+                0,
+                Some("edge.test"),
+            ))
+            .await
+            .unwrap();
+    }
+    let mut q = query(&[("interval", "3600"), ("domain", "edge.test")]);
+    q.from = AT + 60;
+    q.to = AT + 7260;
+    let report = store.traffic(q).await.unwrap();
+    assert_eq!(report["destinations"]["count"], 1);
+    assert_eq!(report["destinations"]["total_bytes"], "14");
 }

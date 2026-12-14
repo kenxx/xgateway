@@ -5,7 +5,6 @@ use crate::api::persistence::{ApiError, ControlStore};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub(super) const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
@@ -57,10 +56,7 @@ pub(super) fn archive_with_limits(
     if document.len() > MAX_GENERATION_BYTES {
         return Err(ApiError::new("resource_limit","rule generation archive entry exceeds budget",429).with_details(json!({"resource":"rule_archive","maximum_entry_bytes":MAX_GENERATION_BYTES.to_string()})).into());
     }
-    let digest: String = Sha256::digest(document.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = crate::api::sha256_hex(document.as_bytes());
     let existing = tx
         .query_row(
             "SELECT digest FROM rule_generation_archive WHERE generation=?1",

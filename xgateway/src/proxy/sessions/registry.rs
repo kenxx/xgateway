@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, watch};
 
@@ -203,7 +203,7 @@ impl SessionRegistry {
             && !entry.retained_closed.swap(true, Ordering::AcqRel)
         {
             rows.closed_order.insert((closed, entry.id.clone()));
-            self.prune_rows(&mut rows);
+            self.prune_rows(&mut rows, Instant::now());
         }
     }
 

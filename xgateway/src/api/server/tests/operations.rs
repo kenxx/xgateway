@@ -50,7 +50,8 @@ async fn write_wait_returns_terminal_json_and_failed_operation_still_http_200() 
 #[tokio::test]
 async fn wait_zero_returns_location_and_disconnect_does_not_cancel_job() {
     let fixture = fixture().await;
-    fixture.backend.delay_ms.store(80, Ordering::SeqCst);
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fixture.backend.execution_gate.lock().unwrap() = Some(gate.clone());
     let router = router(fixture.app, false);
     let response = router
         .clone()
@@ -67,13 +68,31 @@ async fn wait_zero_returns_location_and_disconnect_does_not_cancel_job() {
     let location = response.headers()["location"].to_str().unwrap().to_owned();
     assert_eq!(response.headers()["retry-after"], "1");
     drop(response);
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let (status, body) = json_response(
-        router,
-        request(Method::GET, &location, Some(READ), None, None),
-    )
-    .await;
+    let read = || {
+        json_response(
+            router.clone(),
+            request(Method::GET, &location, Some(READ), None, None),
+        )
+    };
+    let (status, pending) = read().await;
     assert_eq!(status, StatusCode::OK);
+    assert!(matches!(
+        pending["status"].as_str(),
+        Some("pending" | "running")
+    ));
+    gate.notify_one();
+    let body = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (status, body) = read().await;
+            assert_eq!(status, StatusCode::OK);
+            if !matches!(body["status"].as_str(), Some("pending" | "running")) {
+                return body;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("operation should reach a durable terminal state");
     assert_eq!(body["status"], "succeeded");
     assert_eq!(fixture.backend.executions.load(Ordering::SeqCst), 1);
 }

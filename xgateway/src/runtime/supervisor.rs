@@ -298,29 +298,24 @@ pub(super) async fn run_initialized(
     );
     // Every fallible supervisor preflight is complete before launching tasks or
     // attaching tc. Sockets drop automatically if one of these steps fails.
-    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
-    use notify::Watcher;
-    let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-        if result.as_ref().map_or(true, config_watch::should_reload) {
-            let _ = event_tx.send(result);
-        }
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(128);
+    let rescan = Arc::new(tokio::sync::Notify::new());
+    let watch_rescan = rescan.clone();
+    let mut watcher = notify::recommended_watcher(move |result| {
+        config_watch::enqueue(&event_tx, &watch_rescan, result);
     })?;
-    watcher.watch(
-        config_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-        notify::RecursiveMode::NonRecursive,
+    let mut watched_parents = BTreeSet::new();
+    config_watch::sync_parents(
+        &mut watcher,
+        &mut watched_parents,
+        std::iter::once(config_path).chain(
+            bootstrap
+                .inputs
+                .local
+                .iter()
+                .map(|input| input.path.as_path()),
+        ),
     )?;
-    let mut watched_parents =
-        BTreeSet::from([config_path.parent().unwrap_or(Path::new(".")).to_owned()]);
-    for input in &bootstrap.inputs.local {
-        if let Some(parent) = input.path.parent()
-            && watched_parents.insert(parent.to_owned())
-        {
-            watcher.watch(parent, notify::RecursiveMode::NonRecursive)?;
-        }
-    }
     let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -403,19 +398,19 @@ pub(super) async fn run_initialized(
                 _=term.recv()=>{break Ok(())},
                 _=hup.recv()=>{reload_actor=Some("signal:SIGHUP".into())},
                 result=tasks.join_next(),if !tasks.is_empty()=>{break Err(match result {Some(Ok(Err(error)))=>error,Some(Err(error))=>error.into(),_=>anyhow!("gateway service stopped unexpectedly")})},
+                _=rescan.notified()=>{reload_actor=Some("system:inotify".into());},
                 event=event_rx.recv()=>{
-                    if let Some(Ok(event))=event && (event.need_rescan() || event.paths.iter().any(|path|watched_input(path,config_path,&api))){reload_actor=Some("system:inotify".into());}
+                    if let Some(event)=event && event.paths.iter().any(|path|watched_input(path,config_path,&api)){reload_actor=Some("system:inotify".into());}
                 },
                 request=reload_rx.recv()=>{
                     if let Some(request)=request {
                         match apply_api_reload(request,&api,ReloadContext {selector:&selector,dns:&dns,bpf:&bpf,listeners:&mut listeners,manager,store:&store,dhcp:&dhcp_tx}).await {
                             Ok(true)=>{
                                 let next=selector.snapshot.load_full();
-                                if let Ok(inputs)=api.effective.lock() {
-                                    for input in &inputs.local {
-                                        if let Some(parent)=input.path.parent() && watched_parents.insert(parent.to_owned())
-                                            && let Err(error)=watcher.watch(parent,notify::RecursiveMode::NonRecursive) {tracing::warn!(%error,"cannot watch configuration dependency");}
-                                    }
+                                if let Ok(inputs)=api.effective.lock()
+                                    && let Err(error)=config_watch::sync_parents(&mut watcher,&mut watched_parents,
+                                        std::iter::once(config_path).chain(inputs.local.iter().map(|input|input.path.as_path()))) {
+                                    tracing::warn!(%error,"cannot synchronize configuration dependency watches");
                                 }
                                 let _=health_tx.send(true);
                                 stop_background(&mut health_task.task).await;
@@ -433,7 +428,8 @@ pub(super) async fn run_initialized(
                         let resource_blocked=error.downcast_ref::<ApiError>().is_some_and(|error| error.code=="resource_limit");
                         let wait=manager.record_failure(&automatic_providers, selector.snapshot.load().config.runtime.provider_retry_max, resource_blocked);
                         if let Ok(mut observations)=api.provider_observations.lock() { for name in &automatic_providers { let entry=observations.entry(name.clone()).or_insert_with(||json!({})); entry["status"]=json!("stale"); entry["last_error"]=json!(error.downcast_ref::<ApiError>().map(|e|e.message.as_str()).unwrap_or("provider update failed")); entry["next_update_at"]=json!((chrono::Utc::now()+chrono::Duration::from_std(wait).unwrap_or_default()).to_rfc3339()); } }
-                        tracing::error!(%error,retry_seconds=wait.as_secs(),"automatic update rejected");retry_at=Instant::now()+Duration::from_secs(5);
+                        tracing::error!(%error,retry_seconds=wait.as_secs(),"automatic update rejected");
+                        if automatic_providers.is_empty() { retry_at=Instant::now()+Duration::from_secs(5); }
                     }
                     automatic_providers.clear();
                 },
@@ -441,7 +437,7 @@ pub(super) async fn run_initialized(
                     if let Err(error)=api.runner.check() {break Err(error);}
                     let current=selector.snapshot.load_full();
                     if automatic.is_none() && Instant::now()>=retry_at {
-                        let providers=if reload_actor.is_none() {manager.due_names(&current.config.rule_providers)} else {BTreeSet::new()};
+                        let providers=if reload_actor.is_none() {manager.next_due(&current.config.rule_providers).into_iter().collect::<BTreeSet<_>>()} else {BTreeSet::new()};
                         if reload_actor.is_some() || !providers.is_empty() {
                             let actor=reload_actor.take().unwrap_or_else(||"scheduler:providers".into());
                             let api=api.clone();

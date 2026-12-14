@@ -26,7 +26,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -42,7 +42,7 @@ struct MockBackend {
     prepared: AtomicUsize,
     prepare_fail: AtomicBool,
     read_fail: AtomicBool,
-    delay_ms: AtomicU64,
+    execution_gate: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
     fail: AtomicBool,
 }
 impl MockBackend {
@@ -58,7 +58,7 @@ impl MockBackend {
             prepared: AtomicUsize::new(0),
             prepare_fail: AtomicBool::new(false),
             read_fail: AtomicBool::new(false),
-            delay_ms: AtomicU64::new(0),
+            execution_gate: Default::default(),
             fail: AtomicBool::new(false),
         }
     }
@@ -101,7 +101,8 @@ impl Backend for MockBackend {
     fn execute(&self, command: Command) -> BoxFuture<'_, ApiResult<Value>> {
         async move {
             self.executions.fetch_add(1,Ordering::SeqCst);
-            tokio::time::sleep(Duration::from_millis(self.delay_ms.load(Ordering::SeqCst))).await;
+            let gate = self.execution_gate.lock().unwrap().clone();
+            if let Some(gate) = gate { gate.notified().await; }
             if self.fail.load(Ordering::SeqCst){return Err(ApiError::new("dependency_unavailable","mock failure",503));}
             Ok(json!({"method":command.method,"path":command.path,"actor":command.identity.actor,"body":command.body}))
         }.boxed()

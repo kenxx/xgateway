@@ -2,7 +2,7 @@
 use super::super::{
     auth::Identity,
     map_error, now,
-    persistence::{ApiError, ControlMetadata, ControlStore, EventCursor},
+    persistence::{ApiError, ControlMetadata, ControlStore, EventCursor, OutboxEvent},
 };
 use super::{App, audit::ReplayLease, routing::Transport};
 use axum::response::{
@@ -31,8 +31,6 @@ enum PublicationUpdate {
 #[derive(Default)]
 pub(super) struct EventUpdates {
     sender: Mutex<Weak<watch::Sender<PublicationUpdate>>>,
-    #[cfg(test)]
-    polls: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl EventUpdates {
     fn subscribe(self: &Arc<Self>, control: ControlStore) -> watch::Receiver<PublicationUpdate> {
@@ -45,8 +43,6 @@ impl EventUpdates {
         let (sender, receiver) = watch::channel(PublicationUpdate::Pending);
         let sender = Arc::new(sender);
         *existing = Arc::downgrade(&sender);
-        #[cfg(test)]
-        let polls = self.polls.clone();
         let owner = self.clone();
         tokio::spawn(async move {
             loop {
@@ -61,8 +57,6 @@ impl EventUpdates {
                         Err(_) => PublicationUpdate::Unavailable,
                     },
                 };
-                #[cfg(test)]
-                polls.fetch_add(1, Ordering::Relaxed);
                 // Wake idle streams too so token revocation and shutdown are
                 // checked promptly, without an extra database query per stream.
                 sender.send_replace(update);
@@ -92,8 +86,12 @@ impl EventUpdates {
         true
     }
     #[cfg(test)]
-    pub(super) fn poll_count(&self) -> usize {
-        self.polls.load(Ordering::Relaxed)
+    pub(super) fn receiver_count(&self) -> Option<usize> {
+        self.sender
+            .lock()
+            .unwrap()
+            .upgrade()
+            .map(|sender| sender.receiver_count())
     }
 }
 
@@ -194,6 +192,24 @@ pub(super) async fn event_stream(
         )
         .into_response())
 }
+const EVENT_BATCH_BYTES: usize = 1024 * 1024;
+
+fn encode_batch(events: Vec<OutboxEvent>) -> Option<std::collections::VecDeque<Event>> {
+    let mut remaining = EVENT_BATCH_BYTES;
+    let mut encoded = std::collections::VecDeque::with_capacity(events.len());
+    for event in events {
+        let data = event.data.to_string();
+        remaining = remaining.checked_sub(data.len())?;
+        encoded.push_back(
+            Event::default()
+                .event(event.event_type)
+                .id(event.id.to_string())
+                .data(data),
+        );
+    }
+    Some(encoded)
+}
+
 fn event_generator(
     app: App,
     identity: Identity,
@@ -218,22 +234,9 @@ fn event_generator(
         overflow: bool,
         updates: watch::Receiver<PublicationUpdate>,
     }
-    let overflow = replay
-        .events
-        .iter()
-        .map(|event| event.data.to_string().len())
-        .sum::<usize>()
-        > 1024 * 1024;
-    let mut queue = std::collections::VecDeque::new();
-    for event in replay.events.iter().filter(|_| !overflow) {
-        queue.push_back(
-            Event::default()
-                .event(&event.event_type)
-                .id(event.id.to_string())
-                .json_data(&event.data)
-                .expect("serializable event"),
-        );
-    }
+    let encoded = encode_batch(replay.events);
+    let overflow = encoded.is_none();
+    let queue = encoded.unwrap_or_default();
     let state = Cursor {
         app: app.clone(),
         identity,
@@ -293,30 +296,13 @@ fn event_generator(
                     .await
                 {
                     Ok(page) => {
-                        if page
-                            .events
-                            .iter()
-                            .map(|event| event.data.to_string().len())
-                            .sum::<usize>()
-                            > 1024 * 1024
-                        {
-                            state.closed = true;
-                            return Some((
-                                Ok(Event::default().event("resync-required").data("{}")),
-                                state,
-                            ));
-                        }
+                        let Some(encoded) = encode_batch(page.events) else {
+                            state.overflow = true;
+                            continue;
+                        };
                         state.position = page.through;
                         state.ready = page.complete;
-                        for event in page.events {
-                            state.queue.push_back(
-                                Event::default()
-                                    .event(event.event_type)
-                                    .id(event.id.to_string())
-                                    .json_data(event.data)
-                                    .expect("event"),
-                            );
-                        }
+                        state.queue = encoded;
                     }
                     Err(_) => {
                         state.closed = true;
@@ -356,29 +342,14 @@ fn event_generator(
                     .await
                 {
                     Ok(page) => {
-                        let bytes = page
-                            .events
-                            .iter()
-                            .map(|e| e.data.to_string().len())
-                            .sum::<usize>();
-                        if !page.complete || bytes > 1024 * 1024 {
-                            state.closed = true;
-                            return Some((
-                                Ok(Event::default().event("resync-required").data("{}")),
-                                state,
-                            ));
-                        }
+                        let encoded = page.complete.then(|| encode_batch(page.events)).flatten();
+                        let Some(encoded) = encoded else {
+                            state.overflow = true;
+                            continue;
+                        };
                         if page.through > state.position {
                             state.position = page.through;
-                            for event in page.events {
-                                state.queue.push_back(
-                                    Event::default()
-                                        .event(event.event_type)
-                                        .id(event.id.to_string())
-                                        .json_data(event.data)
-                                        .expect("event"),
-                                );
-                            }
+                            state.queue = encoded;
                             state.queue.push_back(
                                 Event::default()
                                     .event("stream.checkpoint")
@@ -403,6 +374,25 @@ fn event_generator(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_batch_rejects_overflow_without_truncating() {
+        let event = |bytes| OutboxEvent {
+            id: EventCursor {
+                epoch: "epoch".into(),
+                sequence: 1,
+            },
+            event_type: "host.drift".into(),
+            data: json!("x".repeat(bytes)),
+        };
+        assert_eq!(
+            encode_batch(vec![event(EVENT_BATCH_BYTES - 2)])
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(encode_batch(vec![event(EVENT_BATCH_BYTES - 2), event(0)]).is_none());
+    }
 
     #[tokio::test]
     async fn a_completed_close_notification_cannot_retire_a_new_subscriber() {
