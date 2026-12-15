@@ -262,6 +262,8 @@ API、SIGHUP、文件监控、provider 定时更新统一使用准备/提交管�
 
 cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snapshot、位置与 instance。TTL 60 秒，不因翻页延长。变更过滤/排序返回 400；过期、进程重启或快照被回收返回 410。
 
+每个 API 身份跨列表共用 4 个分页快照；单页结果不占名额。相同列表的重新加载如果需要分页，也会占用新名额。读完末页不会提前释放快照，便于重试游标。配额满时返回 HTTP 429，`Retry-After` 为距离最早到期的整秒数（向上取整）。此时间是建议值，不保证届时一定有空位。服务日志记录请求 ID、接口路径和快照占用数，可与响应关联。
+
 初始配额：每 principal 最多 4 个快照，全局 64 MiB 快照预算；满时拒绝新快照 429，不偷偷无限扫表。审计分页可用固定高水位加 keyset，不复制 90 天的全部日志。配置列表不受动态 10,000 行上限截断；仍受全局预算约束。
 
 默认排序：配置列表按配置顺序；rules 按 index；flows 按 created_at、id，未知创建时间置后；DNS 按规范 key；DHCP 按 IP、kind；changes 按 id 升序。字段相同以稳定 ID 打破平局。domain 后缀筛选按 DNS 标签边界，example.com 不匹配 badexample.com。
@@ -351,7 +353,9 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 
 返回 status=ok / degraded / failed，以及 ebpf、dns、dhcp、proxy、storage、host_state、nodes、control 等组件的 status、message、checked_at。核心数据面或持久化服务不可用为 failed，HTTP 503；节点部分失效、漂移或统计归属不足为 degraded，HTTP 200。该接口仍需要认证。
 
-`nodes` 仅统计配置中的 SS 节点；内置直连出口单列为 `direct`，避免 DIRECT 探测失败被误认为 SS 节点失败。两者提供 `target_count`、`unavailable_count`、`warning_count` 和最多 16 个 `affected_targets`（名称、可用性、连续失败数、安全错误摘要）。一次探测失败不等于立即不可用，仍遵循连续失败阈值。
+`nodes` 仅统计配置中的 SS 节点；内置直连出口单列为 `direct`，避免 DIRECT 探测失败被误认为 SS 节点失败。两者提供 `target_count`、`unavailable_count`、`warning_count` 和最多 16 个 `affected_targets`（名称、可用性、连续失败数、安全错误摘要）。`unchecked_count` 统计本进程尚无探测结果的目标。进程启动后，尚未探测的目标先保留为可用；达到连续失败阈值（默认 3）才转为不可用。只有告警、没有不可用目标时，组件仍可为 `ok`，这不表示每个目标刚刚通过了探测。
+
+`host_state.policy_routing` 分别报告 `rule_present` 和 `route_present`：`false` 表示已检查但未找到匹配项，`null` 表示检查无法确认。漂移时先保存 `GET /system/host` 中的 `policy_routing.expected`、`actual` 和 `error`，同时记录 `GET /system/health`；如果先重启，原有漂移证据可能无法保留。
 
 `storage` 提供 `database_bytes`、`wal_bytes`、`disk_bytes`、`live_bytes`、`reusable_bytes`、`target_bytes`、`pressure_bytes`、`trim_to_bytes`、`incremental_vacuum` 和 `maintenance_required`。默认容量目标为 200 MiB，160 MiB 开始压力清理、向 128 MiB 回收。这是历史数据容量策略，不能解释成共享数据库的绝对文件大小上限：待完成事务、恢复状态、DHCP 数据和暂时被读取占用的 WAL 受到保护；无法清理时限制新管理操作和可选流量采集，并显式报告压力。
 

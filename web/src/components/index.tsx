@@ -122,6 +122,8 @@ export function EmptyState({
   );
 }
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const snapshotQuota = error instanceof ApiError && error.status === 429 &&
+    error.code === 'resource_limit' && error.message === 'principal snapshot quota exhausted';
   return (
     <div
       role="alert"
@@ -130,7 +132,9 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
       <div className="flex items-start gap-3">
         <AlertCircle className="mt-0.5 shrink-0" size={18} />
         <div className="min-w-0 flex-1">
-          <p className="break-words leading-6">{errorMessage(error)}</p>
+          <p className="break-words leading-6">
+            {snapshotQuota ? '分页查询暂时达到上限，请稍后重试。' : errorMessage(error)}
+          </p>
           {error instanceof ApiError && (
             <p className="mt-2 break-all font-mono text-[11px] opacity-75">
               {error.code}
