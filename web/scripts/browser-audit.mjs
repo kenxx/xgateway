@@ -159,7 +159,9 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
    await page.waitForTimeout(100);
    await check(route.slice(1)||'overview');
    const box = async (label) => {
-     const result = await page.getByLabel(label, { exact: true }).boundingBox();
+     const field = page.locator('label').filter({ has: page.getByText(label, { exact: true }) }).locator('input, select');
+     const control = page.getByLabel(label, { exact: true }).or(field);
+     const result = await control.boundingBox({ timeout: 4000 });
      assert.ok(result, `${device} ${route}: missing visible ${label}`);
      return result;
    };
