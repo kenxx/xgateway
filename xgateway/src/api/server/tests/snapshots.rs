@@ -45,6 +45,42 @@ async fn frozen_pages_hold_generation_and_bind_actor_path_query_and_signature() 
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn snapshot_quota_response_exposes_retry_and_request_id() {
+    let fixture = fixture().await;
+    let router = router(fixture.app, false);
+    let path = "/api/v1/flows?limit=1";
+    for _ in 0..4 {
+        let (status, _) = json_response(
+            router.clone(),
+            request(Method::GET, path, Some(READ), None, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let response = router
+        .oneshot(request(Method::GET, path, Some(READ), None, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&retry));
+    let id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"]["request_id"], id);
+    assert_eq!(body["error"]["details"]["snapshot_count"], 4);
+    assert_eq!(body["error"]["details"]["retry_after_seconds"], retry);
+}
+
 #[derive(Clone)]
 struct DhcpCapture {
     leases: Vec<Value>,

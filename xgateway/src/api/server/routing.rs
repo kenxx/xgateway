@@ -3,7 +3,7 @@ use super::super::{auth::Identity, candidates::opaque_id, persistence::ApiError}
 use super::{
     App, operations, read,
     request::{decode_path, query, visible},
-    response::fail,
+    response::{fail, snapshot_quota_retry_after},
     static_ui,
 };
 use crate::config::ApiRole;
@@ -53,9 +53,21 @@ async fn dispatch(State(transport): State<Transport>, request: Request) -> Respo
             &request_id,
         )
     } else {
+        let uri = request.uri().clone();
         match handle(&transport, request, &request_id).await {
             Ok(response) => response,
-            Err(error) => fail(error, &request_id),
+            Err(error) => {
+                if let Some(retry_after_seconds) = snapshot_quota_retry_after(&error) {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        endpoint = %uri.path(),
+                        snapshot_count = error.details["snapshot_count"].as_u64().unwrap_or_default(),
+                        retry_after_seconds,
+                        "principal snapshot quota exhausted"
+                    );
+                }
+                fail(error, &request_id)
+            }
         }
     };
     if let Ok(value) = HeaderValue::from_str(&request_id) {

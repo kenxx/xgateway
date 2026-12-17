@@ -153,7 +153,8 @@ impl GatewayApi {
             "components":{"ebpf":{"status":ebpf_status,"attached":attached,"checked_at":view.meta.observed_at,
                 "message":if actual.is_err(){json!("kernel attachment inspection failed")}else{Value::Null}},
                 "termination_enforcement":{"status":if protection_attached==Some(true){"ok"}else{"degraded"},"attached":protection_attached},"dns":{"status":"ok"},"dhcp":{"status":"ok"},"proxy":{"status":"ok"},"storage":storage,
-                "host_state":{"status":if host_bad{"degraded"}else{"ok"},"checked_at":host_state.checked_at},
+                "host_state":{"status":if host_bad{"degraded"}else{"ok"},"checked_at":host_state.checked_at,
+                    "policy_routing":policy_routing_health(&host_state.policy_routing)},
                 "control":{"status":if pending.is_empty()&&!overdue&&orphaned==0{"ok"}else{"degraded"},"orphaned_reservations":orphaned,"safe_close_delayed":overdue},"statistics":{"status":if statistics_degraded{"degraded"}else{"ok"},"lost_packets_total":lost_packets,"dns_decision_overflow_total":dns_overflow.to_string()},"nodes":nodes}});
             if let Some(direct) = direct {
                 view.health["components"]["direct"] = direct;
@@ -247,15 +248,28 @@ impl GatewayApi {
     }
 }
 
+fn policy_routing_health(routing: &Value) -> Value {
+    json!({
+        "in_sync": routing["in_sync"],
+        "rule_present": routing["rule_present"].as_bool(),
+        "route_present": routing["route_present"].as_bool(),
+        "error": routing["error"],
+    })
+}
+
 fn target_health_summary<'a>(
     targets: impl Iterator<Item = (&'a str, &'a crate::group::NodeHealth)>,
 ) -> Value {
     let mut count = 0;
     let mut unavailable_count = 0;
     let mut warning_count = 0;
+    let mut unchecked_count = 0;
     let mut affected = Vec::new();
     for (name, state) in targets {
         count += 1;
+        if state.last_checked_at.is_none() {
+            unchecked_count += 1;
+        }
         if !state.available {
             unavailable_count += 1;
         } else if state.consecutive_failures > 0 {
@@ -268,6 +282,7 @@ fn target_health_summary<'a>(
     }
     json!({"status":if unavailable_count > 0 {"degraded"} else {"ok"},
         "target_count":count,"unavailable_count":unavailable_count,"warning_count":warning_count,
+        "unchecked_count":unchecked_count,
         "affected_targets":affected,"affected_targets_truncated":unavailable_count + warning_count > affected.len()})
 }
 
@@ -328,10 +343,46 @@ mod health_summary_tests {
         assert_eq!(nodes["status"], "ok");
         assert_eq!(nodes["unavailable_count"], 0);
         assert_eq!(nodes["warning_count"], 1);
+        assert_eq!(nodes["unchecked_count"], 0);
         assert_eq!(nodes["affected_targets"][0]["name"], "proxy");
         assert_eq!(direct["status"], "degraded");
         assert_eq!(direct["affected_targets"][0]["name"], "DIRECT");
         assert_eq!(direct["affected_targets"][0]["error"], "probe timed out");
+    }
+
+    #[test]
+    fn fresh_node_is_reported_as_unchecked() {
+        let state = crate::group::NodeHealth {
+            available: true,
+            latency: None,
+            consecutive_failures: 0,
+            last_checked_at: None,
+            last_error: None,
+        };
+        let summary = target_health_summary(std::iter::once(("node", &state)));
+        assert_eq!(summary["status"], "ok");
+        assert_eq!(summary["unchecked_count"], 1);
+        assert_eq!(summary["unavailable_count"], 0);
+    }
+
+    #[test]
+    fn routing_health_distinguishes_missing_from_unknown() {
+        let summary = policy_routing_health(&json!({
+            "in_sync": false,
+            "rule_present": false,
+            "route_present": null,
+            "error": "route inspection failed",
+            "actual": {"rules": []},
+        }));
+        assert_eq!(
+            summary,
+            json!({
+                "in_sync": false,
+                "rule_present": false,
+                "route_present": null,
+                "error": "route inspection failed",
+            })
+        );
     }
 
     #[test]

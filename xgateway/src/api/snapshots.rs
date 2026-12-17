@@ -165,19 +165,27 @@ impl SnapshotCache {
                 ViewError::new(500, "internal", "initial page requires captured records")
             })?;
             let retained = captured.items.len() > limit;
-            if retained
-                && inner
-                    .snapshots
-                    .values()
-                    .filter(|snapshot| snapshot.actor == principal)
-                    .count()
-                    >= PER_PRINCIPAL
-            {
-                return Err(ViewError::new(
-                    429,
-                    "resource_limit",
-                    "principal snapshot quota exhausted",
-                ));
+            if retained {
+                let mut count = 0;
+                let mut earliest = None::<Instant>;
+                for snapshot in inner.snapshots.values().filter(|s| s.actor == principal) {
+                    count += 1;
+                    earliest =
+                        Some(earliest.map_or(snapshot.deadline, |old| old.min(snapshot.deadline)));
+                }
+                if let Some(deadline) = earliest.filter(|_| count >= PER_PRINCIPAL) {
+                    let remaining = deadline.saturating_duration_since(now);
+                    let retry_after_seconds =
+                        remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);
+                    let mut error =
+                        ViewError::new(429, "resource_limit", "principal snapshot quota exhausted");
+                    error.details = json!({
+                        "snapshot_count": count,
+                        "snapshot_limit": PER_PRINCIPAL,
+                        "retry_after_seconds": retry_after_seconds,
+                    });
+                    return Err(error);
+                }
             }
             let bytes = captured
                 .items
@@ -594,6 +602,33 @@ mod tests {
         assert!(result["total"].is_null());
         assert!(!result["next_cursor"].is_null());
         assert_eq!(result["snapshot"]["complete"], false);
+    }
+    #[test]
+    fn principal_quota_retry_after_rounds_up_to_first_expiry() {
+        let cache = SnapshotCache::new("inst_test");
+        let query = Query::new();
+        let start = Instant::now();
+        let capture_at = |time, endpoint| {
+            cache.page_at(
+                "a",
+                endpoint,
+                &query,
+                1,
+                None,
+                Some(capture()),
+                &meta(),
+                time,
+            )
+        };
+        capture_at(start, "/nodes").unwrap();
+        for _ in 1..PER_PRINCIPAL {
+            capture_at(start + Duration::from_secs(1), "/flows").unwrap();
+        }
+        let error = capture_at(start + TTL - Duration::from_millis(1200), "/flows").unwrap_err();
+        assert_eq!(error.status, 429);
+        assert_eq!(error.details["snapshot_count"], PER_PRINCIPAL);
+        assert_eq!(error.details["retry_after_seconds"], 2);
+        capture_at(start + TTL, "/flows").unwrap();
     }
     #[test]
     fn single_pages_do_not_consume_retained_snapshot_quota() {
