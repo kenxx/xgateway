@@ -138,17 +138,17 @@ export default function TrafficPage() {
             aria-pressed={range === index} variant={range === index ? 'primary' : 'secondary'}
             onClick={() => { if (range === index) data.refresh(); else setRange(index); }}>{value.label}</Button>)}
       </div>
-      <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => {
+      <form className="mt-2 grid gap-2" onSubmit={(event) => {
         event.preventDefault(); setClient(''); updateScope(lan, ipDraft.trim());
       }}>
-        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:max-w-xs">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-2">
           <Input aria-label="客户端 IP" placeholder="客户端 IPv4 地址" className="min-w-0" value={ipDraft}
             onChange={(event) => setIpDraft(event.target.value)} />
-          <Button type="submit" variant="secondary">筛选 IP</Button>
+          <Button type="submit" variant="secondary" className="justify-self-start">筛选 IP</Button>
         </div>
-        <details className="w-full sm:w-auto">
+        <details className="border-t border-slate-200 pt-1">
           <summary className="min-h-8 cursor-pointer py-2 text-xs font-semibold text-[#126577]">LAN 与节点筛选</summary>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             <Select aria-label="LAN" className="min-w-0" value={lan}
               onChange={(event) => { updateScope(event.target.value, ip); setClient(''); }}>
               <option value="">全部 LAN</option>
@@ -228,17 +228,19 @@ export default function TrafficPage() {
       </Card>
       <Card title={'访问目标用量 · ' + report.destinations.count}
         description="按客户端 IP、目标 IPv4 和采样时的 DNS 域名推测统计，上下行均为 LAN 侧 IPv4 字节。">
-        <form className="mb-3 flex flex-wrap items-center gap-2" onSubmit={(event) => {
+        <form className="mb-3 grid gap-2 sm:grid-cols-2" onSubmit={(event) => {
           event.preventDefault(); setDestinationIp(targetDraft.trim());
           setDomain(domainDraft.trim().replace(/\.$/, '').toLowerCase());
         }}>
-          <Input aria-label="目标 IP" placeholder="目标 IPv4 地址" className="min-w-0 sm:w-44"
+          <Input aria-label="目标 IP" placeholder="目标 IPv4 地址" className="min-w-0"
             value={targetDraft} onChange={(event) => setTargetDraft(event.target.value)} />
-          <Input aria-label="访问域名" placeholder="完整域名，如 example.com" className="min-w-0 sm:w-56"
+          <Input aria-label="访问域名" placeholder="完整域名，如 example.com" className="min-w-0"
             value={domainDraft} onChange={(event) => setDomainDraft(event.target.value)} />
-          <Button type="submit" variant="secondary">筛选访问目标</Button>
-          {(destinationIp || domain) && <Button variant="ghost" onClick={clearTargets}>清除目标筛选</Button>}
-          <span className="text-[10px] text-slate-500">仅筛选此明细；客户端与时间范围沿用上方条件。</span>
+          <div className="col-span-full flex flex-wrap gap-2">
+            <Button type="submit" variant="secondary">筛选访问目标</Button>
+            {(destinationIp || domain) && <Button variant="ghost" onClick={clearTargets}>清除目标筛选</Button>}
+          </div>
+          <span className="col-span-full text-xs text-slate-500">仅筛选此明细；客户端与时间范围沿用上方条件。</span>
         </form>
         {!report.destinations.available ? <p className="py-6 text-xs text-slate-500">目标 IP 明细覆盖直连与代理，无法按代理节点或用户拆分；请清除对应筛选后查看。</p> : <>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">

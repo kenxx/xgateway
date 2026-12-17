@@ -188,70 +188,65 @@ export default function FlowsPage() {
             <summary className="cursor-pointer py-2 text-xs font-semibold text-[#126577]">
               高级筛选{Object.entries(applied).filter(([key, value]) => value && !['client_ip', 'destination_ip'].includes(key)).length || '' }
             </summary>
-            <div className="space-y-2 pb-2">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="记录类型">
-              <Select value={filters.kind} onChange={(event) => update('kind', event.target.value)}>
-                <option value="">全部记录</option>
-                <option value="proxy_session">代理会话</option>
-                <option value="flow_observation">缓存观察</option>
-              </Select>
-            </Field>
-            <Field label="协议">
-              <Select
-                value={filters.protocol}
-                onChange={(event) => update('protocol', event.target.value)}
-              >
-                <option value="">全部协议</option>
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-              </Select>
-            </Field>
-            <Field label="状态">
-              <Select
-                value={filters.state}
-                onChange={(event) => update('state', event.target.value)}
-              >
-                <option value="">默认：未关闭记录</option>
-                {filters.kind !== 'flow_observation' && (
-                  <>
-                    <option value="connecting">正在连接</option>
-                    <option value="active">活跃</option>
-                    <option value="terminating">正在终止</option>
-                    <option value="closed">最近关闭（60 秒）</option>
-                  </>
-                )}
-                {filters.kind !== 'proxy_session' && <option value="observed">缓存观察</option>}
-              </Select>
-            </Field>
-            <Field label="配置归属">
-              <Select
-                value={filters.stale}
-                onChange={(event) => update('stale', event.target.value)}
-              >
-                <option value="">全部版本</option>
-                <option value="false">当前配置版本</option>
-                <option value="true">旧配置版本</option>
-              </Select>
-            </Field>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="目标策略">
-              <Input
-                value={filters.target}
-                placeholder="策略组名，或 DIRECT / REJECT"
-                onChange={(event) => update('target', event.target.value)}
-              />
-            </Field>
-            <Field label="实际节点">
-              <Input
-                value={filters.node}
-                placeholder="按完整节点名称查询"
-                onChange={(event) => update('node', event.target.value)}
-              />
-            </Field>
-          </div>
-            <div className="w-full sm:max-w-56">
+            <div className="grid gap-2 pb-2 sm:grid-cols-2 xl:grid-cols-4">
+              <Field label="记录类型">
+                <Select value={filters.kind} onChange={(event) => update('kind', event.target.value)}>
+                  <option value="">全部记录</option>
+                  <option value="proxy_session">代理会话</option>
+                  <option value="flow_observation">缓存观察</option>
+                </Select>
+              </Field>
+              <Field label="协议">
+                <Select
+                  value={filters.protocol}
+                  onChange={(event) => update('protocol', event.target.value)}
+                >
+                  <option value="">全部协议</option>
+                  <option value="tcp">TCP</option>
+                  <option value="udp">UDP</option>
+                </Select>
+              </Field>
+              <Field label="状态">
+                <Select
+                  value={filters.state}
+                  onChange={(event) => update('state', event.target.value)}
+                >
+                  <option value="">默认：未关闭记录</option>
+                  {filters.kind !== 'flow_observation' && (
+                    <>
+                      <option value="connecting">正在连接</option>
+                      <option value="active">活跃</option>
+                      <option value="terminating">正在终止</option>
+                      <option value="closed">最近关闭（60 秒）</option>
+                    </>
+                  )}
+                  {filters.kind !== 'proxy_session' && <option value="observed">缓存观察</option>}
+                </Select>
+              </Field>
+              <Field label="配置归属">
+                <Select
+                  value={filters.stale}
+                  onChange={(event) => update('stale', event.target.value)}
+                >
+                  <option value="">全部版本</option>
+                  <option value="false">当前配置版本</option>
+                  <option value="true">旧配置版本</option>
+                </Select>
+              </Field>
+              <Field label="目标策略">
+                <Input
+                  value={filters.target}
+                  placeholder="策略组名，或 DIRECT / REJECT"
+                  onChange={(event) => update('target', event.target.value)}
+                />
+              </Field>
+              <Field label="实际节点">
+                <Input
+                  value={filters.node}
+                  placeholder="按完整节点名称查询"
+                  onChange={(event) => update('node', event.target.value)}
+                />
+              </Field>
               <Field label="指定配置版本">
                 <Input
                   type="number"
@@ -263,7 +258,6 @@ export default function FlowsPage() {
                   onChange={(event) => update('config_generation', event.target.value)}
                 />
               </Field>
-            </div>
             </div>
           </details>
           <div className="flex justify-end gap-2">

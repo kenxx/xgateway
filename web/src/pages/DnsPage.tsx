@@ -176,7 +176,7 @@ export default function DnsPage() {
       >
         <form
           onSubmit={applyFilters}
-          className="mb-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5"
+          className="mb-3 grid items-end gap-2 sm:grid-cols-2 xl:grid-cols-5"
         >
           {tab !== 'upstreams' && (
             <Field label="域名后缀">

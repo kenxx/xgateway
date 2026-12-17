@@ -152,7 +152,7 @@ export default function DhcpPage() {
       <Card title="租约与保留地址" description={`本次快照共 ${counter(list.data?.total)} 条记录`}>
         <form
           onSubmit={applyFilters}
-          className="mb-3 grid grid-cols-2 items-end gap-2 sm:max-w-2xl"
+          className="mb-3 grid items-end gap-2 sm:grid-cols-2"
         >
           <Field label="LAN 网络">
             <Select value={draft.lan} onChange={(e) => setDraft({ ...draft, lan: e.target.value })}>
@@ -167,7 +167,7 @@ export default function DhcpPage() {
               onChange={(e) => setDraft({ ...draft, ip: e.target.value })}
             />
           </Field>
-          <div className="col-span-2 flex flex-wrap items-center gap-2">
+          <div className="col-span-full flex flex-wrap items-center gap-2">
             <Button type="submit" variant="secondary" disabled={list.loading}>
               <ListFilter className="size-4" />应用筛选
             </Button>
@@ -177,9 +177,9 @@ export default function DhcpPage() {
               }}>清除筛选</Button>
             ) : null}
           </div>
-          <details className="col-span-2 border-t border-slate-200 pt-1">
+          <details className="col-span-full border-t border-slate-200 pt-1">
             <summary className="min-h-8 cursor-pointer py-2 text-xs font-semibold text-[#126577]">更多筛选（MAC、类型、每页条数）</summary>
-            <div className="mb-2 grid gap-2 sm:grid-cols-3">
+            <div className="mb-2 grid gap-2 sm:grid-cols-2">
               <Field label="MAC 地址">
                 <Input
                   value={draft.mac}

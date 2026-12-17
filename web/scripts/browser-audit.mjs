@@ -158,6 +158,53 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
    await page.getByRole('heading',{name:title,exact:true,level:1}).waitFor({timeout:4000}).catch(()=>errors.push([device,route,'missing h1 '+title]));
    await page.waitForTimeout(100);
    await check(route.slice(1)||'overview');
+   const box = async (label) => {
+     const result = await page.getByLabel(label, { exact: true }).boundingBox();
+     assert.ok(result, `${device} ${route}: missing visible ${label}`);
+     return result;
+   };
+   const same = (a, b, key) => assert.ok(Math.abs(a[key] - b[key]) <= 1, `${device} ${route}: expected matching ${key}`);
+   if (route === '/flows') {
+     await page.getByText('高级筛选', { exact: true }).click();
+     const first = await box('记录类型');
+     const second = await box('协议');
+     const generation = await box('指定配置版本');
+     same(first, generation, 'width');
+     if (width >= 640) same(first, second, 'y');
+     else same(first, second, 'x');
+     await check('flows-expanded-filters');
+     await page.getByText('高级筛选', { exact: true }).click();
+   }
+   if (route === '/rules' && width >= 640) {
+     const first = await box('配置代次');
+     const second = await box('目标名称');
+     same(first, second, 'y');
+     same(first, second, 'height');
+   }
+   if (route === '/dhcp') {
+     await page.getByText('更多筛选（MAC、类型、每页条数）', { exact: true }).click();
+     const lan = await box('LAN 网络');
+     const mac = await box('MAC 地址');
+     const kind = await box('记录类型');
+     same(lan, mac, 'x');
+     same(lan, mac, 'width');
+     if (width >= 640) same(mac, kind, 'y');
+     else same(mac, kind, 'x');
+     await check('dhcp-expanded-filters');
+     await page.getByText('更多筛选（MAC、类型、每页条数）', { exact: true }).click();
+   }
+   if (route === '/traffic') {
+     const before = await box('客户端 IP');
+     await page.getByText('LAN 与节点筛选', { exact: true }).click();
+     const after = await box('客户端 IP');
+     const lan = await box('LAN');
+     same(before, after, 'x');
+     same(before, after, 'width');
+     same(after, lan, 'x');
+     if (width >= 640) same(after, lan, 'width');
+     await check('traffic-expanded-filters');
+     await page.getByText('LAN 与节点筛选', { exact: true }).click();
+   }
    if (route === '/config') assert.ok(scripts.some(path => path.includes('ConfigPage')), 'config page arrives on navigation');
 
    if(route==='/dns') for(const tab of ['响应缓存','DNS 上游','域名映射']){

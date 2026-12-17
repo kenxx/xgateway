@@ -65,9 +65,9 @@ export default function RulesPage() {
       >
         <form
           onSubmit={applyFilters}
-          className="mb-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-4"
+          className="mb-3 grid items-end gap-2 sm:grid-cols-2 xl:grid-cols-4"
         >
-          <Field label="配置代次" hint="留空查看当前；历史代次须仍在保留期内。">
+          <Field label="配置代次">
             <Input
               type="number"
               min="0"
@@ -75,6 +75,7 @@ export default function RulesPage() {
               step="1"
               value={draft.generation}
               placeholder="当前配置"
+              aria-describedby="rule-generation-hint"
               onChange={(e) => setDraft({ ...draft, generation: e.target.value })}
             />
           </Field>
@@ -99,6 +100,7 @@ export default function RulesPage() {
             <ListFilter className="size-4" />
             应用筛选
           </Button>
+          <p id="rule-generation-hint" className="control-hint col-span-full mt-0">留空查看当前；历史代次须仍在保留期内。</p>
         </form>
         <CollectionView state={list}>
           <DataTable<GatewayRule>
