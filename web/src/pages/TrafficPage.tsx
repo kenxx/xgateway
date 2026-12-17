@@ -165,9 +165,9 @@ export default function TrafficPage() {
         </details>
       </form>
       {(lan || ip || client || node) && <div className="mt-2 flex flex-wrap items-center gap-2" aria-label="已应用流量筛选">
-        {lan && <Badge tone="info">LAN：{lan}</Badge>}
+        {lan && <Badge tone="info" className="min-w-0 max-w-full"><span className="break-all">LAN：{lan}</span></Badge>}
         {ip && <Badge tone="info">IP：{ip}</Badge>}
-        {node && <Badge tone="info">节点：{node}</Badge>}
+        {node && <Badge tone="info" className="min-w-0 max-w-full"><span className="break-all">节点：{node}</span></Badge>}
         {client && <Badge tone="info">客户端：{report?.clients.find((value) => value.client_id === client)?.ip ?? client.slice(0, 16)}</Badge>}
         <Button size="sm" variant="ghost" onClick={clear}>清除筛选</Button>
         {ip && <Link className="py-2 text-xs font-semibold text-[#126577] underline"
@@ -226,7 +226,8 @@ export default function TrafficPage() {
         </table>{!report.clients.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无客户端流量。</p>}</TableScroll>
         {report.clients_truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.clients.length} 个客户端，请使用 LAN 或 IP 筛选；汇总包含全部匹配客户端。</p>}
       </Card>
-      <Card title={'访问目标用量 · ' + report.destinations.count}
+    </> : data.error == null && <Card><p role="status" className="flex items-center gap-2 py-8 text-xs text-slate-500"><ArrowUpRight size={16} />正在读取历史流量…</p></Card>}
+    <Card title={report ? '访问目标用量 · ' + report.destinations.count : '访问目标用量'}
         description="按客户端 IP、目标 IPv4 和采样时的 DNS 域名推测统计，上下行均为 LAN 侧 IPv4 字节。">
         <form className="mb-3 grid gap-2 sm:grid-cols-2" onSubmit={(event) => {
           event.preventDefault(); setDestinationIp(targetDraft.trim());
@@ -242,6 +243,7 @@ export default function TrafficPage() {
           </div>
           <span className="col-span-full text-xs text-slate-500">仅筛选此明细；客户端与时间范围沿用上方条件。</span>
         </form>
+        {report && <>
         {!report.destinations.available ? <p className="py-6 text-xs text-slate-500">目标 IP 明细覆盖直连与代理，无法按代理节点或用户拆分；请清除对应筛选后查看。</p> : <>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span>匹配用量：上传 {formatBytes(report.destinations.upload_bytes)} / 下载 {formatBytes(report.destinations.download_bytes)} / 总量 {formatBytes(report.destinations.total_bytes)}</span>
@@ -274,8 +276,9 @@ export default function TrafficPage() {
           {(report.destinations.unattributed_upload_bytes !== '0' || report.destinations.unattributed_download_bytes !== '0') &&
             '目标容量不足或 LAN 无法归属的累计流量：上传 ' + formatBytes(report.destinations.unattributed_upload_bytes) + ' / 下载 ' + formatBytes(report.destinations.unattributed_download_bytes) + '。'}
         </p>
+        </>}
       </Card>
-      <Card title={'代理节点用量 · ' + report.node_count} description="按实际选中的节点名称累计，DIRECT 成员不计入代理用量。">
+      {report && <Card title={'代理节点用量 · ' + report.node_count} description="按实际选中的节点名称累计，DIRECT 成员不计入代理用量。">
         <TableScroll label="代理节点用量"><table className="w-full">
           <thead className="bg-[#f1f4f6]"><tr>{['节点', '用量分布', '上传', '下载', '总量', '累计上传', '累计下载', '累计总量']
             .map((label) => <th scope="col" key={label} className={headerClass}>{label}</th>)}</tr></thead>
@@ -288,8 +291,7 @@ export default function TrafficPage() {
           </tr>)}</tbody>
         </table>{!report.nodes.length && <p className="py-8 text-center text-xs text-slate-500">当前筛选范围尚无代理节点流量。</p>}</TableScroll>
         {report.nodes_truncated && <p className="mt-2 text-xs text-amber-700">显示前 {report.nodes.length} 个节点，请使用节点筛选查看其余记录。</p>}
-      </Card>
-    </> : data.error == null && <Card><p className="flex items-center gap-2 py-8 text-xs text-slate-500"><ArrowUpRight size={16} />正在读取历史流量…</p></Card>}
+      </Card>}
   </div>;
 }
 

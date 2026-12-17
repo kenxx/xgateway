@@ -73,7 +73,8 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
  page.on('pageerror',e=>{console.error(device,current,e.message);errors.push([device,current,e.message]);});
  page.on('console', m => {
    const expectedFailure = /\/api\/v1\/(traffic|nodes)(\?|$)/.test(m.location().url) && m.text().includes('502 (Bad Gateway)');
-   if (['warning','error'].includes(m.type()) && !expectedFailure) errors.push([device,current,m.text()]);
+   const expectedTargetFailure = new URL(m.location().url || url).searchParams.get('domain') === 'notfound.example' && m.text().includes('503 (Service Unavailable)');
+   if (['warning','error'].includes(m.type()) && !expectedFailure && !expectedTargetFailure) errors.push([device,current,m.text()]);
  });
  await page.route('**/api/v1/**',async route=>{
   const req=route.request(), u=new URL(req.url()), name=u.pathname.slice('/api/v1'.length);
@@ -96,6 +97,8 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
   }
   if(req.method()!=='GET'){errors.push([device,current,'unexpected write '+name]);return route.abort();}
   if(name==='/events')return route.fulfill({contentType:'text/event-stream',body:'id: fixture:1\nevent: stream.ready\ndata: {}\n\n'});
+  if(name==='/traffic'&&u.searchParams.get('domain')==='notfound.example')
+   return route.fulfill({status:503,json:{error:{code:'fixture_unavailable',message:'模拟目标查询失败'}}});
   if(name==='/traffic'&&trafficError)return route.fulfill({status:502,json:{error:{code:'fixture_unavailable',message:'模拟读取失败'}}});
   if(name==='/traffic'&&u.searchParams.get('node')){
    const lp=v=>({...v,upload_bytes:'0',download_bytes:'0',total_bytes:'0'});
@@ -166,6 +169,12 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
      return result;
    };
    const same = (a, b, key) => assert.ok(Math.abs(a[key] - b[key]) <= 1, `${device} ${route}: expected matching ${key}`);
+   if (route === '/groups' && width >= 640) {
+     const name = await box('策略组名称');
+     const query = await page.getByRole('button', { name: '查询', exact: true }).boundingBox();
+     same(name, query, 'y');
+     same(name, query, 'height');
+   }
    if (route === '/flows') {
      await page.getByText('高级筛选', { exact: true }).click();
      const first = await box('记录类型');
@@ -205,6 +214,18 @@ for (const [device,width,height] of [['desktop',1440,950],['tablet',820,1180],['
      same(after, lan, 'x');
      if (width >= 640) same(after, lan, 'width');
      await check('traffic-expanded-filters');
+     const domain = page.getByLabel('访问域名', { exact: true });
+     await domain.fill('notfound.example');
+     await page.getByRole('button', { name: '筛选访问目标', exact: true }).click();
+     await page.getByText('模拟目标查询失败', { exact: true }).waitFor();
+     assert.equal(await domain.inputValue(), 'notfound.example');
+     if (directory && device !== 'narrow') {
+       await page.screenshot({path:join(directory, device+'-traffic-failed-target.png'),animations:'disabled'});
+     }
+     await page.getByRole('button', { name: '清除目标筛选', exact: true }).click();
+     assert.equal(await domain.inputValue(), '');
+     await page.getByText('模拟目标查询失败', { exact: true }).waitFor({state:'hidden'});
+     await page.getByRole('table').first().waitFor();
      await page.getByText('LAN 与节点筛选', { exact: true }).click();
    }
    if (route === '/config') assert.ok(scripts.some(path => path.includes('ConfigPage')), 'config page arrives on navigation');
