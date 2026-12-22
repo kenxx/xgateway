@@ -101,28 +101,31 @@ impl Config {
             {
                 bail!("LAN {} address must be a usable IPv4 host", lan.name);
             }
+            let Some(dhcp) = &lan.dhcp else {
+                continue;
+            };
             let usable = |ip: Ipv4Addr| {
                 subnet.contains(&ip)
                     && ip != subnet.network()
                     && ip != subnet.broadcast()
                     && ip != gateway
             };
-            if lan.dhcp.range[0] > lan.dhcp.range[1]
-                || !usable(lan.dhcp.range[0])
-                || !usable(lan.dhcp.range[1])
-                || (lan.dhcp.range[0] <= gateway && gateway <= lan.dhcp.range[1])
+            if dhcp.range[0] > dhcp.range[1]
+                || !usable(dhcp.range[0])
+                || !usable(dhcp.range[1])
+                || (dhcp.range[0] <= gateway && gateway <= dhcp.range[1])
             {
                 bail!(
                     "LAN {} DHCP range must be usable LAN addresses excluding the gateway",
                     lan.name
                 );
             }
-            if lan.dhcp.lease.as_secs() == 0 || lan.dhcp.lease.as_secs() > u32::MAX as u64 {
+            if dhcp.lease.as_secs() == 0 || dhcp.lease.as_secs() > u32::MAX as u64 {
                 bail!("LAN {} DHCP lease must be 1..u32::MAX seconds", lan.name);
             }
             let mut macs = BTreeSet::new();
             let mut ips = BTreeSet::new();
-            for reservation in &lan.dhcp.static_leases {
+            for reservation in &dhcp.static_leases {
                 let mac = reservation.mac.to_ascii_lowercase();
                 if mac.split(':').count() != 6
                     || !mac

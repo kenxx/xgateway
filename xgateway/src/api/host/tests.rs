@@ -246,14 +246,14 @@ fn multi_lan_config(path: std::path::PathBuf) -> Config {
         name: "office".into(),
         interface: "ens20".into(),
         address: "10.89.0.1/24".parse().unwrap(),
-        dhcp: DhcpConfig {
+        dhcp: Some(DhcpConfig {
             range: [
                 "10.89.0.100".parse().unwrap(),
                 "10.89.0.200".parse().unwrap(),
             ],
             lease: Duration::from_secs(3600),
             static_leases: vec![],
-        },
+        }),
     });
     config.validate().unwrap();
     config

@@ -92,8 +92,9 @@ pub fn redacted_config(config: &Config) -> Value {
         .map(|lan| {
             json!({
                 "name":lan.name,"interface":lan.interface,"address":lan.address.to_string(),
-                "dhcp":{"range":lan.dhcp.range,"lease_ms":duration_ms(lan.dhcp.lease),
-                    "static":lan.dhcp.static_leases}
+                "dhcp":lan.dhcp.as_ref().map(|dhcp| json!({
+                    "range":dhcp.range,"lease_ms":duration_ms(dhcp.lease),"static":dhcp.static_leases
+                }))
             })
         })
         .collect::<Vec<_>>();

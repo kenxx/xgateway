@@ -192,7 +192,7 @@ fn legacy_lan_and_dhcp_normalize_to_default_without_losing_settings() {
     assert_eq!(lan.interface, "ens19");
     assert_eq!(lan.address.to_string(), "10.88.0.1/24");
     assert_eq!(
-        lan.dhcp.range,
+        lan.dhcp.as_ref().unwrap().range,
         [
             "10.88.0.100".parse::<std::net::Ipv4Addr>().unwrap(),
             "10.88.0.250".parse().unwrap()
@@ -218,11 +218,11 @@ fn multi_lan_yaml_preserves_independent_services_and_stable_named_topology() {
     assert_eq!(config.lans.len(), 2);
     assert_eq!(config.lan_interfaces(), ["lan0", "lan1"]);
     assert_eq!(
-        config.lan("default").unwrap().dhcp.lease,
+        config.lan("default").unwrap().dhcp.as_ref().unwrap().lease,
         Duration::from_secs(12 * 3600)
     );
     assert_eq!(
-        config.lan("office").unwrap().dhcp.lease,
+        config.lan("office").unwrap().dhcp.as_ref().unwrap().lease,
         Duration::from_secs(3600)
     );
     assert_eq!(
@@ -230,12 +230,12 @@ fn multi_lan_yaml_preserves_independent_services_and_stable_named_topology() {
         "10.89.0.1/24"
     );
     assert_eq!(
-        config.lans[0].dhcp.static_leases[0].mac,
-        config.lans[1].dhcp.static_leases[0].mac
+        config.lans[0].dhcp.as_ref().unwrap().static_leases[0].mac,
+        config.lans[1].dhcp.as_ref().unwrap().static_leases[0].mac
     );
     assert_ne!(
-        config.lans[0].dhcp.static_leases[0].ip,
-        config.lans[1].dhcp.static_leases[0].ip
+        config.lans[0].dhcp.as_ref().unwrap().static_leases[0].ip,
+        config.lans[1].dhcp.as_ref().unwrap().static_leases[0].ip
     );
     assert!(config.lan("missing").is_none());
     let view = config.redacted_json();
@@ -255,7 +255,6 @@ fn multi_lan_yaml_preserves_independent_services_and_stable_named_topology() {
 fn lan_schema_rejects_mixed_missing_empty_and_unknown_inputs() {
     for networks in [
         "lans: []".to_owned(),
-        "lan: {interface: lan0, address: 10.88.0.1/24}".to_owned(),
         "dhcp: {range: [10.88.0.100, 10.88.0.200], lease: 1h}".to_owned(),
         format!("{MULTI_LAN_NETWORKS}\nlan: {{interface: lan2, address: 10.90.0.1/24}}"),
         format!("{MULTI_LAN_NETWORKS}\ndhcp: {{range: [10.90.0.100, 10.90.0.200], lease: 1h}}"),
@@ -346,11 +345,11 @@ fn lan_count_limit_and_management_listener_cover_the_complete_topology() {
             lan.name = format!("lan-{index}");
             lan.interface = format!("lan{index}");
             lan.address = format!("10.{index}.0.1/24").parse().unwrap();
-            lan.dhcp.range = [
+            lan.dhcp.as_mut().unwrap().range = [
                 format!("10.{index}.0.100").parse().unwrap(),
                 format!("10.{index}.0.200").parse().unwrap(),
             ];
-            lan.dhcp.static_leases.clear();
+            lan.dhcp.as_mut().unwrap().static_leases.clear();
             lan
         })
         .collect();
@@ -803,4 +802,22 @@ fn configuration_memory_settings_default_and_validate() {
         serde_json::from_value(serde_json::json!({"config-memory-limit-mib":256})).unwrap();
     assert_eq!(parsed.preparation_concurrency, 1);
     assert_eq!(parsed.config_memory_limit_mib, 256);
+}
+
+#[test]
+fn dhcp_can_be_disabled_independently_without_removing_a_lan() {
+    let config = Config::parse(&multi_lan_source()).unwrap();
+    let source = multi_lan_source().replace(
+        "    dhcp:\n      range: [10.88.0.100, 10.88.0.200]\n      lease: 12h\n      static: [{mac: 'aa:bb:cc:dd:ee:ff', ip: 10.88.0.10}]",
+        "    dhcp: null",
+    );
+    let mixed = Config::parse(&source).unwrap();
+    assert_eq!(mixed.lan_interfaces(), config.lan_interfaces());
+    assert!(mixed.lan("default").unwrap().dhcp.is_none());
+    assert_eq!(mixed.lan("office"), config.lan("office"));
+    assert!(mixed.redacted_json()["lans"][0]["dhcp"].is_null());
+
+    let legacy = network_source("lan: {interface: lan0, address: 10.88.0.1/24}");
+    let gateway = Config::parse(&legacy).unwrap();
+    assert!(gateway.lan(DEFAULT_LAN_NAME).unwrap().dhcp.is_none());
 }

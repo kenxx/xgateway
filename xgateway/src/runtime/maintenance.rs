@@ -6,20 +6,23 @@ pub(super) async fn prepare_dhcp(
     senders: &BTreeMap<String, tokio::sync::mpsc::Sender<DhcpUpdate>>,
     config: &Config,
 ) -> Result<watch::Sender<bool>> {
+    let enabled = config
+        .lans
+        .iter()
+        .filter_map(|lan| lan.dhcp.as_ref().map(|dhcp| (lan, dhcp)));
     anyhow::ensure!(
-        senders.len() == config.lans.len()
-            && config
-                .lans
-                .iter()
-                .all(|lan| senders.contains_key(&lan.name)),
+        senders.len() == enabled.clone().count()
+            && enabled
+                .clone()
+                .all(|(lan, _)| senders.contains_key(&lan.name)),
         "DHCP actor set does not match configured LANs"
     );
     let (activation, pending) = watch::channel(false);
-    let updates = config.lans.iter().map(|lan| {
+    let updates = enabled.map(|(lan, dhcp)| {
         let pending = pending.clone();
         async move {
             let sender = &senders[&lan.name];
-            prepare_dhcp_lan(sender, lan, pending)
+            prepare_dhcp_lan(sender, lan, dhcp.clone(), pending)
                 .await
                 .with_context(|| format!("DHCP preparation for LAN {} failed", lan.name))
         }
@@ -31,13 +34,14 @@ pub(super) async fn prepare_dhcp(
 async fn prepare_dhcp_lan(
     sender: &tokio::sync::mpsc::Sender<DhcpUpdate>,
     lan: &crate::config::LanNetwork,
+    config: crate::config::DhcpConfig,
     activation: watch::Receiver<bool>,
 ) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let (tx, rx) = tokio::sync::oneshot::channel();
         sender
             .send(DhcpUpdate {
-                config: lan.dhcp.clone(),
+                config,
                 lan: lan.lan_config(),
                 activation,
                 result: tx,

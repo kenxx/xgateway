@@ -175,8 +175,11 @@ pub(super) async fn run_initialized(
             .await
             .with_context(|| format!("bind DNS on LAN {}", lan.name))?,
         );
+        let Some(dhcp_config) = &lan.dhcp else {
+            continue;
+        };
         let mut dhcp =
-            DhcpService::new_for_lan(&lan.name, &lan.dhcp, &lan.lan_config(), store.clone())
+            DhcpService::new_for_lan(&lan.name, dhcp_config, &lan.lan_config(), store.clone())
                 .await
                 .with_context(|| format!("prepare DHCP on LAN {}", lan.name))?;
         dhcp_handles.insert(lan.name.clone(), dhcp.management_handle());
@@ -627,9 +630,14 @@ mod fd_tests {
             .unwrap();
         let config = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
         let lan = &config.lans[0];
-        let dhcp = DhcpService::new_for_lan(&lan.name, &lan.dhcp, &lan.lan_config(), store)
-            .await
-            .unwrap();
+        let dhcp = DhcpService::new_for_lan(
+            &lan.name,
+            lan.dhcp.as_ref().unwrap(),
+            &lan.lan_config(),
+            store,
+        )
+        .await
+        .unwrap();
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let fd_path = format!("/proc/self/fd/{}", socket.as_raw_fd());
         let socket_identity = std::fs::read_link(&fd_path).unwrap();

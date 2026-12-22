@@ -20,6 +20,12 @@ pub(in crate::runtime) fn restart_fields(old: &Config, next: &Config) -> Vec<Str
     if before != after {
         changed.push("lans".into());
     }
+    if next.lans.iter().any(|lan| {
+        old.lan(&lan.name)
+            .is_some_and(|before| before.dhcp.is_some() != lan.dhcp.is_some())
+    }) {
+        changed.push("lans.dhcp".into());
+    }
     fn bindings(config: &Config) -> BTreeMap<(&str, Ipv4Addr, String), &crate::config::DhcpEgress> {
         config
             .egress_bindings()

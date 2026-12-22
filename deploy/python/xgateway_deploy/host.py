@@ -89,7 +89,10 @@ def network_prerequisites(config, *, ignore_pid=None):
 def listener_conflicts(config, *, ignore_pid=None):
     # ss includes %device for sockets bound to an interface, and processes for root.
     output = command(["ss", "--no-header", "--listening", "--numeric", "--tcp", "--udp", "--processes"]).stdout
-    gateways = [(lan["interface"], str(ipaddress.IPv4Interface(lan["address"]).ip)) for lan in configuration_lans(config)]
+    gateways = [
+        (lan["interface"], str(ipaddress.IPv4Interface(lan["address"]).ip), lan.get("dhcp") is not None)
+        for lan in configuration_lans(config)
+    ]
     for line in output.splitlines():
         fields = line.split()
         if len(fields) < 5:
@@ -113,8 +116,11 @@ def listener_conflicts(config, *, ignore_pid=None):
             if port == int(listen_port) and (listen_host == "0.0.0.0" or host in ("*", "0.0.0.0", "::", listen_host)):
                 raise DeploymentError("web/API TCP listener conflicts with an existing service; choose a free --web-listen address/port")
         wildcard = host in ("*", "0.0.0.0", "::")
-        on_lan = any((device is None or device == lan) and (wildcard or host == gateway) for lan, gateway in gateways)
-        if port == 67 and protocol == "udp" and on_lan:
+        matching_lans = [
+            dhcp_enabled for lan, gateway, dhcp_enabled in gateways
+            if (device is None or device == lan) and (wildcard or host == gateway)
+        ]
+        if port == 67 and protocol == "udp" and any(matching_lans):
             raise DeploymentError("DHCP UDP port 67 conflicts on LAN; disable/reconfigure that LAN's DHCP server or relay yourself")
-        if port == config["dns"]["listen-port"] and on_lan:
+        if port == config["dns"]["listen-port"] and matching_lans:
             raise DeploymentError("DNS TCP/UDP port 53 conflicts on LAN; reconfigure that DNS listener yourself (loopback-only systemd-resolved is supported)")

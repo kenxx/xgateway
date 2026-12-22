@@ -15,9 +15,9 @@ def configuration_lans(config):
         if not isinstance(lans, list) or not 1 <= len(lans) <= 32:
             raise DeploymentError("lans must contain 1..32 LAN mappings")
     else:
-        if not isinstance(config.get("lan"), dict) or not isinstance(config.get("dhcp"), dict):
-            raise DeploymentError("provide lans, or both legacy lan and dhcp mappings")
-        lans = [{**config["lan"], "name": "default", "dhcp": config["dhcp"]}]
+        if not isinstance(config.get("lan"), dict):
+            raise DeploymentError("provide lans or a legacy lan mapping")
+        lans = [{**config["lan"], "name": "default", "dhcp": config.get("dhcp")}]
     names, interfaces, networks = set(), set(), []
     for lan in lans:
         if not isinstance(lan, dict):
@@ -35,8 +35,8 @@ def configuration_lans(config):
             raise DeploymentError("each LAN address must be an IPv4 host CIDR") from None
         if any(network.overlaps(other) for other in networks):
             raise DeploymentError("LAN subnets must not overlap")
-        if not isinstance(lan.get("dhcp"), dict):
-            raise DeploymentError("each LAN requires a DHCP mapping")
+        if lan.get("dhcp") is not None and not isinstance(lan["dhcp"], dict):
+            raise DeploymentError("DHCP must be a mapping or null")
         names.add(name)
         interfaces.add(interface)
         networks.append(network)

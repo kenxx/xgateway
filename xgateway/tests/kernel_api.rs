@@ -998,40 +998,56 @@ async fn kernel_api_lan_client() -> Result<()> {
     discover
         .opts_mut()
         .insert(DhcpOption::MessageType(MessageType::Discover));
-    let offer = dhcp_exchange(&socket, &discover, MessageType::Offer).await?;
-    let mut selecting = discover;
-    selecting
-        .opts_mut()
-        .insert(DhcpOption::MessageType(MessageType::Request));
-    selecting
-        .opts_mut()
-        .insert(DhcpOption::RequestedIpAddress(offer.yiaddr()));
-    selecting
-        .opts_mut()
-        .insert(DhcpOption::ServerIdentifier(gateway));
-    let ack = dhcp_exchange(&socket, &selecting, MessageType::Ack).await?;
-    ensure!(
-        ack.yiaddr() == offer.yiaddr(),
-        "ACK must retain offered lease"
-    );
-    let offered = ack.yiaddr();
-    ensure!(
-        offered.octets()[..3] == gateway.octets()[..3]
-            && (100..=150).contains(&offered.octets()[3]),
-        "{lan} received a lease outside its own LAN pool: {offered}"
-    );
-    for response in [&offer, &ack] {
+    let disabled = std::env::var("XGATEWAY_API_LAN_DHCP_DISABLED").as_deref() == Ok("1");
+    let offered = if disabled {
+        let packet = xgateway::dhcp::encode_packet(&discover)?;
+        let mut response = [0u8; 4096];
+        socket.send_to(&packet, "255.255.255.255:67").await?;
         ensure!(
-            matches!(response.opts().get(OptionCode::ServerIdentifier), Some(DhcpOption::ServerIdentifier(ip)) if *ip == gateway)
-                && matches!(response.opts().get(OptionCode::Router), Some(DhcpOption::Router(ips)) if ips == &[gateway])
-                && matches!(response.opts().get(OptionCode::DomainNameServer), Some(DhcpOption::DomainNameServer(ips)) if ips == &[gateway]),
-            "{lan} DHCP server/router/DNS must name its own gateway: {response:?}"
+            tokio::time::timeout(Duration::from_secs(1), socket.recv_from(&mut response))
+                .await
+                .is_err(),
+            "{lan} replied to DHCP despite being disabled"
         );
-    }
+        let [a, b, c, _] = gateway.octets();
+        Ipv4Addr::new(a, b, c, 99)
+    } else {
+        let offer = dhcp_exchange(&socket, &discover, MessageType::Offer).await?;
+        let mut selecting = discover;
+        selecting
+            .opts_mut()
+            .insert(DhcpOption::MessageType(MessageType::Request));
+        selecting
+            .opts_mut()
+            .insert(DhcpOption::RequestedIpAddress(offer.yiaddr()));
+        selecting
+            .opts_mut()
+            .insert(DhcpOption::ServerIdentifier(gateway));
+        let ack = dhcp_exchange(&socket, &selecting, MessageType::Ack).await?;
+        ensure!(
+            ack.yiaddr() == offer.yiaddr(),
+            "ACK must retain offered lease"
+        );
+        let offered = ack.yiaddr();
+        ensure!(
+            offered.octets()[..3] == gateway.octets()[..3]
+                && (100..=150).contains(&offered.octets()[3]),
+            "{lan} received a lease outside its own LAN pool: {offered}"
+        );
+        for response in [&offer, &ack] {
+            ensure!(
+                matches!(response.opts().get(OptionCode::ServerIdentifier), Some(DhcpOption::ServerIdentifier(ip)) if *ip == gateway)
+                    && matches!(response.opts().get(OptionCode::Router), Some(DhcpOption::Router(ips)) if ips == &[gateway])
+                    && matches!(response.opts().get(OptionCode::DomainNameServer), Some(DhcpOption::DomainNameServer(ips)) if ips == &[gateway]),
+                "{lan} DHCP server/router/DNS must name its own gateway: {response:?}"
+            );
+        }
+        offered
+    };
     drop(socket);
     ip(&[
         "address",
-        "add",
+        "replace",
         &format!("{offered}/24"),
         "dev",
         &interface,
@@ -1064,12 +1080,18 @@ async fn kernel_api_lan_client() -> Result<()> {
     );
     publish(
         &directory.join(format!("{lan}.network-result")),
-        serde_json::to_vec(&json!({"lan_id":lan,"lease":offered,"gateway":gateway}))?,
+        serde_json::to_vec(&json!({
+            "lan_id":lan,"lease":if disabled { None } else { Some(offered) },"gateway":gateway
+        }))?,
     )?;
     Ok(())
 }
 
-async fn independent_lan_services(client: &reqwest::Client, directory: &Path) -> Result<()> {
+async fn independent_lan_services(
+    client: &reqwest::Client,
+    directory: &Path,
+    secondary_disabled: bool,
+) -> Result<()> {
     let mut helpers = Vec::new();
     for (lan, namespace_variable, interface, gateway) in [
         (
@@ -1102,6 +1124,14 @@ async fn independent_lan_services(client: &reqwest::Client, directory: &Path) ->
                     .env("XGATEWAY_API_LAN_ID", lan)
                     .env("XGATEWAY_API_LAN_INTERFACE", interface)
                     .env("XGATEWAY_API_LAN_GATEWAY", gateway)
+                    .env(
+                        "XGATEWAY_API_LAN_DHCP_DISABLED",
+                        if secondary_disabled && lan == "secondary" {
+                            "1"
+                        } else {
+                            "0"
+                        },
+                    )
                     .spawn()?,
             ),
         ));
@@ -1125,7 +1155,11 @@ async fn independent_lan_services(client: &reqwest::Client, directory: &Path) ->
         .as_array()
         .context("LAN DHCP pools missing")?;
     ensure!(
-        pools.len() == 2 && leases["pool"].is_null(),
+        if secondary_disabled {
+            pools.len() == 1 && pools[0]["lan_id"] == "primary"
+        } else {
+            pools.len() == 2 && leases["pool"].is_null()
+        },
         "multi-LAN DHCP pools: {leases}"
     );
     for (lan, gateway, pool_start) in [
@@ -1135,6 +1169,14 @@ async fn independent_lan_services(client: &reqwest::Client, directory: &Path) ->
         let result: Value =
             serde_json::from_slice(&fs::read(directory.join(format!("{lan}.network-result")))?)?;
         ensure!(result["gateway"] == gateway, "LAN helper result: {result}");
+        if secondary_disabled && lan == "secondary" {
+            let scoped = get(client, "/dhcp/leases?lan=secondary").await?;
+            ensure!(
+                result["lease"].is_null() && scoped["total"] == 0 && scoped["pool"].is_null(),
+                "disabled LAN must have no active DHCP pool or rows: {scoped}"
+            );
+            continue;
+        }
         ensure!(
             pools.iter().any(|pool| pool["lan_id"] == lan
                 && pool["start"] == pool_start
@@ -1475,7 +1517,7 @@ async fn kernel_api_helper() -> Result<()> {
         get(&client, "/dns/mappings").await?["items"] == mapping_before["items"],
         "preview must not publish DNS_IP"
     );
-    independent_lan_services(&client, &directory).await?;
+    independent_lan_services(&client, &directory, false).await?;
     let validated = operation(
         &client,
         reqwest::Method::POST,
@@ -1778,6 +1820,21 @@ async fn kernel_api_helper() -> Result<()> {
         replayed["status"] == "succeeded",
         "operation history survives restart"
     );
+    daemon.stop().await?;
+    let mixed = yaml.replace(
+        "    dhcp:\n      range: [10.89.0.100, 10.89.0.150]\n      lease: 1h",
+        "    dhcp: null",
+    );
+    ensure!(mixed != yaml, "secondary fixture DHCP mapping missing");
+    publish(&directory.join("config.yaml"), &mixed)?;
+    let mut daemon = Daemon::start(&directory)?;
+    let system = daemon.ready(&client).await?;
+    ensure!(
+        system["interfaces"]["lans"][0]["dhcp_enabled"] == true
+            && system["interfaces"]["lans"][1]["dhcp_enabled"] == false,
+        "runtime must expose DHCP mode per LAN: {system}"
+    );
+    independent_lan_services(&client, &directory, true).await?;
     daemon.stop().await?;
     dns_actor.abort();
     println!(

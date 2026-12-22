@@ -27,7 +27,7 @@ import {
 } from './ServiceUi';
 import type { DhcpLease } from './serviceTypes';
 
-const kindLabels = { lease: '有效租约', reservation: '静态保留', guard: '撤销保护' };
+const kindLabels = { lease: '有效租约', reservation: '未领用的静态保留', guard: '撤销保护' };
 
 function leaseKey(row: DhcpLease) {
   return JSON.stringify([row.lan_id, row.kind, row.ip, row.mac, row.lease_id]);
@@ -56,6 +56,7 @@ export default function DhcpPage() {
   const lanNames = networks.length
     ? networks.map((lan) => lan.lan_id)
     : pools.flatMap((pool) => typeof pool.lan_id === 'string' ? [pool.lan_id] : []);
+  const disabledLans = networks.filter((lan) => lan.dhcp_enabled === false);
   const pool = pools.length === 1 ? pools[0] : null;
   function poolTotal(field: string) {
     if (!pools.length) return undefined;
@@ -109,6 +110,18 @@ export default function DhcpPage() {
           </>
         }
       />
+      {disabledLans.length > 0 && (
+        <Card
+          title={disabledLans.length === networks.length ? "DHCP 未启用" : "部分 LAN 未启用 DHCP"}
+          description="这些 LAN 仍可通过静态配置或其他 DHCP 服务器使用网关。"
+        >
+          <ul className="flex flex-wrap gap-2 text-sm text-slate-600">
+            {disabledLans.map((lan) => (
+              <li key={lan.lan_id} className="max-w-full break-all">{lan.lan_id}</li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <div className="order-last min-w-0 space-y-3 sm:order-none">
         <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
           <StatTile
@@ -194,7 +207,7 @@ export default function DhcpPage() {
                 >
                   <option value="">全部类型</option>
                   <option value="lease">有效租约</option>
-                  <option value="reservation">静态保留</option>
+                  <option value="reservation">未领用的静态保留</option>
                   <option value="guard">撤销保护</option>
                 </Select>
               </Field>
@@ -236,7 +249,7 @@ export default function DhcpPage() {
                         <p>{row.kind === 'guard' ? '保护至' : '到期'}：{dateLabel(row.kind === 'guard' ? row.hold_until : row.expires_at)}</p>
                         {row.kind === 'lease' && row.hold_until && row.expires_at && Date.parse(row.hold_until) > Date.parse(row.expires_at) &&
                           <p className="text-amber-800">地址保留至 {dateLabel(row.hold_until)}</p>}
-                        {row.degraded && <p className="text-amber-800">时钟状态降级，保护期限保守计算</p>}
+                        {row.degraded && <p className="text-amber-800">时钟未校准，保护期限保守计算</p>}
                         <div className="flex flex-wrap items-center gap-2">
                           <LeaseTrafficLink row={row} />
                           {canRevoke(row) && <Button type="button" size="sm" variant="ghost" disabled={mutation.busy} onClick={() => setRevoking(row)}>
@@ -257,7 +270,7 @@ export default function DhcpPage() {
               empty={
                 <EmptyState
                   title="没有匹配的 DHCP 记录"
-                  description="租约、静态保留和保护记录会在这里分别列出。"
+                  description="已领用的固定 IP 会与对应租约显示在同一条记录。"
                 />
               }
               columns={[
@@ -306,7 +319,7 @@ export default function DhcpPage() {
                         <p className="mt-1 text-xs text-slate-500">静态绑定租约</p>
                       )}
                       {row.degraded && (
-                        <p className="mt-1 text-xs text-amber-700">时钟状态降级，保护期限保守计算</p>
+                        <p className="mt-1 text-xs text-amber-700">时钟未校准，保护期限保守计算</p>
                       )}
                     </div>
                   ),

@@ -69,7 +69,7 @@ export interface System {
     candidate_digest?: string | null;
   };
   interfaces: {
-    lans?: Array<{ lan_id: string; name: string; interface: string; address: string }>;
+    lans?: Array<{ lan_id: string; name: string; interface: string; address: string; dhcp_enabled?: boolean }>;
     lan: { name: string; address: string } | null;
     wan: { name: string };
   };
@@ -89,6 +89,7 @@ export interface Health {
     string,
     {
       status: 'ok' | 'degraded' | 'failed';
+      enabled?: boolean;
       message?: string | null;
       checked_at?: string | null;
       target_count?: number;

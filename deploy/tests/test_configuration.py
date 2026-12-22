@@ -11,6 +11,9 @@ from unittest.mock import patch
 
 from xgateway_deploy import setup
 from xgateway_deploy.common import DeploymentError
+from xgateway_deploy.configuration import build_config
+from xgateway_deploy.host import listener_conflicts
+from xgateway_deploy.lans import configuration_lans
 from xgateway_deploy.web import existing_web_config
 from xgateway_deploy.yaml_config import load_config
 
@@ -36,6 +39,34 @@ def arguments(**overrides):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_gateway_only_setup_creates_no_dhcp_pool(self):
+        with patch("xgateway_deploy.configuration.socket.if_nametoindex", return_value=1):
+            config, encoded = build_config(arguments(
+                lan_interface="lan0", wan_interface="wan0", lan_address="10.88.0.1/24",
+                dns_upstream=None, dhcp_range=None, no_dhcp=True, web_listen=None, enable_web=False,
+            ))
+        self.assertIsNone(config["dhcp"])
+        self.assertIsNone(load_config(encoded)["dhcp"])
+        self.assertIsNone(configuration_lans(config)[0]["dhcp"])
+
+    def test_dhcp_listener_conflicts_are_scoped_to_enabled_lans(self):
+        config = {
+            "lans": [
+                {"name": "manual", "interface": "lan0", "address": "10.88.0.1/24", "dhcp": None},
+                {"name": "managed", "interface": "lan1", "address": "10.89.0.1/24", "dhcp": {}},
+            ],
+            "dns": {"listen-port": 53},
+        }
+        with patch("xgateway_deploy.host.command") as command:
+            command.return_value.stdout = "udp UNCONN 0 0 0.0.0.0%lan0:67 0.0.0.0:*"
+            listener_conflicts(config)
+            command.return_value.stdout = "udp UNCONN 0 0 0.0.0.0%lan1:67 0.0.0.0:*"
+            with self.assertRaisesRegex(DeploymentError, "DHCP UDP port 67"):
+                listener_conflicts(config)
+            command.return_value.stdout = "udp UNCONN 0 0 0.0.0.0%lan0:53 0.0.0.0:*"
+            with self.assertRaisesRegex(DeploymentError, "DNS TCP/UDP port 53"):
+                listener_conflicts(config)
+
     def test_shared_rust_python_yaml_contract(self):
         cases = json.loads((Path(__file__).parent / "fixtures/yaml_contract.json").read_text())
         for case in cases:

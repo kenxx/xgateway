@@ -49,7 +49,7 @@ pub struct LanNetwork {
     pub name: String,
     pub interface: String,
     pub address: Ipv4Net,
-    pub dhcp: DhcpConfig,
+    pub dhcp: Option<DhcpConfig>,
 }
 impl LanNetwork {
     pub fn lan_config(&self) -> LanConfig {
@@ -73,8 +73,8 @@ impl Config {
     ) -> impl Iterator<Item = (&LanNetwork, &StaticLease, &DhcpEgress)> {
         self.lans.iter().flat_map(|lan| {
             lan.dhcp
-                .static_leases
                 .iter()
+                .flat_map(|config| &config.static_leases)
                 .filter_map(move |lease| lease.egress.as_ref().map(|egress| (lan, lease, egress)))
         })
     }
@@ -114,7 +114,7 @@ impl TryFrom<ConfigInput> for Config {
     fn try_from(input: ConfigInput) -> Result<Self, Self::Error> {
         let lans = match (input.lans, input.lan, input.dhcp) {
             (Some(lans), None, None) => lans,
-            (None, Some(lan), Some(dhcp)) => vec![LanNetwork {
+            (None, Some(lan), dhcp) => vec![LanNetwork {
                 name: DEFAULT_LAN_NAME.into(),
                 interface: lan.interface,
                 address: lan.address,
@@ -123,7 +123,7 @@ impl TryFrom<ConfigInput> for Config {
             (Some(_), _, _) => {
                 return Err("lans cannot be combined with legacy lan or top-level dhcp".into());
             }
-            _ => return Err("provide lans, or both legacy lan and dhcp".into()),
+            _ => return Err("provide lans or legacy lan".into()),
         };
         Ok(Self {
             lans,
