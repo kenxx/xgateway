@@ -273,6 +273,11 @@ pub(super) async fn run_initialized(
         maps.set_local_tcp_endpoints(&local_management_endpoints(&snapshot.config, metrics_addr)?)?;
         maps.set_lan_prefixes(&lan_prefixes(&snapshot.config))?;
         maps.set_lan_configs(&bpf_configs(&snapshot))?;
+        for lan in &snapshot.config.lans {
+            for route in &lan.internal_routes {
+                maps.install_internal_route(&lan.interface, route.destination)?;
+            }
+        }
         for entry in snapshot.registry.all_entries() {
             maps.set_group_port(entry.id as u32, snapshot.config.proxy.port_base + entry.id)?;
         }

@@ -120,7 +120,7 @@ def kernel_modules(host: Path, root: Path) -> list[str]:
     # libcrc32c has an alias-based soft dependency on a CRC32C crypto provider.
     # Load the generic provider explicitly because this small initramfs does
     # not contain a host modprobe daemon or generated module alias database.
-    for name in ["crc32c_generic", "veth", "sch_ingress", "cls_bpf", "8021q", "nf_tables", "nft_ct", "nft_fib", "nft_fib_inet", "nf_flow_table_inet", "nft_flow_offload", "nft_masq", "nft_chain_nat"]:
+    for name in ["crc32c_generic", "veth", "bridge", "sch_ingress", "cls_bpf", "8021q", "nf_tables", "nft_ct", "nft_fib", "nft_fib_inet", "nf_flow_table_inet", "nft_flow_offload", "nft_masq", "nft_chain_nat"]:
         add(name)
     return order
 

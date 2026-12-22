@@ -50,12 +50,19 @@ pub struct LanNetwork {
     pub interface: String,
     pub address: Ipv4Net,
     pub dhcp: Option<DhcpConfig>,
+    #[serde(
+        default,
+        rename = "internal-routes",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub internal_routes: Vec<InternalRoute>,
 }
 impl LanNetwork {
     pub fn lan_config(&self) -> LanConfig {
         LanConfig {
             interface: self.interface.clone(),
             address: self.address,
+            internal_routes: self.internal_routes.clone(),
         }
     }
 }
@@ -119,6 +126,7 @@ impl TryFrom<ConfigInput> for Config {
                 interface: lan.interface,
                 address: lan.address,
                 dhcp,
+                internal_routes: lan.internal_routes,
             }],
             (Some(_), _, _) => {
                 return Err("lans cannot be combined with legacy lan or top-level dhcp".into());
@@ -148,6 +156,31 @@ impl TryFrom<ConfigInput> for Config {
 pub struct LanConfig {
     pub interface: String,
     pub address: Ipv4Net,
+    #[serde(
+        default,
+        rename = "internal-routes",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub internal_routes: Vec<InternalRoute>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InternalRoute {
+    pub destination: Ipv4Net,
+    pub via: Ipv4Addr,
+}
+pub const INTERNAL_ROUTE_TABLE_BASE: u32 = 20000;
+pub const INTERNAL_ROUTE_RULE_PRIORITY: u32 = 101;
+impl Config {
+    /// Stable ordering under YAML reordering; only nonempty LANs receive rules.
+    pub fn internal_route_tables(&self) -> impl Iterator<Item = (&LanNetwork, u32)> {
+        let mut lans: Vec<_> = self.lans.iter().collect();
+        lans.sort_by(|a, b| a.name.cmp(&b.name));
+        lans.into_iter()
+            .enumerate()
+            .filter(|(_, lan)| !lan.internal_routes.is_empty())
+            .map(|(index, lan)| (lan, INTERNAL_ROUTE_TABLE_BASE + index as u32))
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

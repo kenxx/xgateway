@@ -10,6 +10,20 @@ pub const MAX_GROUPS: u32 = 64;
 pub const MAX_DHCP_EGRESS: u32 = 4_096;
 pub const BLOCK_QUIC: u32 = 1;
 pub const DHCP_EGRESS_ENABLED: u32 = 1 << 1;
+pub const INTERNAL_ROUTES_ENABLED: u32 = 1 << 2;
+pub const MAX_INTERNAL_ROUTES_PER_LAN: u32 = 128;
+pub const MAX_INTERNAL_ROUTES: u32 = MAX_LANS * MAX_INTERNAL_ROUTES_PER_LAN;
+
+/// Interface identity precedes the address in the LPM key on every architecture.
+#[inline(always)]
+pub fn internal_route_key(ifindex: u32, address: u32) -> [u8; 8] {
+    let ifindex = ifindex.to_be_bytes();
+    let address = address.to_ne_bytes();
+    [
+        ifindex[0], ifindex[1], ifindex[2], ifindex[3], address[0], address[1], address[2],
+        address[3],
+    ]
+}
 pub const CLOSING: u64 = 1 << 63;
 pub const TIME_MASK: u64 = !CLOSING;
 pub const REFRESH_NS: u64 = 1_000_000_000;

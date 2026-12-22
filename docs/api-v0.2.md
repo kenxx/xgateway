@@ -355,6 +355,8 @@ cursor 由服务端签名，绑定 principal、endpoint、过滤、排序、snap
 
 `nodes` 仅统计配置中的 SS 节点；内置直连出口单列为 `direct`，避免 DIRECT 探测失败被误认为 SS 节点失败。两者提供 `target_count`、`unavailable_count`、`warning_count` 和最多 16 个 `affected_targets`（名称、可用性、连续失败数、安全错误摘要）。`unchecked_count` 统计本进程尚无探测结果的目标。进程启动后，尚未探测的目标先保留为可用；达到连续失败阈值（默认 3）才转为不可用。只有告警、没有不可用目标时，组件仍可为 `ok`，这不表示每个目标刚刚通过了探测。
 
+GET /system/host 的 policy_routing.internal_routes 列出每个启用内网回流 LAN 的专用表及规则/路由检查结果，参与整体 in_sync，但不改变透明代理规则的两个独立布尔值。
+
 `host_state.policy_routing` 分别报告 `rule_present` 和 `route_present`：`false` 表示已检查但未找到匹配项，`null` 表示检查无法确认。漂移时先保存 `GET /system/host` 中的 `policy_routing.expected`、`actual` 和 `error`，同时记录 `GET /system/health`；如果先重启，原有漂移证据可能无法保留。
 
 `storage` 提供 `database_bytes`、`wal_bytes`、`disk_bytes`、`live_bytes`、`reusable_bytes`、`target_bytes`、`pressure_bytes`、`trim_to_bytes`、`incremental_vacuum` 和 `maintenance_required`。默认容量目标为 200 MiB，160 MiB 开始压力清理、向 128 MiB 回收。这是历史数据容量策略，不能解释成共享数据库的绝对文件大小上限：待完成事务、恢复状态、DHCP 数据和暂时被读取占用的 WAL 受到保护；无法清理时限制新管理操作和可选流量采集，并显式报告压力。

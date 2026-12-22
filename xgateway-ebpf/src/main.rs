@@ -47,6 +47,9 @@ static CONFIG: HashMap<u32, Config> = HashMap::with_max_entries(MAX_LANS * 2 + 1
 static DHCP_EGRESS: HashMap<u64, u16> =
     HashMap::with_max_entries(xgateway_common::MAX_DHCP_EGRESS, 0);
 #[map]
+static INTERNAL_ROUTES: LpmTrie<[u8; 8], u32> =
+    LpmTrie::with_max_entries(xgateway_common::MAX_INTERNAL_ROUTES, 1);
+#[map]
 static LAN_PREFIXES: LpmTrie<u32, u32> = LpmTrie::with_max_entries(MAX_LANS * 2, 1);
 #[map]
 static FLOW_LOCK: Array<u64> = Array::with_max_entries(FLOW_LOCK_BUCKETS, 0);
@@ -579,6 +582,20 @@ fn classify(ctx: &TcContext, p: packet::Packet, handoff: bool) -> Result<i32, ()
         && (p.key.daddr == config.lan_addr
             || binding.is_none() && LAN_PREFIXES.get(&Key::new(32, p.key.daddr)).is_some())
     {
+        return Ok(TC_ACT_OK);
+    }
+    if !gateway_dns
+        && binding.is_none()
+        && config.flags & xgateway_common::INTERNAL_ROUTES_ENABLED != 0
+        && INTERNAL_ROUTES
+            .get(&Key::new(
+                64,
+                xgateway_common::internal_route_key(ifindex, p.key.daddr),
+            ))
+            .is_some()
+    {
+        // Matching internal traffic is explicitly kernel-routed, before proxy
+        // policy and DNS interception; the gateway's own DNS stays local.
         return Ok(TC_ACT_OK);
     }
     if p.key.proto == packet::TCP && !p.fragmented {

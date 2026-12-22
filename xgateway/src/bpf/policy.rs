@@ -49,6 +49,33 @@ impl Bpf {
         Ok(())
     }
 
+    pub(crate) fn install_internal_route(
+        &mut self,
+        interface: &str,
+        destination: ipnet::Ipv4Net,
+    ) -> Result<()> {
+        ensure!(
+            self.links.is_empty(),
+            "internal routes are installed before attachment"
+        );
+        let ifindex = self
+            .lan_interfaces
+            .get(interface)
+            .context("internal-route LAN is missing")?;
+        let address = xgateway_common::ipv4_key(destination.network().octets());
+        let key = Key::new(
+            32 + u32::from(destination.prefix_len()),
+            xgateway_common::internal_route_key(*ifindex, address),
+        );
+        let mut map = LpmTrie::<_, [u8; 8], u32>::try_from(
+            self.ebpf
+                .map_mut("INTERNAL_ROUTES")
+                .context("INTERNAL_ROUTES map missing")?,
+        )?;
+        map.insert(&key, 1, 0).context("install internal route")?;
+        Ok(())
+    }
+
     pub fn set_config(&mut self, mut config: Config) -> Result<()> {
         ensure!(
             self.attached_interfaces.len() <= 1,

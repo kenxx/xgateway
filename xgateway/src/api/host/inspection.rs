@@ -27,11 +27,53 @@ pub fn sysctl_expectations(config: &Config) -> Vec<(String, String, String)> {
             "0".into(),
         )
     }));
+    if config.internal_route_tables().next().is_some() {
+        expected.push((
+            "net.ipv4.conf.all.send_redirects".into(),
+            "/proc/sys/net/ipv4/conf/all/send_redirects".into(),
+            "0".into(),
+        ));
+        expected.extend(config.internal_route_tables().map(|(lan, _)| {
+            (
+                format!("net.ipv4.conf.{}.send_redirects", lan.interface),
+                format!("/proc/sys/net/ipv4/conf/{}/send_redirects", lan.interface),
+                "0".into(),
+            )
+        }));
+    }
     expected
 }
 
 /// JSON canonicalization retains rule order and semantics, excluding kernel observations.
 impl HostManager {
+    async fn inspect_internal_routes(&self, rules: Option<&Value>) -> Vec<Value> {
+        use crate::config::INTERNAL_ROUTE_RULE_PRIORITY;
+        futures::future::join_all(self.config.internal_route_tables().map(|(lan, table)| async move {
+            let table_string = table.to_string();
+            let observed = self.command_json("ip", &["-4", "-N", "-j", "route", "list", "table", &table_string]).await;
+            let rule_present = rules.and_then(Value::as_array).map(|rules| rules.iter().any(|rule|
+                numeric_u32(&rule["priority"]) == Some(INTERNAL_ROUTE_RULE_PRIORITY) &&
+                numeric_u32(&rule["table"]) == Some(table) &&
+                rule["iif"] == lan.interface
+            ));
+            let routes_present = observed.as_ref().ok().and_then(Value::as_array).map(|routes| {
+                let direct = self.config.lans.iter().filter(|other| lan.internal_routes.iter().any(|route|
+                    route.destination.contains(&other.address.network())
+                ));
+                let expected_count = lan.internal_routes.len() + direct.clone().count();
+                routes.len() == expected_count && lan.internal_routes.iter().all(|wanted| routes.iter().any(|route|
+                    route_destination(route) == Some(wanted.destination) &&
+                    route["gateway"] == wanted.via.to_string() && route["dev"] == lan.interface
+                )) && direct.into_iter().all(|other| routes.iter().any(|route|
+                    route_destination(route) == Some(other.address.trunc()) &&
+                    (route["type"] == "throw" || numeric_u32(&route["type"]) == Some(u32::from(libc::RTN_THROW)))
+                ))
+            });
+            json!({"lan_id":lan.name,"table":table,"rule_present":rule_present,"routes_present":routes_present,
+                "in_sync":combine([rule_present,routes_present]),"error":observed.err().map(|error|error.to_string())})
+        })).await
+    }
+
     pub async fn snapshot(&self, generation: u32) -> HostSnapshot {
         self.snapshot_with_budget(generation, Duration::from_secs(5))
             .await
@@ -78,8 +120,13 @@ impl HostManager {
                 .ok()
                 .and_then(Value::as_array)
                 .map(|routes| routes.iter().any(local_route_matches));
-            let routing_sync = combine([rule_present, route_present]);
-            let policy_routing = json!({"expected":{"rule":expected_rule,"route":{"type":"local","dst":"default","dev":"lo","table":self.config.routing.table}},"actual":{"rules":rules.as_ref().ok(),"routes":routes.as_ref().ok()},"rule_present":rule_present,"route_present":route_present,"in_sync":routing_sync,"error":rules.as_ref().err().map(ToString::to_string).or_else(||routes.as_ref().err().map(ToString::to_string))});
+            let internal_routes = self.inspect_internal_routes(rules.as_ref().ok()).await;
+            let routing_sync = combine(
+                [rule_present, route_present]
+                    .into_iter()
+                    .chain(internal_routes.iter().map(|item| item["in_sync"].as_bool())),
+            );
+            let policy_routing = json!({"expected":{"rule":expected_rule,"route":{"type":"local","dst":"default","dev":"lo","table":self.config.routing.table}},"actual":{"rules":rules.as_ref().ok(),"routes":routes.as_ref().ok()},"rule_present":rule_present,"route_present":route_present,"internal_routes":internal_routes,"in_sync":routing_sync,"error":rules.as_ref().err().map(ToString::to_string).or_else(||routes.as_ref().err().map(ToString::to_string))});
             let expected = expected_nft_json(&self.config, self.metrics)
                 .expect("validated host configuration");
             let expected_digest = nft_digest(&expected);
@@ -151,6 +198,13 @@ impl HostManager {
         }
     }
 }
+fn route_destination(route: &Value) -> Option<ipnet::Ipv4Net> {
+    let dst = route["dst"].as_str()?;
+    dst.parse()
+        .ok()
+        .or_else(|| ipnet::Ipv4Net::new(dst.parse().ok()?, 32).ok())
+}
+
 pub(super) fn numeric_u32(value: &Value) -> Option<u32> {
     value
         .as_u64()
