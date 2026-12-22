@@ -147,7 +147,7 @@ export default function GroupsPage() {
       />
       <Card>
         <form
-          className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[180px_180px_1fr_auto] xl:items-end"
+          className="grid items-end gap-2 sm:grid-cols-2 xl:grid-cols-[180px_180px_minmax(0,1fr)_auto]"
           onSubmit={(event) => {
             event.preventDefault();
             setAppliedName(name.trim());
@@ -169,16 +169,18 @@ export default function GroupsPage() {
               ))}
             </Select>
           </Field>
-          <Field label="策略组名称" hint="按完整名称精确查询">
+          <Field label="策略组名称">
             <Input
               value={name}
               placeholder="输入策略组名称"
+              aria-describedby="group-name-search-hint"
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
           <Button type="submit" variant="secondary">
             查询
           </Button>
+          <p id="group-name-search-hint" className="control-hint col-span-full mt-0">按完整名称精确查询</p>
         </form>
       </Card>
       {!isAdmin && <p className="text-sm text-slate-500">当前为只读账户，可查看策略和状态。</p>}
