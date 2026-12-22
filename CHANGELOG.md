@@ -1,5 +1,11 @@
 # xgateway
 
+## 0.1.8
+
+### Patch Changes
+
+- e2dfd1a: Allow disabling DHCP per LAN without disabling gateway services. Combine active static reservations with their leases, and show conservative revocation protection without marking DHCP degraded.
+
 ## 0.1.7
 
 ### Patch Changes
