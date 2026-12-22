@@ -1,5 +1,11 @@
 # xgateway
 
+## 0.1.9
+
+### Patch Changes
+
+- da88f90: Add optional per-LAN internal IPv4 routes via a same-LAN Core gateway, retaining source IP and preserving ordinary WAN NAT.
+
 ## 0.1.8
 
 ### Patch Changes
