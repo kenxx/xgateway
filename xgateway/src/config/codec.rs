@@ -68,6 +68,9 @@ impl super::Config {
                 "interface": lan.interface,
                 "address": lan.address.to_string(),
             });
+            if !lan.internal_routes.is_empty() {
+                value["lan"]["internal-routes"] = value["lans"][0]["internal-routes"].clone();
+            }
             value["dhcp"] = value["lans"][0]["dhcp"].clone();
         } else {
             value["lan"] = serde_json::Value::Null;

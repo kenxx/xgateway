@@ -24,7 +24,7 @@
 # 或使用管理 API 的配置校验/候选提交流程。加载失败保留上一有效配置。
 # 可热更新：节点、组、规则、provider、DHCP 池/租期/绑定、DNS 上游/策略/grace、
 # flow、proxy.block-quic、API tokens。已有连接通常继续使用原来的选择。
-# 需要重启：LAN 增删/名称/接口/地址、DHCP 启停、DHCP 绑定的 egress、WAN 接口、storage.path、routing、dns.listen-port、
+# 需要重启：LAN 增删/名称/接口/地址、DHCP 启停、DHCP 绑定的 egress、LAN internal-routes、WAN 接口、storage.path、routing、dns.listen-port、
 # proxy.port-base，以及 API 启停/listen/unix-socket/ui-directory/allow-lan/metrics-auth。
 # 涉及接口、地址或路由的变化应先按部署步骤停机重配，再启动服务。
 #
@@ -85,6 +85,16 @@ lan:
   # 例如填 10.88.0.1/24，不填 10.88.0.0/24 或广播地址 10.88.0.255/24。
   # DHCP 默认网关和客户端 DNS 地址都会指向这里的 10.88.0.1。
   address: 10.88.0.1/24
+
+  # 可选：将指定 IPv4 目标经本 LAN 上的另一个路由器转发（不依赖 DHCP）。
+  # 最长前缀优先；本实例直连 LAN 保持直连，不走 Core；需重启生效。
+  # via 必须是本 LAN 的其他可用地址，并在 DHCP 动态池外。默认 []。
+  # 匹配的非固定出口流量绕过 DNS 劫持与代理规则，走 Linux 路由、保留源 IP。
+  # Core 自身必须能到达这些目标，且不能把它们再路由回 xgateway。
+  # 多 LAN 时分别配置在各 lans 项，不能用一个不在本 LAN 的下一跳。
+  # internal-routes:
+  #   - destination: 192.168.0.0/16
+  #     via: 10.88.0.2
 
 wan:
   # 必填：通向上级网络的出口接口，不能与任意 LAN 的 interface 相同。

@@ -129,6 +129,29 @@ pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Resu
             }
         }
     }
+    for lan in &config.lans {
+        for route in &lan.internal_routes {
+            let destination = if route.destination.prefix_len() == 32 {
+                json!(route.destination.network())
+            } else {
+                json!({"prefix":{"addr":route.destination.network(),"len":route.destination.prefix_len()}})
+            };
+            let ingress = nft_match(
+                json!({"meta":{"key":"iifname"}}),
+                json!(lan.interface),
+                "==",
+            );
+            let target = nft_match(
+                json!({"payload":{"protocol":"ip","field":"daddr"}}),
+                destination,
+                "==",
+            );
+            items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"forward","expr":[
+                ingress, target, nft_match(json!({"meta":{"key":"oifname"}}),json!(config.wan.interface),"=="), {"drop":null}
+            ]})));
+            items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"forward","expr":[ingress,target,{"accept":null}]})));
+        }
+    }
     items.push(nft_record(
         "rule",
         json!({"family":"inet","table":"xgateway","chain":"forward","expr":[nft_match(json!({"ct":{"key":"state"}}),json!(["established","related"]),"in"),{"flow":{"op":"add","flowtable":"@ft"}}]}),

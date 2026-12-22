@@ -7,6 +7,7 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
         "CONFIG",
         "DHCP_EGRESS",
         "LAN_PREFIXES",
+        "INTERNAL_ROUTES",
         "FLOW_LOCK",
         "GROUP_PORT",
         "CIDR",
@@ -68,6 +69,14 @@ pub(super) fn validate_maps(ebpf: &Ebpf) -> Result<()> {
             24,
             xgateway_common::MAX_LANS * 2 + 1,
             0,
+        ),
+        (
+            "INTERNAL_ROUTES",
+            aya::maps::MapType::LpmTrie,
+            12,
+            4,
+            xgateway_common::MAX_INTERNAL_ROUTES,
+            1,
         ),
         (
             "LAN_PREFIXES",

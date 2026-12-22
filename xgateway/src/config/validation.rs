@@ -101,6 +101,51 @@ impl Config {
             {
                 bail!("LAN {} address must be a usable IPv4 host", lan.name);
             }
+            if lan.internal_routes.len() > xgateway_common::MAX_INTERNAL_ROUTES_PER_LAN as usize {
+                bail!("LAN {} has too many internal routes", lan.name);
+            }
+            let mut destinations = BTreeSet::new();
+            for route in &lan.internal_routes {
+                let dst = route.destination;
+                if dst.prefix_len() == 0
+                    || dst.addr() != dst.network()
+                    || dst.network().is_multicast()
+                    || dst.network().is_loopback()
+                    || !destinations.insert(dst)
+                    || self.lans.iter().any(|direct| {
+                        direct.address.contains(&dst.network())
+                            && dst.prefix_len() >= direct.address.prefix_len()
+                    })
+                {
+                    bail!(
+                        "LAN {} internal-route destination must be a unique canonical non-default CIDR outside directly connected LANs (an aggregate may contain them)",
+                        lan.name
+                    );
+                }
+                if !subnet.contains(&route.via)
+                    || route.via == gateway
+                    || route.via == subnet.network()
+                    || route.via == subnet.broadcast()
+                    || route.via.is_unspecified()
+                    || route.via.is_multicast()
+                    || route.via.is_loopback()
+                {
+                    bail!(
+                        "LAN {} internal-route via must be a different usable host on that LAN",
+                        lan.name
+                    );
+                }
+                if lan
+                    .dhcp
+                    .as_ref()
+                    .is_some_and(|dhcp| dhcp.range[0] <= route.via && route.via <= dhcp.range[1])
+                {
+                    bail!(
+                        "LAN {} internal-route via must be outside its DHCP pool",
+                        lan.name
+                    );
+                }
+            }
             let Some(dhcp) = &lan.dhcp else {
                 continue;
             };
@@ -155,6 +200,12 @@ impl Config {
                     bail!("LAN interfaces collide with TCP protection staging paths");
                 }
             }
+        }
+        if self
+            .internal_route_tables()
+            .any(|(_, table)| table == self.routing.table)
+        {
+            bail!("routing.table conflicts with an internal-route table");
         }
         if self.dns.listen_port == 0 || self.dns.upstreams.is_empty() {
             bail!("DNS requires a nonzero listen port and upstreams")

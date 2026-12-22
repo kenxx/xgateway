@@ -28,6 +28,7 @@ struct Namespace {
     client: String,
     second_client: String,
     upstream: String,
+    lan_switch: String,
     directory: PathBuf,
 }
 impl Drop for Namespace {
@@ -36,6 +37,7 @@ impl Drop for Namespace {
         let _ = ip(&["netns", "del", &self.client]);
         let _ = ip(&["netns", "del", &self.second_client]);
         let _ = ip(&["netns", "del", &self.upstream]);
+        let _ = ip(&["netns", "del", &self.lan_switch]);
         let _ = fs::remove_dir_all(&self.directory);
     }
 }
@@ -58,12 +60,14 @@ fn kernel_management_api() -> Result<()> {
         client,
         second_client,
         upstream,
+        lan_switch: format!("xg-api-switch-{}", std::process::id()),
         directory,
     };
     ip(&["netns", "add", &fixture.name])?;
     ip(&["netns", "add", &fixture.client])?;
     ip(&["netns", "add", &fixture.second_client])?;
     ip(&["netns", "add", &fixture.upstream])?;
+    ip(&["netns", "add", &fixture.lan_switch])?;
     ip(&["-n", &fixture.upstream, "link", "set", "lo", "up"])?;
     ip(&["-n", &fixture.client, "link", "set", "lo", "up"])?;
     ip(&["-n", &fixture.second_client, "link", "set", "lo", "up"])?;
@@ -116,6 +120,81 @@ fn kernel_management_api() -> Result<()> {
         "xga-upstream",
     ])?;
     ip(&["-n", &fixture.upstream, "link", "set", "xga-upstream", "up"])?;
+    // Secondary VLAN is shared by xgateway, the client and the Core next hop.
+    // The Core also owns 10.99.0.2 on the WAN: the route under test must pick
+    // the LAN next hop even though Linux's main table has a direct WAN route.
+    let switch = &fixture.lan_switch;
+    ip(&["-n", switch, "link", "add", "xga-br", "type", "bridge"])?;
+    ip(&["-n", switch, "link", "set", "xga-br", "up"])?;
+    ip(&[
+        "-n",
+        &fixture.name,
+        "link",
+        "set",
+        "xga-client2",
+        "netns",
+        switch,
+    ])?;
+    ip(&[
+        "-n",
+        switch,
+        "link",
+        "set",
+        "xga-client2",
+        "master",
+        "xga-br",
+    ])?;
+    for (port, peer, namespace) in [
+        ("xga-br-client", "xga-newclient", &fixture.name),
+        ("xga-br-core", "xga-core", &fixture.upstream),
+    ] {
+        ip(&[
+            "-n", switch, "link", "add", port, "type", "veth", "peer", "name", peer,
+        ])?;
+        ip(&["-n", switch, "link", "set", port, "master", "xga-br"])?;
+        ip(&["-n", switch, "link", "set", port, "up"])?;
+        ip(&["-n", switch, "link", "set", peer, "netns", namespace])?;
+    }
+    ip(&["-n", switch, "link", "set", "xga-client2", "up"])?;
+    ip(&[
+        "-n",
+        &fixture.name,
+        "link",
+        "set",
+        "xga-newclient",
+        "name",
+        "xga-client2",
+    ])?;
+    ip(&[
+        "-n",
+        &fixture.upstream,
+        "address",
+        "add",
+        "10.89.0.254/24",
+        "dev",
+        "xga-core",
+    ])?;
+    ip(&["-n", &fixture.upstream, "link", "set", "xga-core", "up"])?;
+    ip(&[
+        "-n",
+        &fixture.upstream,
+        "address",
+        "add",
+        "172.20.0.2/32",
+        "dev",
+        "lo",
+    ])?;
+    ip(&[
+        "-n",
+        &fixture.name,
+        "route",
+        "add",
+        "172.20.0.2/32",
+        "via",
+        "10.99.0.2",
+        "dev",
+        "xga-wan",
+    ])?;
     for (namespace, interface, address, gateway) in [
         (&fixture.client, "xga-client", "10.88.0.2/24", "10.88.0.1"),
         (
@@ -1826,6 +1905,10 @@ async fn kernel_api_helper() -> Result<()> {
         "    dhcp: null",
     );
     ensure!(mixed != yaml, "secondary fixture DHCP mapping missing");
+    let mixed = mixed.replace(
+        "    address: 10.89.0.1/24",
+        "    address: 10.89.0.1/24\n    internal-routes:\n      - destination: 10.0.0.0/8\n        via: 10.89.0.254",
+    );
     publish(&directory.join("config.yaml"), &mixed)?;
     let mut daemon = Daemon::start(&directory)?;
     let system = daemon.ready(&client).await?;
@@ -1835,11 +1918,164 @@ async fn kernel_api_helper() -> Result<()> {
         "runtime must expose DHCP mode per LAN: {system}"
     );
     independent_lan_services(&client, &directory, true).await?;
+    let host = get(&client, "/system/host").await?;
+    ensure!(
+        host["policy_routing"]["internal_routes"][0]["lan_id"] == "secondary"
+            && host["policy_routing"]["internal_routes"][0]["in_sync"] == true
+            && host["nftables"]["in_sync"] == true,
+        "internal routing and owned firewall must report healthy: {host}"
+    );
+    probe_internal_routes(&directory).await?;
+    daemon.stop().await?;
+    // Lookup rule/table must not survive a graceful stop.
+    let rules = Command::new("ip")
+        .args(["-4", "-N", "rule", "list"])
+        .output()?;
+    ensure!(
+        rules.status.success() && !String::from_utf8_lossy(&rules.stdout).contains("20001"),
+        "internal route policy rule leaked after shutdown"
+    );
+    let mut daemon = Daemon::start(&directory)?;
+    daemon.ready(&client).await?;
     daemon.stop().await?;
     dns_actor.abort();
     println!(
         "Actual daemon API passed: TCP/UDS auth, roles, SQLite selection, immutable validate/reload, no-op generations, provider/token drift, DNS clear, DHCP/stats/host reads, metrics auth, SSE replay, bounded shutdown and builtin selection restart persistence"
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "internal LAN-route client/server namespace helper"]
+async fn kernel_api_internal_route_probe() -> Result<()> {
+    use std::net::{Ipv4Addr, SocketAddr};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    ensure!(
+        std::env::var("XGATEWAY_KERNEL_TEST").as_deref() == Ok("1"),
+        "explicit VM opt in required"
+    );
+    let mode = std::env::var("XGW_ROUTE_PROBE_MODE")?;
+    let address: SocketAddr = std::env::var("XGW_ROUTE_PROBE_ADDRESS")?.parse()?;
+    let expected: Ipv4Addr = std::env::var("XGW_ROUTE_PROBE_EXPECTED_PEER")?.parse()?;
+    let ready = PathBuf::from(std::env::var_os("XGW_ROUTE_PROBE_READY").context("ready marker")?);
+    if mode == "server" {
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        publish(&ready, "ready")?;
+        let (mut stream, peer) =
+            tokio::time::timeout(Duration::from_secs(5), listener.accept()).await??;
+        ensure!(
+            peer.ip() == std::net::IpAddr::V4(expected),
+            "wrong TCP source at destination: {peer}, expected {expected}"
+        );
+        stream.write_all(b"route-ok").await?;
+    } else {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        let source: Ipv4Addr = std::env::var("XGW_ROUTE_PROBE_SOURCE")?.parse()?;
+        socket.bind((source, 0).into())?;
+        let mut stream =
+            tokio::time::timeout(Duration::from_secs(5), socket.connect(address)).await??;
+        ensure!(
+            stream.peer_addr()?.ip() == std::net::IpAddr::V4(expected),
+            "wrong TCP destination"
+        );
+        let mut payload = [0; 8];
+        tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut payload)).await??;
+        ensure!(&payload == b"route-ok", "unexpected payload");
+    }
+    Ok(())
+}
+
+async fn probe_internal_routes(directory: &Path) -> Result<()> {
+    let primary = std::env::var("XGATEWAY_API_CLIENT_NAMESPACE")?;
+    let secondary = std::env::var("XGATEWAY_API_SECOND_CLIENT_NAMESPACE")?;
+    let core = std::env::var("XGATEWAY_API_UPSTREAM_NAMESPACE")?;
+    // Both client-originated and Core-originated TCP, explicitly bound sources.
+    // LAN2 has no DHCP. Its unmatched destination and LAN1 still use WAN NAT.
+    for (label, from, source, to, address, expected) in [
+        (
+            "secondary-internal",
+            &secondary,
+            "10.89.0.99",
+            &core,
+            "10.99.0.2:4455",
+            "10.89.0.99",
+        ),
+        (
+            "secondary-wan",
+            &secondary,
+            "10.89.0.99",
+            &core,
+            "172.20.0.2:4455",
+            "10.99.0.1",
+        ),
+        (
+            "primary-wan",
+            &primary,
+            "10.88.0.2",
+            &core,
+            "10.99.0.2:4456",
+            "10.99.0.1",
+        ),
+        (
+            "core-inbound",
+            &core,
+            "10.99.0.2",
+            &secondary,
+            "10.89.0.99:4457",
+            "10.99.0.2",
+        ),
+        (
+            "direct-lan",
+            &secondary,
+            "10.89.0.99",
+            &primary,
+            "10.88.0.2:4458",
+            "10.89.0.99",
+        ),
+    ] {
+        let marker = directory.join(format!("route-{label}.ready"));
+        let spawn = |namespace: &str, mode: &str, peer: &str| -> Result<Helper> {
+            Ok(Helper(
+                Command::new("ip")
+                    .args(["netns", "exec", namespace])
+                    .arg(std::env::current_exe()?)
+                    .args([
+                        "kernel_api_internal_route_probe",
+                        "--exact",
+                        "--ignored",
+                        "--nocapture",
+                    ])
+                    .env("XGW_ROUTE_PROBE_MODE", mode)
+                    .env("XGW_ROUTE_PROBE_ADDRESS", address)
+                    .env("XGW_ROUTE_PROBE_EXPECTED_PEER", peer)
+                    .env("XGW_ROUTE_PROBE_SOURCE", source)
+                    .env("XGW_ROUTE_PROBE_READY", &marker)
+                    .spawn()?,
+            ))
+        };
+        let mut server = spawn(to, "server", expected)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() {
+            ensure!(
+                server.0.try_wait()?.is_none() && Instant::now() < deadline,
+                "{label}: probe server did not start"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let mut client = spawn(from, "client", address.split(':').next().unwrap())?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for helper in [&mut client, &mut server] {
+            loop {
+                if let Some(status) = helper.0.try_wait()? {
+                    ensure!(status.success(), "{label}: probe failed: {status}");
+                    break;
+                }
+                ensure!(Instant::now() < deadline, "{label}: probe timed out");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        println!("Internal route probe passed: {label}");
+    }
     Ok(())
 }
 

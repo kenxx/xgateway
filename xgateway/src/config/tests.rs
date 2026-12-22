@@ -202,7 +202,8 @@ fn legacy_lan_and_dhcp_normalize_to_default_without_losing_settings() {
         lan.lan_config(),
         LanConfig {
             interface: "ens19".into(),
-            address: "10.88.0.1/24".parse().unwrap()
+            address: "10.88.0.1/24".parse().unwrap(),
+            internal_routes: Vec::new(),
         }
     );
     let view = config.redacted_json();
@@ -820,4 +821,41 @@ fn dhcp_can_be_disabled_independently_without_removing_a_lan() {
     let legacy = network_source("lan: {interface: lan0, address: 10.88.0.1/24}");
     let gateway = Config::parse(&legacy).unwrap();
     assert!(gateway.lan(DEFAULT_LAN_NAME).unwrap().dhcp.is_none());
+}
+
+#[test]
+fn internal_routes_validate_without_dhcp_and_normalize_legacy_lan() {
+    let mut config = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    let route = crate::config::InternalRoute {
+        destination: "10.0.0.0/8".parse().unwrap(),
+        via: "10.88.0.2".parse().unwrap(),
+    };
+    config.lans[0].dhcp = None;
+    config.lans[0].internal_routes.push(route.clone());
+    config.validate().unwrap();
+    let legacy = include_str!("../../../config.example.yaml").replace(
+        "\n  address: 10.88.0.1/24",
+        "\n  address: 10.88.0.1/24\n  internal-routes:\n    - destination: 10.0.0.0/8\n      via: 10.88.0.2",
+    );
+    let parsed = Config::parse(&legacy).unwrap();
+    assert_eq!(parsed.lans[0].internal_routes, vec![route.clone()]);
+    assert_eq!(
+        parsed.redacted_json()["lan"]["internal-routes"][0]["via"],
+        "10.88.0.2"
+    );
+    for (dst, via) in [
+        ("0.0.0.0/0", "10.88.0.2"),
+        ("10.88.0.0/24", "10.88.0.2"),
+        ("10.99.0.1/24", "10.88.0.2"),
+        ("10.0.0.0/8", "10.88.0.1"),
+        ("10.0.0.0/8", "10.99.0.2"),
+    ] {
+        config.lans[0].internal_routes = vec![crate::config::InternalRoute {
+            destination: dst.parse().unwrap(),
+            via: via.parse().unwrap(),
+        }];
+        assert!(config.validate().is_err(), "must reject {dst} via {via}");
+    }
+    config.lans[0].internal_routes = vec![route.clone(), route];
+    assert!(config.validate().is_err());
 }

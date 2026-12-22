@@ -19,6 +19,9 @@ use std::{
 };
 use tokio::io::AsyncWriteExt;
 
+mod internal_routes;
+use internal_routes::InternalRouting;
+
 pub fn nft_rules(config: &Config, replace: bool) -> Result<String> {
     nft_rules_with_metrics(config, replace, None)
 }
@@ -141,6 +144,24 @@ pub fn nft_rules_with_metrics(
             }
         }
     }
+    // A configured internal destination must not silently fall back to WAN
+    // NAT if its policy route is lost. Keep these asymmetric flows on the
+    // normal kernel path, not the bidirectional flowtable.
+    for lan in &config.lans {
+        use std::fmt::Write;
+        for route in &lan.internal_routes {
+            writeln!(
+                forwarding_guard,
+                "        iifname \"{}\" ip daddr {} oifname \"{}\" drop;",
+                lan.interface, route.destination, config.wan.interface
+            )?;
+            writeln!(
+                forwarding_guard,
+                "        iifname \"{}\" ip daddr {} accept;",
+                lan.interface, route.destination
+            )?;
+        }
+    }
     let dns_guard = if dns_guard.is_empty() {
         dns_guard
     } else {
@@ -233,6 +254,7 @@ pub fn rule_matches(rule: &RuleMessage, config: &Config) -> bool {
 pub struct NetworkState {
     handle: Handle,
     connection: tokio::task::JoinHandle<()>,
+    internal_routing: InternalRouting,
     rule: Option<RuleMessage>,
     route: Option<RouteMessage>,
     addresses: Vec<(String, AddressMessage)>,
@@ -266,6 +288,7 @@ impl NetworkState {
         let mut state = Self {
             handle,
             connection,
+            internal_routing: InternalRouting::default(),
             rule: None,
             route: None,
             addresses: Vec::new(),
@@ -518,6 +541,15 @@ impl NetworkState {
             found = Some(requested)
         }
         self.route = found;
+        self.internal_routing
+            .install(
+                &self.handle,
+                &self.ownership,
+                &mut self.owned_resources,
+                config,
+                &self.lan_instances,
+            )
+            .await?;
         Ok(())
     }
     pub async fn cleanup(&mut self) -> Result<()> {
@@ -547,6 +579,9 @@ impl NetworkState {
                 }
             }
         }
+        self.internal_routing
+            .cleanup(&self.handle, &mut failures)
+            .await;
         if let Some(rule) = self.rule.take()
             && let Err(e) = self.handle.rule().del(rule.clone()).execute().await
         {
@@ -580,10 +615,10 @@ impl NetworkState {
             }
         }
         for (key, path, original, applied) in std::mem::take(&mut self.sysctl).into_iter().rev() {
-            let interface = self
-                .lan_instances
-                .keys()
-                .find(|interface| path == format!("/proc/sys/net/ipv4/conf/{interface}/rp_filter"));
+            let interface = self.lan_instances.keys().find(|interface| {
+                path == format!("/proc/sys/net/ipv4/conf/{interface}/rp_filter")
+                    || path == format!("/proc/sys/net/ipv4/conf/{interface}/send_redirects")
+            });
             if interface.is_some_and(|interface| unknown_interfaces.contains(interface)) {
                 self.sysctl.push((key, path, original, applied));
                 continue;
@@ -683,6 +718,7 @@ mod tests {
             name: "office".into(),
             interface: "ens20".into(),
             address: "10.89.0.1/24".parse().unwrap(),
+            internal_routes: Vec::new(),
             dhcp: Some(crate::config::DhcpConfig {
                 range: [
                     "10.89.0.100".parse().unwrap(),
@@ -694,6 +730,24 @@ mod tests {
         });
         config.validate().unwrap();
         config
+    }
+    #[test]
+    fn internal_routes_do_not_change_wan_nat_and_are_scoped_before_offload() {
+        let mut config = multi_lan_sample();
+        config.lans[1]
+            .internal_routes
+            .push(crate::config::InternalRoute {
+                destination: "10.0.0.0/8".parse().unwrap(),
+                via: "10.89.0.2".parse().unwrap(),
+            });
+        config.validate().unwrap();
+        let rules = nft_rules(&config, false).unwrap();
+        let drop = "iifname \"ens20\" ip daddr 10.0.0.0/8 oifname \"ens18\" drop;";
+        let pass = "iifname \"ens20\" ip daddr 10.0.0.0/8 accept;";
+        assert!(rules.find(drop).unwrap() < rules.find(pass).unwrap());
+        assert!(rules.find(pass).unwrap() < rules.find("flow add @ft").unwrap());
+        assert!(rules.contains("oifname \"ens18\" masquerade;"));
+        assert!(!rules.contains("iifname \"ens19\" ip daddr 10.0.0.0/8"));
     }
     #[test]
     fn multi_lan_rules_share_wan_nat_and_allow_routing_between_lans() {

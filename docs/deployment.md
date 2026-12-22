@@ -169,3 +169,24 @@ python3 scripts/build-release.py aarch64-unknown-linux-gnu
 200 MiB 是历史容量控制目标，**不是阻止所有 SQLite 写入的绝对上限**。关键状态、暂时无法释放的回放历史、长读取占用的 WAL 或一次正在完成的事务可能使实际文件暂时超过目标。系统保留关键状态并报告压力，而不是让 DHCP 和恢复事务因 `SQLITE_FULL` 失败。
 
 流量统计还受分钟/小时行数、终身身份数量和单次写入准入限制；容量不足会缩短可查询历史，不删除已记录的终身累计。具体口径和限制见[流量统计](traffic-accounting.md)。
+
+
+## 内网回流路由（可选）
+
+如果 xgateway 是某个 VLAN 的默认网关，而三层 Core 仍负责内网 VLAN 互访，可在对应 LAN 配置，例如：
+
+```yaml
+lans:
+  - name: vlan11
+    interface: eth1
+    address: 192.168.11.254/24
+    internal-routes:
+      - destination: 192.168.0.0/16
+        via: 192.168.11.1
+```
+
+这段仅示例 LAN，其他必填配置照常保留。旧版单 LAN 写法将相同的 `internal-routes` 放在 `lan` 下。省略即保持原行为。本功能不需要 DHCP；下一跳必须在本 LAN，且在任何启用的 DHCP 动态池外。目标 CIDR 不允许默认路由，允许包含直连 LAN 的聚合，较精确的本实例 LAN 网段仍使用直连。多个目标按最长前缀匹配。固定 DHCP 出口绑定仍优先于此功能；不改变固定出口的 fail-closed 设计。
+
+未绑定固定出口的匹配流量绕过代理与 DNS 拦截，Linux 只对该入接口执行专用策略路由，经 Core 原地址转发，不经 WAN SNAT。内网流量从 WAN 意外出接口时丢弃，避免静默回退到 NAT；公网转发维持现有行为。Core 必须能够到达目标且不能把目标再交回 xgateway。经过 Core 的请求与经过 xgateway 的应答仍可能不完全对称；请实测内网两方向的新 TCP 连接及防火墙。现有连接的 conntrack NAT 不被主动清空。
+
+每个启用 LAN 使用专用 IPv4 路由表（20000..20031，根据 LAN 名称排序）和规则优先级 101，要求不被其他软件占用。启用时关闭相应 LAN 的 ICMP redirects（及 all 的 send_redirects），停止时按所有权恢复。配置变更需按正常 service restart 流程，禁止强制杀进程后直接修改路由配置；发现冲突将拒绝启动。Host 状态可核对 internal_routes。修改之前先备份配置，使用 `xgatewayd --check -c /etc/xgateway/config.yaml` 检查，再重启；在一个非关键客户端验证后逐步推广。
