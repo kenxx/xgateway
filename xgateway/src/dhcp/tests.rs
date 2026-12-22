@@ -1042,6 +1042,7 @@ async fn revoke_guard_blocks_every_identity_survives_refresh_and_restart() {
     );
     let revoked = manager.revoke("02:00:00:00:00:01", &id).await.unwrap();
     assert!(!revoked.already_revoked);
+    assert!(!manager.view(10).unwrap().degraded);
     assert_eq!(revoked.revoked.hold_until, 3761);
     assert!(store.load_leases(100).await.unwrap().is_empty());
     assert!(
@@ -1751,6 +1752,14 @@ async fn multi_lan_revoke_static_binding_guard_and_expiration_remain_scoped() {
     let guest_id = current_id(&guest, 1);
     let guest_guard_id = current_id(&guest, 2);
     let guest_rows = store.load_lan_leases("guest", 100).await.unwrap();
+    let view = guest.view(10).unwrap();
+    let static_rows: Vec<_> = view.items.iter().filter(|row| row.static_binding).collect();
+    assert_eq!(static_rows.len(), 1);
+    assert_eq!(static_rows[0].kind, "lease");
+    assert!(static_rows[0].expires_at.is_some());
+    assert!(!static_rows[0].can_revoke);
+    assert_eq!(view.pool.reserved_in_pool, 1);
+    assert_eq!(view.pool.active_static_in_pool, 1);
     assert!(
         home.revoke("02:00:00:00:00:01", &guest_id)
             .await

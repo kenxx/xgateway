@@ -81,8 +81,8 @@ pub(super) fn bpf_configs(snapshot: &Snapshot) -> Vec<(String, xgateway_common::
             }
             if lan
                 .dhcp
-                .static_leases
                 .iter()
+                .flat_map(|config| &config.static_leases)
                 .any(|lease| lease.egress.is_some())
             {
                 flags |= xgateway_common::DHCP_EGRESS_ENABLED;

@@ -371,18 +371,22 @@ export default function OverviewPage() {
                     </span>
                     <Badge
                       tone={
-                        component.status === 'ok'
-                          ? 'success'
-                          : component.status === 'failed'
-                            ? 'danger'
-                            : 'warning'
+                        component.enabled === false
+                          ? 'neutral'
+                          : component.status === 'ok'
+                            ? 'success'
+                            : component.status === 'failed'
+                              ? 'danger'
+                              : 'warning'
                       }
                     >
-                      {component.status === 'ok'
-                        ? '正常'
-                        : component.status === 'failed'
-                          ? '失败'
-                          : '降级'}
+                      {component.enabled === false
+                        ? '已关闭'
+                        : component.status === 'ok'
+                          ? '正常'
+                          : component.status === 'failed'
+                            ? '失败'
+                            : '降级'}
                     </Badge>
                   </div>
                   {component.message && (

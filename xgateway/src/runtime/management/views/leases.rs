@@ -8,10 +8,15 @@ impl GatewayApi {
         endpoint: &str,
         query: &BTreeMap<String, String>,
         view: &mut ReadView,
+        config: &Config,
     ) -> Result<()> {
         if matches!(endpoint, "/dhcp/leases" | "/stats" | "/system/health") {
             let snapshots = if endpoint == "/dhcp/leases" {
                 if let Some(lan) = query.get("lan") {
+                    let network = config.lan(lan).context("lan_not_found")?;
+                    if network.dhcp.is_none() {
+                        return Ok(());
+                    }
                     vec![self.dhcp.lan(lan)?.snapshot(10_000).await?]
                 } else {
                     self.dhcp.snapshot_all(10_000).await?
@@ -27,10 +32,8 @@ impl GatewayApi {
                         .insert("/dhcp/leases".into(), "row_limit".into());
                 }
                 if leases.degraded && endpoint == "/system/health" {
-                    if view.health["status"] != "failed" {
-                        view.health["status"] = json!("degraded");
-                    }
-                    view.health["components"]["dhcp"]["status"] = json!("degraded");
+                    // A conservative guard deadline does not mean DHCP cannot serve.
+                    view.health["components"]["dhcp"]["guard_timing_uncertain"] = json!(true);
                 }
                 let mut pool = serde_json::to_value(leases.pool)?;
                 pool["lan_id"] = json!(leases.lan_id);

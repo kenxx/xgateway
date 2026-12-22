@@ -24,11 +24,11 @@
 # 或使用管理 API 的配置校验/候选提交流程。加载失败保留上一有效配置。
 # 可热更新：节点、组、规则、provider、DHCP 池/租期/绑定、DNS 上游/策略/grace、
 # flow、proxy.block-quic、API tokens。已有连接通常继续使用原来的选择。
-# 需要重启：LAN 增删/名称/接口/地址、DHCP 绑定的 egress、WAN 接口、storage.path、routing、dns.listen-port、
+# 需要重启：LAN 增删/名称/接口/地址、DHCP 启停、DHCP 绑定的 egress、WAN 接口、storage.path、routing、dns.listen-port、
 # proxy.port-base，以及 API 启停/listen/unix-socket/ui-directory/allow-lan/metrics-auth。
 # 涉及接口、地址或路由的变化应先按部署步骤停机重配，再启动服务。
 #
-# 顶层必填：wan、storage、dns、rules，以及 lans 或旧版 lan + dhcp。
+# 顶层必填：wan、storage、dns、rules，以及 lans 或旧版 lan；dhcp 可省略。
 # 两种 LAN 格式互斥；旧版写法会转换为名称为 default 的一个 LAN。
 # 可省略：routing、nodes、groups、flow、proxy、rule-providers、api；各自默认见下文。
 # 当前网关数据面为 IPv4，DHCP 为 DHCPv4；没有 IPv6 网关/RA/DHCPv6 配置。
@@ -69,7 +69,7 @@
 # 旧数据库升级后原租约/身份/撤销保护归属 default：旧 LAN 改成列表时保留此名称。
 # 新增 LAN 使用不同名称；不要为重新分配旧租约而改名，改名视为一个新的 LAN 身份。
 # 增删 LAN 或改 name/interface/address 需要重启；仅重排列表示例不改变 LAN 身份。
-# 每 LAN 的 DHCP 池/租期/固定绑定仍可热更新；管理租约使用 ?lan=<name> 指定作用域。
+# 每 LAN 可独立关闭 DHCP（需重启）；已启用的 DHCP 池/租期/固定绑定仍可热更新；管理租约使用 ?lan=<name> 指定作用域。
 # 多 LAN 撤销租约时必须明确 LAN 名称；后台从当前行携带 lan_id，防止误撤销。
 # PVE 可为同一 VM 提供多张分别带 VLAN Tag 的网卡；标签在 PVE 终结，VM 内填普通接口。
 #
@@ -116,7 +116,7 @@ routing:
 # 3. DHCPv4：动态池、租期、MAC 固定分配
 # =============================================================================
 # 旧单 LAN 写在顶层；使用 lans 时，把本段字段分别放进每个 lans 项的 dhcp。
-# DHCP 是必需服务，没有 enabled 开关；监听 LAN 的 UDP 67。
+# 需要 DHCP 时保留本段，监听本 LAN 的 UDP 67；关闭写 dhcp: null 或省略本段。
 # 同一广播域应避免其他 DHCP 服务同时发放相互冲突的地址/网关。
 dhcp:
   # 必填：[起始 IP, 结束 IP]，包含两个端点，起始不能大于结束。

@@ -25,7 +25,8 @@ fn config() -> Config {
 fn dhcp_egress_pins_a_node_and_redirects_only_gateway_dns() {
     let previous = config();
     let mut bound = previous.clone();
-    bound.lans[0].dhcp.static_leases[0].egress = Some(crate::config::DhcpEgress {
+    let dhcp = bound.lans[0].dhcp.as_mut().unwrap();
+    dhcp.static_leases[0].egress = Some(crate::config::DhcpEgress {
         node: "hk1".into(),
         dns: "1.1.1.1".parse().unwrap(),
     });
@@ -78,11 +79,8 @@ fn dhcp_egress_pins_a_node_and_redirects_only_gateway_dns() {
         .is_err()
     );
 
-    bound.lans[0].dhcp.static_leases[0]
-        .egress
-        .as_mut()
-        .unwrap()
-        .node = "DIRECT".into();
+    let dhcp = bound.lans[0].dhcp.as_mut().unwrap();
+    dhcp.static_leases[0].egress.as_mut().unwrap().node = "DIRECT".into();
     assert!(bound.validate().is_err());
 }
 fn multi_lan_config() -> Config {
@@ -91,11 +89,11 @@ fn multi_lan_config() -> Config {
     office.name = "office".into();
     office.interface = "ens20".into();
     office.address = "10.89.0.1/24".parse().unwrap();
-    office.dhcp.range = [
+    office.dhcp.as_mut().unwrap().range = [
         "10.89.0.100".parse().unwrap(),
         "10.89.0.250".parse().unwrap(),
     ];
-    office.dhcp.static_leases.clear();
+    office.dhcp.as_mut().unwrap().static_leases.clear();
     config.lans.push(office);
     config.validate().unwrap();
     config
@@ -126,7 +124,7 @@ fn multi_lan_bpf_configuration_and_topology_are_scoped_by_name() {
     let mut reordered = config.clone();
     reordered.lans.reverse();
     assert!(reload_compatible(&config, &reordered).is_ok());
-    reordered.lans[0].dhcp.lease = Duration::from_secs(3600);
+    reordered.lans[0].dhcp.as_mut().unwrap().lease = Duration::from_secs(3600);
     assert!(reload_compatible(&config, &reordered).is_ok());
     reordered.lans[0].name = "renamed".into();
     assert!(reload_compatible(&config, &reordered).is_err());
@@ -366,7 +364,7 @@ fn maintenance_registry_release_invalidates_preparation_without_generation_chang
 async fn dhcp_update_waits_for_acknowledgment_and_propagates_rejection() {
     let (tx, mut commands) = tokio::sync::mpsc::channel(4);
     let mut desired = config();
-    desired.lans[0].dhcp.lease = Duration::from_secs(3600);
+    desired.lans[0].dhcp.as_mut().unwrap().lease = Duration::from_secs(3600);
     let actor = tokio::spawn(async move {
         let command: DhcpUpdate = commands.recv().await.unwrap();
         assert_eq!(command.config.lease, Duration::from_secs(3600));

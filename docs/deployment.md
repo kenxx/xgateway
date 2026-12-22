@@ -19,17 +19,17 @@ sudo xgateway-setup \
   --lan-address 10.88.0.1/24
 ```
 
-`arm64` 将文件名中的 `amd64` 换成 `arm64`。安装包不会复制示例配置、猜测网卡或启动一个未配置的网关。setup 所需的三个参数对应真实网络环境：LAN/VLAN 接口必须已存在，WAN 必须已配置正常 IPv4 上游连接和默认路由。交换机/无线控制器需将对应 SSID 的 VLAN 交给该 LAN 接口，该 VLAN 的其他 DHCP server/relay 需由管理员停用。setup 不创建 VLAN、不配置 WAN、不停止其他系统服务。
+`arm64` 将文件名中的 `amd64` 换成 `arm64`。安装包不会复制示例配置、猜测网卡或启动一个未配置的网关。setup 所需的三个参数对应真实网络环境：LAN/VLAN 接口必须已存在，WAN 必须已配置正常 IPv4 上游连接和默认路由。交换机/无线控制器需将对应 SSID 的 VLAN 交给该 LAN 接口，启用本机 DHCP 时该 VLAN 的冲突 DHCP server/relay 需由管理员处理。setup 不创建 VLAN、不配置 WAN、不停止其他系统服务。
 
 setup 非交互执行，并完成：
 
 - 检查 Linux/BTF、二进制架构、真实网卡、WAN 默认路由、LAN 网段冲突和本地 DHCP/DNS 端口冲突。
 - 生成 root 所有的 `0600 /etc/xgateway/config.yaml`；state、runtime 和配置目录设为 `0700`。
-- 自动选择不包含网关、网络地址和广播地址的 DHCP 范围，最多 151 个地址；也可显式传入 `--dhcp-range 10.88.0.100,10.88.0.250`。
+- 自动选择不包含网关、网络地址和广播地址的 DHCP 范围，最多 151 个地址；也可显式传入 `--dhcp-range 10.88.0.100,10.88.0.250`。只需网关时可用 `--no-dhcp`，无需生成地址池。
 - 默认 `MATCH,DIRECT`，不含代理密钥，开启 root-only `/run/xgateway/api.sock`，不开放 TCP 管理端口。DNS 默认经 DIRECT 使用 `1.1.1.1`、`8.8.8.8`，可重复传入 `--dns-upstream IPV4` 替换。
 - 调用 daemon 的 `--check` 校验，再启用并启动 systemd 服务，确认 Unix socket API 已就绪。
 
-自动 DHCP 范围不能探测静态地址或其他机器的地址占用。已有静态设备时应明确选择空闲池，并配置静态租约；不要将 setup 用于仍有其他 DHCP 服务的 VLAN。
+自动 DHCP 范围不能探测静态地址或其他机器的地址占用。已有静态设备时应明确选择空闲池，并配置静态租约。已有其他 DHCP 服务且不打算替换时，用 `--no-dhcp`。
 
 首次配置若在写入后启动失败，会在核对文件仍属于本次操作后移除新配置，可修正环境并用相同命令重试；并发替换的配置会保留。
 
@@ -37,12 +37,12 @@ setup 非交互执行，并完成：
 
 ## 一个实例接入多个 LAN
 
-PVE 给同一 VM 增加分别接入各 VLAN 的虚拟网卡；VLAN 标签由 PVE 处理，VM 内各网卡分别对应一个 LAN。先停服务，按 `config.example.yaml` 的多 LAN 示例，把旧顶层 `lan` 和 `dhcp` 两段替换为 `lans` 列表，每项提供 `name`、`interface`、`address` 和 `dhcp`。新旧格式不能混用。
+PVE 给同一 VM 增加分别接入各 VLAN 的虚拟网卡；VLAN 标签由 PVE 处理，VM 内各网卡分别对应一个 LAN。先停服务，按 `config.example.yaml` 的多 LAN 示例，把旧顶层 `lan` 和 `dhcp` 两段替换为 `lans` 列表，每项提供 `name`、`interface`和 `address`；每个 LAN 各自配置 `dhcp`，写 `dhcp: null` 或省略即关闭。新旧格式不能混用。
 
 - 支持 1..32 个 LAN，各名称、接口唯一，各网段互不重叠，也不能与 WAN 当前 IPv4 网段重叠。
 - 原 LAN 使用 `name: default`，保持原地址和地址池，可继续恢复旧租约；新增 LAN 使用其他稳定名称，例如 `office`、`iot`。
 - 每个 LAN 客户端获得各自的网关和 DNS 地址，共用 WAN、规则、SS 节点、代理组及 DNS 缓存。LAN 间直接路由互通。
-- LAN 增删、改名、接口或网关地址变更需要重启；各 LAN 的 DHCP 池、租期、固定绑定支持热更新。
+- LAN 增删、改名、接口或网关地址变更或启停 DHCP 需要重启；已启用 LAN 的 DHCP 池、租期、固定绑定支持热更新。
 - `xgateway-setup` 初次生成兼容的单 LAN 配置；`--enable-web` 可读取已有多 LAN 配置，并对任一 LAN 网段执行管理监听权限检查。
 
 升级前停服务并备份 `/var/lib/xgateway`（包括 SQLite 数据库及其 WAL/SHM 文件）。新版本首次打开数据库时，在事务中把旧租约、身份和撤销保护迁移到 `default` 作用域；其他 LAN 的分配、续租和撤销不会操作这些记录。数据库升级后不要直接使用旧 daemon 读取，应保留对应版本备份用于回退。

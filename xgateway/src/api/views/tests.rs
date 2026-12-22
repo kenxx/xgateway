@@ -387,11 +387,11 @@ fn multi_lan_view() -> ReadView {
     config.lans[0].name = "primary".into();
     config.lans[0].interface = "lan-main".into();
     config.lans[0].address = "10.88.0.1/24".parse().unwrap();
-    config.lans[0].dhcp.range = [
+    config.lans[0].dhcp.as_mut().unwrap().range = [
         "10.88.0.100".parse().unwrap(),
         "10.88.0.200".parse().unwrap(),
     ];
-    config.lans[0].dhcp.static_leases = vec![crate::config::StaticLease {
+    config.lans[0].dhcp.as_mut().unwrap().static_leases = vec![crate::config::StaticLease {
         egress: None,
         mac: "02:00:00:00:00:01".into(),
         ip: "10.88.0.50".parse().unwrap(),
@@ -400,11 +400,11 @@ fn multi_lan_view() -> ReadView {
     guest.name = "guest".into();
     guest.interface = "lan-guest".into();
     guest.address = "10.89.0.1/24".parse().unwrap();
-    guest.dhcp.range = [
+    guest.dhcp.as_mut().unwrap().range = [
         "10.89.0.100".parse().unwrap(),
         "10.89.0.200".parse().unwrap(),
     ];
-    guest.dhcp.static_leases[0].ip = "10.89.0.50".parse().unwrap();
+    guest.dhcp.as_mut().unwrap().static_leases[0].ip = "10.89.0.50".parse().unwrap();
     config.lans.push(guest);
     config.validate().unwrap();
     view

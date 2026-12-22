@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn reload_compatible(previous: &Config, next: &Config) -> Result<()> {
     if !management::restart_fields(previous, next).is_empty() {
         bail!(
-            "live changes to interfaces, LAN address, database path, routing or listener ports are not yet supported; previous configuration retained"
+            "live changes to interfaces, LAN address, database path, routing, DHCP enablement or listener ports are not yet supported; previous configuration retained"
         )
     }
     Ok(())

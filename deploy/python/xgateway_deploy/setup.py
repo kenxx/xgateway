@@ -204,7 +204,9 @@ def run_configuration(args, config, encoded, old_config):
         raise
     print(f"configuration installed: {CONFIG}")
     if not args.enable_web:
-        print(f"DHCP pool: {','.join(config['dhcp']['range'])}; routing: DIRECT; API: root-only Unix socket")
+        dhcp = config["dhcp"]
+        dhcp_summary = f"DHCP pool: {','.join(dhcp['range'])}" if dhcp is not None else "DHCP disabled"
+        print(f"{dhcp_summary}; routing: DIRECT; API: root-only Unix socket")
         print("for multiple LANs, edit lans in the configuration following config.example.yaml")
     else:
         print("existing gateway configuration retained; API: root-only Unix socket plus explicit TCP listener")
@@ -241,7 +243,9 @@ def main():
     parser.add_argument("--lan-interface", help="existing LAN/VLAN interface (required for initial setup)")
     parser.add_argument("--wan-interface", help="existing upstream interface with an IPv4 default route (required for initial setup)")
     parser.add_argument("--lan-address", help="gateway host CIDR, e.g. 10.88.0.1/24 (required for initial setup)")
-    parser.add_argument("--dhcp-range", help="START,END; otherwise choose a pool excluding the gateway")
+    dhcp = parser.add_mutually_exclusive_group()
+    dhcp.add_argument("--no-dhcp", action="store_true", help="do not serve DHCP on the LAN")
+    dhcp.add_argument("--dhcp-range", help="START,END; otherwise choose a pool excluding the gateway")
     parser.add_argument("--dns-upstream", action="append", help="IPv4 DNS server; repeatable (default: 1.1.1.1 and 8.8.8.8)")
     parser.add_argument("--force", action="store_true", help="replace configuration with a private backup and restart if needed")
     parser.add_argument("--no-start", action="store_true", help="write validated configuration without enabling or starting service")
@@ -252,7 +256,7 @@ def main():
     if args.enable_web:
         if not args.web_listen:
             parser.error("--enable-web requires --web-listen")
-        if args.force or any((args.lan_interface, args.wan_interface, args.lan_address, args.dhcp_range, args.dns_upstream)):
+        if args.force or any((args.lan_interface, args.wan_interface, args.lan_address, args.dhcp_range, args.no_dhcp, args.dns_upstream)):
             parser.error("--enable-web only changes API settings; omit --force and LAN/WAN/DHCP/DNS parameters")
     elif not all((args.lan_interface, args.wan_interface, args.lan_address)):
         parser.error("initial setup requires --lan-interface, --wan-interface and --lan-address")

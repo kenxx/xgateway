@@ -74,7 +74,7 @@ def build_config(args):
         "wan": {"interface": wan},
         "storage": {"path": "/var/lib/xgateway/xgateway.db"},
         "routing": {"fwmark": 1, "table": 100},
-        "dhcp": {"range": dhcp_pool(address, args.dhcp_range), "lease": "12h"},
+        "dhcp": None if args.no_dhcp else {"range": dhcp_pool(address, args.dhcp_range), "lease": "12h"},
         "dns": {"listen-port": 53, "grace": "60s", "upstreams": [{"name": "direct", "servers": upstreams, "via": "DIRECT"}], "default-upstream": "direct"},
         "nodes": [], "groups": [],
         "proxy": {"port-base": 7890, "block-quic": False},

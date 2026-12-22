@@ -70,16 +70,16 @@ fn multi_lan_config() -> Config {
     config.lans[0].name = "primary".into();
     config.lans[0].interface = "lan-main".into();
     config.lans[0].address = "10.88.0.1/24".parse().unwrap();
-    config.lans[0].dhcp.range = [
+    config.lans[0].dhcp.as_mut().unwrap().range = [
         "10.88.0.100".parse().unwrap(),
         "10.88.0.200".parse().unwrap(),
     ];
-    config.lans[0].dhcp.static_leases.clear();
+    config.lans[0].dhcp.as_mut().unwrap().static_leases.clear();
     let mut guest = config.lans[0].clone();
     guest.name = "guest".into();
     guest.interface = "lan-guest".into();
     guest.address = "10.89.0.1/24".parse().unwrap();
-    guest.dhcp.range = [
+    guest.dhcp.as_mut().unwrap().range = [
         "10.89.0.100".parse().unwrap(),
         "10.89.0.200".parse().unwrap(),
     ];
@@ -96,10 +96,12 @@ fn multi_lan_topology_requires_restart_but_reordering_and_dhcp_changes_do_not() 
     assert!(restart_fields(&config, &reordered).is_empty());
 
     let mut dhcp = config.clone();
-    dhcp.lans[1].dhcp.range[0] = "10.89.0.150".parse().unwrap();
-    dhcp.lans[1].dhcp.lease = Duration::from_secs(3600);
+    dhcp.lans[1].dhcp.as_mut().unwrap().range[0] = "10.89.0.150".parse().unwrap();
+    dhcp.lans[1].dhcp.as_mut().unwrap().lease = Duration::from_secs(3600);
     dhcp.lans[1]
         .dhcp
+        .as_mut()
+        .unwrap()
         .static_leases
         .push(crate::config::StaticLease {
             egress: None,
@@ -126,7 +128,7 @@ fn multi_lan_topology_requires_restart_but_reordering_and_dhcp_changes_do_not() 
             extra.name = "office".into();
             extra.interface = "lan-office".into();
             extra.address = "10.90.0.1/24".parse().unwrap();
-            extra.dhcp.range = [
+            extra.dhcp.as_mut().unwrap().range = [
                 "10.90.0.100".parse().unwrap(),
                 "10.90.0.200".parse().unwrap(),
             ];
@@ -297,4 +299,15 @@ async fn multi_lan_revoke_recovery_keeps_persisted_scope_after_restart_or_lan_re
             .unwrap();
         assert_eq!(guard_lan, expected_lan);
     }
+}
+
+#[test]
+fn enabling_or_disabling_dhcp_requires_restart_on_the_affected_lan() {
+    let before = multi_lan_config();
+    let mut after = before.clone();
+    after.lans[1].dhcp = None;
+    after.validate().unwrap();
+    assert_eq!(restart_fields(&before, &after), vec!["lans.dhcp"]);
+    assert_eq!(restart_fields(&after, &before), vec!["lans.dhcp"]);
+    assert_eq!(before.lans[0], after.lans[0]);
 }

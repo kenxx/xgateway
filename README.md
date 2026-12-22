@@ -1,6 +1,6 @@
 # xgateway
 
-为一个或多个 LAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。每个 LAN 独立分配地址，共享出口和代理规则。分流由 tc/eBPF 完成，支持内核直连及 Shadowsocks 2022 代理。
+为一个或多个 LAN 提供 DHCP、DNS 和透明代理的 Linux IPv4 网关。每个 LAN 可独立启停 DHCP，共享出口和代理规则。分流由 tc/eBPF 完成，支持内核直连及 Shadowsocks 2022 代理。
 
 提供 IPv4 多 LAN 网关、Web 管理后台、HTTP/Unix socket API、`xgatewayctl` 和可选 Prometheus 出口。管理接口路径为 `/api/v1`，实现契约见[管理 API](docs/api-v0.2.md)与[OpenAPI 3.1](docs/openapi.json)，代码职责见[架构说明](docs/architecture.md)。
 
@@ -27,7 +27,7 @@
 - 网关运行需要 root、`CAP_NET_ADMIN`、`CAP_NET_RAW`、`CAP_BPF` 及绑定低端口的权限。
 - `/sys/fs/bpf` 挂载 bpffs，供最小 TCP 保护 hook 与 map 持久 pin。
 
-`xgatewayd` 管理 LAN 地址、sysctl、策略路由、独占的 `inet xgateway` nftables 表及 TCX link。WAN 应已由宿主机提供正常上游连接和默认路由。无线控制器/交换机需要将该 SSID 的 VLAN 送到 LAN 接口，并停用该 VLAN 上其他 DHCP server/relay。
+`xgatewayd` 管理 LAN 地址、sysctl、策略路由、独占的 `inet xgateway` nftables 表及 TCX link。WAN 应已由宿主机提供正常上游连接和默认路由。无线控制器/交换机需要将该 SSID 的 VLAN 送到 LAN 接口，开启本机 DHCP 的 VLAN 应避免其他 DHCP server/relay 发放冲突配置。
 
 ## 构建
 
@@ -134,7 +134,9 @@ lans:
 
 旧的 `lan` + 顶层 `dhcp` 写法仍有效，自动视为 `name: default`；新旧格式不能混用。旧数据库租约迁移到 `default`，因此改用列表时原 LAN 应保留该名称。更换 LAN 名称相当于新的租约作用域。升级数据库前保留停机备份，旧版本不能直接读取升级后的租约 schema。
 
-增加/删除 LAN 或修改名称、网卡、网关地址需要重启；每个 LAN 的 DHCP 池、租期和固定绑定仍支持热更新。`xgateway-setup` 首次初始化继续生成兼容的单 LAN 配置，多 LAN 可按[完整配置示例](config.example.yaml)修改。
+增加/删除 LAN 或修改名称、网卡、网关地址需要重启，启停 DHCP 也需要重启；已启用 LAN 的 DHCP 池、租期和固定绑定仍支持热更新。`xgateway-setup` 首次初始化继续生成兼容的单 LAN 配置，多 LAN 可按[完整配置示例](config.example.yaml)修改。
+
+在对应 LAN 写 `dhcp: null` 或省略该段即可只提供 IPv4 网关、DNS 和分流。旧单 LAN 写法也可将顶层 `dhcp` 设为 `null`。关闭后本机不在该接口监听 DHCP、不续租、不应用该段里的固定分配及 `egress`；不会清空 SQLite，也不会立即撤回客户端已有租约。迁移时先安排静态 IP（掩码、网关、DNS）或由其他 DHCP 服务下发；若仍希望 xgateway 分流，默认网关应指向 xgateway 的 LAN 地址。
 
 管理租约可通过 `GET /api/v1/dhcp/leases?lan=office` 筛选，响应行及地址池含 `lan_id`。多 LAN 撤销操作必须携带 `?lan=office`，后台会自动使用当前行的 LAN。
 

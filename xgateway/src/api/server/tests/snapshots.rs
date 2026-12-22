@@ -169,11 +169,11 @@ async fn dhcp_fixture() -> (Router, Arc<DhcpBackend>) {
     lan_b.name = "lan_b".into();
     lan_b.interface = "ens20".into();
     lan_b.address = "10.89.0.1/24".parse().unwrap();
-    lan_b.dhcp.range = [
+    lan_b.dhcp.as_mut().unwrap().range = [
         "10.89.0.100".parse().unwrap(),
         "10.89.0.250".parse().unwrap(),
     ];
-    lan_b.dhcp.static_leases.clear();
+    lan_b.dhcp.as_mut().unwrap().static_leases.clear();
     config.lans = vec![lan_a, lan_b];
     let backend = Arc::new(DhcpBackend {
         inner: fixture.backend,

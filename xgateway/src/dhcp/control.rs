@@ -169,6 +169,7 @@ impl LeaseManager {
         let in_pool = |ip: Ipv4Addr| ip >= self.range[0] && ip <= self.range[1];
         let mut items = Vec::new();
         let mut unavailable = BTreeSet::new();
+        let mut active_reservations = BTreeSet::new();
         let mut pool = DhcpPoolView {
             start: self.range[0],
             end: self.range[1],
@@ -187,6 +188,9 @@ impl LeaseManager {
         {
             let identity = self.identities.get(&lease.mac);
             let static_binding = self.reservations.get(&lease.mac) == Some(&lease.ip);
+            if static_binding {
+                active_reservations.insert(lease.mac.as_str());
+            }
             if in_pool(lease.ip) {
                 unavailable.insert(lease.ip);
                 if static_binding {
@@ -223,6 +227,11 @@ impl LeaseManager {
             if in_pool(ip) {
                 pool.reserved_in_pool += 1;
                 unavailable.insert(ip);
+            }
+            // The active lease already represents this exact MAC/IP reservation.
+            // Leave a separate row when a client is still using an old address.
+            if active_reservations.contains(mac.as_str()) {
+                continue;
             }
             items.push(DhcpItem {
                 lan_id: self.lan_id.clone(),

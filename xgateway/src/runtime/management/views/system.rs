@@ -41,7 +41,7 @@ impl GatewayApi {
             );
             if endpoint == "/system" {
                 let (tcp, udp, guards) = self.guard_summary()?;
-                let lans = snapshot.config.lans.iter().map(|lan| json!({"lan_id":lan.name,"name":lan.name,"interface":lan.interface,"address":lan.address.to_string()})).collect::<Vec<_>>();
+                let lans = snapshot.config.lans.iter().map(|lan| json!({"lan_id":lan.name,"name":lan.name,"interface":lan.interface,"address":lan.address.to_string(),"dhcp_enabled":lan.dhcp.is_some()})).collect::<Vec<_>>();
                 let legacy_lan = (snapshot.config.lans.len() == 1).then(|| json!({"name":snapshot.config.lans[0].interface,"address":snapshot.config.lans[0].address.to_string()}));
                 view.system = json!({"version":env!("CARGO_PKG_VERSION"),"git_commit":option_env!("XGATEWAY_GIT_COMMIT").unwrap_or("unknown"),
                 "api_version":"v1","started_at":self.started_at,"uptime_ms":self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
@@ -152,7 +152,7 @@ impl GatewayApi {
             view.health = json!({"status":if attached==Some(false) {"failed"}else if attached.is_none()||protection_attached!=Some(true)||nodes_down>0||direct_down||host_bad||!pending.is_empty()||overdue||orphaned>0||statistics_degraded||storage_degraded{"degraded"}else{"ok"},
             "components":{"ebpf":{"status":ebpf_status,"attached":attached,"checked_at":view.meta.observed_at,
                 "message":if actual.is_err(){json!("kernel attachment inspection failed")}else{Value::Null}},
-                "termination_enforcement":{"status":if protection_attached==Some(true){"ok"}else{"degraded"},"attached":protection_attached},"dns":{"status":"ok"},"dhcp":{"status":"ok"},"proxy":{"status":"ok"},"storage":storage,
+                "termination_enforcement":{"status":if protection_attached==Some(true){"ok"}else{"degraded"},"attached":protection_attached},"dns":{"status":"ok"},"dhcp":{"status":"ok","enabled":snapshot.config.lans.iter().any(|lan| lan.dhcp.is_some())},"proxy":{"status":"ok"},"storage":storage,
                 "host_state":{"status":if host_bad{"degraded"}else{"ok"},"checked_at":host_state.checked_at,
                     "policy_routing":policy_routing_health(&host_state.policy_routing)},
                 "control":{"status":if pending.is_empty()&&!overdue&&orphaned==0{"ok"}else{"degraded"},"orphaned_reservations":orphaned,"safe_close_delayed":overdue},"statistics":{"status":if statistics_degraded{"degraded"}else{"ok"},"lost_packets_total":lost_packets,"dns_decision_overflow_total":dns_overflow.to_string()},"nodes":nodes}});
