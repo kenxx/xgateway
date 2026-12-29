@@ -149,7 +149,7 @@ impl HostExecutor for MockExecutor {
             let value = match (program, argv.as_slice()) {
                 ("nft", ["-j", "list", "table", "inet", "xgateway"]) => self.nft.clone(),
                 ("ip", ["-4", "-N", "-j", "rule", "list"]) => self.rules.clone(),
-                ("ip", ["-4", "-N", "-j", "route", "list", "table", _]) => self.routes.clone(),
+                ("ip", ["-4", "-N", "-j", "route", "list", "table", table]) => self.routes.get(*table).cloned().unwrap_or_else(|| self.routes.clone()),
                 ("ip", ["-4", "-j", "address", "show", "dev", interface]) => {
                     self.interfaces.lock().unwrap().get(*interface).cloned().context("unknown mock interface")?
                 }
@@ -247,6 +247,8 @@ fn multi_lan_config(path: std::path::PathBuf) -> Config {
         interface: "ens20".into(),
         address: "10.89.0.1/24".parse().unwrap(),
         internal_routes: Vec::new(),
+        return_gateway: None,
+        return_networks: Vec::new(),
         dhcp: Some(DhcpConfig {
             range: [
                 "10.89.0.100".parse().unwrap(),
@@ -565,4 +567,42 @@ async fn unknown_commands_do_not_report_synchronized() {
     assert_eq!(snapshot.in_sync, None);
     assert!(snapshot.sysctl.iter().all(|s| s.actual.is_none()));
     assert_eq!(snapshot.nftables["in_sync"], Value::Null);
+}
+
+#[tokio::test]
+async fn return_routes_report_drift_using_iproute_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = multi_lan_config(dir.path().join("store.db"));
+    config.lans[0].return_gateway = Some("10.88.0.2".parse().unwrap());
+    config.lans[0].return_networks = vec!["192.168.0.0/16".parse().unwrap()];
+    config.validate().unwrap();
+    let mut executor = synchronized_executor(&config);
+    let fixture = Arc::get_mut(&mut executor).unwrap();
+    fixture.rules = json!([
+        {"priority":100,"fwmark":config.routing.fwmark,"table":config.routing.table},
+        {"priority":102,"dst":"192.168.0.0","dstlen":16,"table":254,"suppress_prefixlen":15},
+        {"priority":103,"dst":"192.168.0.0","dstlen":16,"table":20100},
+        {"priority":104,"dst":"192.168.0.0","dstlen":16,"action":"7"}
+    ]);
+    fixture.routes = json!({"100":[{"type":"local","dst":"default","dev":"lo"}],
+        "20100":[{"dst":"192.168.0.0/16","gateway":"10.88.0.2","dev":config.lans[0].interface}]
+    });
+    let host = HostManager::with_executor(&config, None, executor.clone())
+        .await
+        .unwrap();
+    let snapshot = host.snapshot(42).await;
+    assert_eq!(snapshot.policy_routing["return_routes"][0]["in_sync"], true);
+    assert_eq!(snapshot.policy_routing["in_sync"], true);
+    drop(host);
+    let fixture = Arc::get_mut(&mut executor).unwrap();
+    fixture.routes["20100"] = json!([]);
+    let host = HostManager::with_executor(&config, None, executor)
+        .await
+        .unwrap();
+    let snapshot = host.snapshot(42).await;
+    assert_eq!(
+        snapshot.policy_routing["return_routes"][0]["routes_present"],
+        false
+    );
+    assert_eq!(snapshot.policy_routing["in_sync"], false);
 }

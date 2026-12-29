@@ -73,6 +73,13 @@ fn nft_record(kind: &str, value: Value) -> Value {
 fn nft_match(left: Value, right: Value, op: &str) -> Value {
     json!({"match":{"op":op,"left":left,"right":right}})
 }
+fn nft_prefix(net: ipnet::Ipv4Net) -> Value {
+    if net.prefix_len() == 32 {
+        json!(net.network())
+    } else {
+        json!({"prefix":{"addr":net.network(),"len":net.prefix_len()}})
+    }
+}
 /// Expected declarations and expressions for our exclusive inet table.
 pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Result<Value> {
     let devices = std::iter::once(config.wan.interface.clone())
@@ -92,11 +99,13 @@ pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Resu
             "chain",
             json!({"family":"inet","table":"xgateway","name":"postrouting","type":"nat","hook":"postrouting","prio":100,"policy":"accept"}),
         ),
-        nft_record(
-            "rule",
-            json!({"family":"inet","table":"xgateway","chain":"postrouting","expr":[nft_match(json!({"meta":{"key":"oifname"}}),json!(config.wan.interface),"=="),{"masquerade":null}]}),
-        ),
     ];
+    for (_, net) in config.return_scopes() {
+        items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"postrouting","expr":[
+            nft_match(json!({"payload":{"protocol":"ip","field":"daddr"}}), nft_prefix(net), "=="), {"return":null}
+        ]})));
+    }
+    items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"postrouting","expr":[nft_match(json!({"meta":{"key":"oifname"}}),json!(config.wan.interface),"=="),{"masquerade":null}]})));
     if config.egress_bindings().next().is_some() {
         items.push(nft_record("chain",json!({"family":"inet","table":"xgateway","name":"dhcp_egress_dns","type":"filter","hook":"input","prio":-9,"policy":"accept"})));
     }
@@ -150,6 +159,16 @@ pub fn expected_nft_json(config: &Config, metrics: Option<SocketAddrV4>) -> Resu
                 ingress, target, nft_match(json!({"meta":{"key":"oifname"}}),json!(config.wan.interface),"=="), {"drop":null}
             ]})));
             items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"forward","expr":[ingress,target,{"accept":null}]})));
+        }
+    }
+    for (lan, net) in config.return_scopes() {
+        for (interface_field, address_field) in [("iifname", "saddr"), ("oifname", "daddr")] {
+            items.push(nft_record("rule", json!({"family":"inet","table":"xgateway","chain":"forward","expr":[
+                nft_match(json!({"meta":{"key":interface_field}}),json!(lan.interface),"=="),
+                nft_match(json!({"payload":{"protocol":"ip","field":address_field}}),nft_prefix(net),"=="),
+                nft_match(json!({"payload":{"protocol":"ip","field":address_field}}),nft_prefix(lan.address.trunc()),"!="),
+                {"accept":null}
+            ]})));
         }
     }
     items.push(nft_record(

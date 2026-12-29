@@ -32,6 +32,14 @@ pub(in crate::runtime) fn restart_fields(old: &Config, next: &Config) -> Vec<Str
     }) {
         changed.push("lans.internal-routes".into());
     }
+    if next.lans.iter().any(|lan| {
+        old.lan(&lan.name).is_some_and(|before| {
+            before.return_gateway != lan.return_gateway
+                || before.return_networks != lan.return_networks
+        })
+    }) {
+        changed.push("lans.return-gateway".into());
+    }
     fn bindings(config: &Config) -> BTreeMap<(&str, Ipv4Addr, String), &crate::config::DhcpEgress> {
         config
             .egress_bindings()

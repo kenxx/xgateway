@@ -79,6 +79,9 @@ pub(super) fn bpf_configs(snapshot: &Snapshot) -> Vec<(String, xgateway_common::
             if !lan.internal_routes.is_empty() {
                 flags |= xgateway_common::INTERNAL_ROUTES_ENABLED;
             }
+            if snapshot.config.return_scopes().next().is_some() {
+                flags |= xgateway_common::RETURN_NETWORKS_ENABLED;
+            }
             if snapshot.config.proxy.block_quic {
                 flags |= xgateway_common::BLOCK_QUIC;
             }

@@ -173,7 +173,7 @@ async fn failed_batch_keeps_termination_locks_until_rollback_finishes() {
         // Poll a competing request at the exact rollback boundary. It must
         // wait for serialization, before it can see an uninstalled preparation.
         assert!(entry.termination_lock.try_lock().is_err());
-        let mut competing = Box::pin(registry.terminate(&entry.id));
+        let mut competing = std::pin::pin!(registry.terminate(&entry.id));
         let waker = futures::task::noop_waker();
         assert!(
             competing

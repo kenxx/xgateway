@@ -11,7 +11,7 @@ pub(super) struct InternalRouting {
     routes: Vec<RouteMessage>,
 }
 
-fn rule_table(rule: &RuleMessage) -> u32 {
+pub(super) fn rule_table(rule: &RuleMessage) -> u32 {
     rule.attributes
         .iter()
         .find_map(|attribute| match attribute {
@@ -20,7 +20,7 @@ fn rule_table(rule: &RuleMessage) -> u32 {
         })
         .unwrap_or(u32::from(rule.header.table))
 }
-fn route_table(route: &RouteMessage) -> u32 {
+pub(super) fn route_table(route: &RouteMessage) -> u32 {
     route
         .attributes
         .iter()
@@ -55,7 +55,7 @@ fn rule_matches_lan(rule: &RuleMessage, lan: &LanNetwork, table: u32) -> bool {
         })
 }
 
-fn destination(route: &RouteMessage) -> Option<Ipv4Net> {
+pub(super) fn destination(route: &RouteMessage) -> Option<Ipv4Net> {
     let address = route
         .attributes
         .iter()
@@ -66,7 +66,7 @@ fn destination(route: &RouteMessage) -> Option<Ipv4Net> {
     Ipv4Net::new(address, route.header.destination_prefix_length).ok()
 }
 
-fn same_route(actual: &RouteMessage, expected: &RouteMessage) -> bool {
+pub(super) fn same_route(actual: &RouteMessage, expected: &RouteMessage) -> bool {
     route_table(actual) == route_table(expected)
         && destination(actual) == destination(expected)
         && actual.header.kind == expected.header.kind

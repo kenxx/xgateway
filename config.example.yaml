@@ -24,7 +24,7 @@
 # 或使用管理 API 的配置校验/候选提交流程。加载失败保留上一有效配置。
 # 可热更新：节点、组、规则、provider、DHCP 池/租期/绑定、DNS 上游/策略/grace、
 # flow、proxy.block-quic、API tokens。已有连接通常继续使用原来的选择。
-# 需要重启：LAN 增删/名称/接口/地址、DHCP 启停、DHCP 绑定的 egress、LAN internal-routes、WAN 接口、storage.path、routing、dns.listen-port、
+# 需要重启：LAN 增删/名称/接口/地址、DHCP 启停、DHCP 绑定的 egress、LAN internal-routes/return-gateway/return-networks、WAN 接口、storage.path、routing、dns.listen-port、
 # proxy.port-base，以及 API 启停/listen/unix-socket/ui-directory/allow-lan/metrics-auth。
 # 涉及接口、地址或路由的变化应先按部署步骤停机重配，再启动服务。
 #
@@ -95,6 +95,14 @@ lan:
   # internal-routes:
   #   - destination: 192.168.0.0/16
   #     via: 10.88.0.2
+
+  # 可选：为经 Core/Router PBR 进入本 LAN 的跨子网客户端提供回程网关。
+  # 默认回程范围为 RFC1918 三个私网聚合，保留宿主的更具体直连/静态路由。
+  # 下一跳必须是本 LAN 其他可用地址，且不能处于 DHCP 动态池或静态租约中。
+  # 多个 LAN 都启用时必须配置互不重叠的 return-networks（仅 RFC1918 子网）。
+  # return-gateway: 10.88.0.2
+  # return-networks:
+  #   - 192.168.0.0/16
 
 wan:
   # 必填：通向上级网络的出口接口，不能与任意 LAN 的 interface 相同。

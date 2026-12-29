@@ -51,8 +51,15 @@ fn account_packet(ctx: &TcContext, p: xgateway_common::traffic::TrafficPacket, u
     } else {
         (p.destination, p.source)
     };
-    if LAN_PREFIXES.get(&Key::new(32, client)).is_none()
+    let direct = LAN_PREFIXES.get(&Key::new(32, client)).is_some();
+    let routed = config.flags & xgateway_common::RETURN_NETWORKS_ENABLED != 0
+        && RETURN_NETWORKS
+            .get(&Key::new(32, client))
+            .is_some_and(|owner| *owner == ifindex);
+    if (!direct && !routed)
         || LAN_PREFIXES.get(&Key::new(32, remote)).is_some()
+        || (config.flags & xgateway_common::RETURN_NETWORKS_ENABLED != 0
+            && RETURN_NETWORKS.get(&Key::new(32, remote)).is_some())
         || remote == config.lan_addr
         || (matches!(p.protocol, 6 | 17)
             && if upload {
@@ -135,7 +142,7 @@ fn account_packet(ctx: &TcContext, p: xgateway_common::traffic::TrafficPacket, u
                 (*counter).download = (*counter).download.wrapping_add(bytes);
             }
             if known {
-                (*counter).mac = p.mac;
+                (*counter).mac = if direct { p.mac } else { [0; 6] };
                 (*counter).last_seen_ns = bpf_ktime_get_ns();
             }
         }

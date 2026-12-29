@@ -146,6 +146,46 @@ impl Config {
                     );
                 }
             }
+            if lan.return_gateway.is_none() && !lan.return_networks.is_empty() {
+                bail!("LAN {} return-networks requires return-gateway", lan.name);
+            }
+            if let Some(via) = lan.return_gateway {
+                if !subnet.contains(&via)
+                    || via == gateway
+                    || via == subnet.network()
+                    || via == subnet.broadcast()
+                    || via.is_unspecified()
+                    || via.is_loopback()
+                    || via.is_multicast()
+                    || lan.dhcp.as_ref().is_some_and(|dhcp| {
+                        (dhcp.range[0] <= via && via <= dhcp.range[1])
+                            || dhcp.static_leases.iter().any(|lease| lease.ip == via)
+                    })
+                {
+                    bail!(
+                        "LAN {} return-gateway must be a different usable host outside its DHCP allocations",
+                        lan.name
+                    );
+                }
+                if lan.effective_return_networks().len()
+                    > xgateway_common::MAX_INTERNAL_ROUTES_PER_LAN as usize
+                {
+                    bail!("LAN {} has too many return-networks", lan.name);
+                }
+                for net in lan.effective_return_networks() {
+                    if net.addr() != net.network()
+                        || !DEFAULT_RETURN_NETWORKS.iter().any(|private| {
+                            private.prefix_len() <= net.prefix_len()
+                                && private.contains(&net.network())
+                        })
+                    {
+                        bail!(
+                            "LAN {} return-networks must be canonical RFC1918 CIDRs",
+                            lan.name
+                        );
+                    }
+                }
+            }
             let Some(dhcp) = &lan.dhcp else {
                 continue;
             };
@@ -200,6 +240,24 @@ impl Config {
                     bail!("LAN interfaces collide with TCP protection staging paths");
                 }
             }
+        }
+        let scopes: Vec<_> = self.return_scopes().collect();
+        for (index, (lan, net)) in scopes.iter().enumerate() {
+            for (other, prefix) in &scopes[index + 1..] {
+                if net.contains(&prefix.network()) || prefix.contains(&net.network()) {
+                    bail!(
+                        "LAN {} and {} have overlapping return-networks; assign disjoint scopes",
+                        lan.name,
+                        other.name
+                    );
+                }
+            }
+        }
+        if self.return_route_tables().next().is_some()
+            && (RETURN_ROUTE_TABLE_BASE..RETURN_ROUTE_TABLE_BASE + xgateway_common::MAX_LANS)
+                .contains(&self.routing.table)
+        {
+            bail!("routing.table conflicts with a return-route table");
         }
         if self
             .internal_route_tables()
