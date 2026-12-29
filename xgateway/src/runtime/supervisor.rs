@@ -278,6 +278,9 @@ pub(super) async fn run_initialized(
                 maps.install_internal_route(&lan.interface, route.destination)?;
             }
         }
+        for (lan, net) in snapshot.config.return_scopes() {
+            maps.install_return_network(&lan.interface, net)?;
+        }
         for entry in snapshot.registry.all_entries() {
             maps.set_group_port(entry.id as u32, snapshot.config.proxy.port_base + entry.id)?;
         }

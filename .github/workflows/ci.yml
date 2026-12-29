@@ -4,6 +4,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # New commits supersede PR checks. Release CI is isolated by commit and retained.
 concurrency:
@@ -101,4 +102,7 @@ jobs:
         env:
           XGATEWAY_EBPF_OBJECT: ${{ github.workspace }}/target/bpfel-unknown-none/release/xgateway-ebpf
       - name: Linux 6.12 kernel and daemon tests in isolated VM
+        # Draft PRs can run the ordinary checks without a VM. Mark ready for
+        # review to run the full suite again; main always runs kernel tests.
+        if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
         run: python3 scripts/kernel-vm.py --daemon target/debug/xgatewayd

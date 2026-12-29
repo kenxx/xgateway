@@ -10,8 +10,9 @@ pub use types::{
     ApiConfig, ApiRole, ApiTokenConfig, Config, DEFAULT_LAN_NAME, DhcpConfig, DhcpEgress,
     DnsConfig, DnsUpstream, FlowConfig, GroupConfig, GroupKind, INTERNAL_ROUTE_RULE_PRIORITY,
     INTERNAL_ROUTE_TABLE_BASE, InternalRoute, LanConfig, LanNetwork, LbStrategy, NodeConfig,
-    ProviderConfig, ProxyConfig, RoutingConfig, RuntimeConfig, StaticLease, StorageConfig,
-    WanConfig,
+    ProviderConfig, ProxyConfig, RETURN_MAIN_PRIORITY, RETURN_ROUTE_PRIORITY,
+    RETURN_ROUTE_TABLE_BASE, RETURN_UNREACHABLE_PRIORITY, RoutingConfig, RuntimeConfig,
+    StaticLease, StorageConfig, WanConfig,
 };
 pub use validation::valid_interface;
 pub(crate) use validation::valid_proxy_name;

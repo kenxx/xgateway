@@ -14,6 +14,8 @@ fn configuration() -> (DhcpConfig, LanConfig) {
             interface: "test0".into(),
             address: "10.0.0.1/24".parse().unwrap(),
             internal_routes: Vec::new(),
+            return_gateway: None,
+            return_networks: Vec::new(),
         },
     )
 }

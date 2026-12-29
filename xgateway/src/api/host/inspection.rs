@@ -27,19 +27,27 @@ pub fn sysctl_expectations(config: &Config) -> Vec<(String, String, String)> {
             "0".into(),
         )
     }));
-    if config.internal_route_tables().next().is_some() {
+    if config.internal_route_tables().next().is_some()
+        || config.return_route_tables().next().is_some()
+    {
         expected.push((
             "net.ipv4.conf.all.send_redirects".into(),
             "/proc/sys/net/ipv4/conf/all/send_redirects".into(),
             "0".into(),
         ));
-        expected.extend(config.internal_route_tables().map(|(lan, _)| {
-            (
-                format!("net.ipv4.conf.{}.send_redirects", lan.interface),
-                format!("/proc/sys/net/ipv4/conf/{}/send_redirects", lan.interface),
-                "0".into(),
-            )
-        }));
+        expected.extend(
+            config
+                .lans
+                .iter()
+                .filter(|lan| !lan.internal_routes.is_empty() || lan.return_gateway.is_some())
+                .map(|lan| {
+                    (
+                        format!("net.ipv4.conf.{}.send_redirects", lan.interface),
+                        format!("/proc/sys/net/ipv4/conf/{}/send_redirects", lan.interface),
+                        "0".into(),
+                    )
+                }),
+        );
     }
     expected
 }
@@ -71,6 +79,31 @@ impl HostManager {
             });
             json!({"lan_id":lan.name,"table":table,"rule_present":rule_present,"routes_present":routes_present,
                 "in_sync":combine([rule_present,routes_present]),"error":observed.err().map(|error|error.to_string())})
+        })).await
+    }
+
+    async fn inspect_return_routes(&self, rules: Option<&Value>) -> Vec<Value> {
+        use crate::config::{
+            RETURN_MAIN_PRIORITY, RETURN_ROUTE_PRIORITY, RETURN_UNREACHABLE_PRIORITY,
+        };
+        futures::future::join_all(self.config.return_route_tables().map(|(lan, table)| async move {
+            let observed = self.command_json("ip", &["-4", "-N", "-j", "route", "list", "table", &table.to_string()]).await;
+            let scopes = lan.effective_return_networks();
+            let rule_present = rules.and_then(Value::as_array).map(|rules| scopes.iter().all(|net| {
+                let matches = |rule: &Value, priority: u32| {
+                    numeric_u32(&rule["priority"]) == Some(priority) && rule_scope(rule) == Some(*net)
+                        && rule.get("iif").is_none() && rule.get("oif").is_none() && rule.get("fwmark").is_none()
+                };
+                rules.iter().filter(|rule| matches(rule, RETURN_MAIN_PRIORITY) && numeric_u32(&rule["table"]) == Some(254)
+                    && numeric_u32(&rule["suppress_prefixlen"]) == Some(u32::from(net.prefix_len()) - 1)).count() == 1
+                    && rules.iter().filter(|rule| matches(rule, RETURN_ROUTE_PRIORITY) && numeric_u32(&rule["table"]) == Some(table)).count() == 1
+                    && rules.iter().filter(|rule| matches(rule, RETURN_UNREACHABLE_PRIORITY)
+                        && (rule["action"] == "unreachable" || numeric_u32(&rule["action"]) == Some(7))).count() == 1
+            }));
+            let routes_present = observed.as_ref().ok().and_then(Value::as_array).map(|routes| routes.len() == scopes.len() && scopes.iter().all(|net| {
+                routes.iter().any(|route| route_destination(route) == Some(*net) && route["gateway"] == lan.return_gateway.expect("enabled gateway").to_string() && route["dev"] == lan.interface)
+            }));
+            json!({"lan_id":lan.name,"table":table,"rule_present":rule_present,"routes_present":routes_present,"in_sync":combine([rule_present,routes_present]),"error":observed.err().map(|e|e.to_string())})
         })).await
     }
 
@@ -121,12 +154,16 @@ impl HostManager {
                 .and_then(Value::as_array)
                 .map(|routes| routes.iter().any(local_route_matches));
             let internal_routes = self.inspect_internal_routes(rules.as_ref().ok()).await;
+            let return_routes = self.inspect_return_routes(rules.as_ref().ok()).await;
             let routing_sync = combine(
-                [rule_present, route_present]
-                    .into_iter()
-                    .chain(internal_routes.iter().map(|item| item["in_sync"].as_bool())),
+                [rule_present, route_present].into_iter().chain(
+                    internal_routes
+                        .iter()
+                        .chain(return_routes.iter())
+                        .map(|item| item["in_sync"].as_bool()),
+                ),
             );
-            let policy_routing = json!({"expected":{"rule":expected_rule,"route":{"type":"local","dst":"default","dev":"lo","table":self.config.routing.table}},"actual":{"rules":rules.as_ref().ok(),"routes":routes.as_ref().ok()},"rule_present":rule_present,"route_present":route_present,"internal_routes":internal_routes,"in_sync":routing_sync,"error":rules.as_ref().err().map(ToString::to_string).or_else(||routes.as_ref().err().map(ToString::to_string))});
+            let policy_routing = json!({"expected":{"rule":expected_rule,"route":{"type":"local","dst":"default","dev":"lo","table":self.config.routing.table}},"actual":{"rules":rules.as_ref().ok(),"routes":routes.as_ref().ok()},"rule_present":rule_present,"route_present":route_present,"internal_routes":internal_routes,"return_routes":return_routes,"in_sync":routing_sync,"error":rules.as_ref().err().map(ToString::to_string).or_else(||routes.as_ref().err().map(ToString::to_string))});
             let expected = expected_nft_json(&self.config, self.metrics)
                 .expect("validated host configuration");
             let expected_digest = nft_digest(&expected);
@@ -196,6 +233,16 @@ impl HostManager {
                 bpf_maps: vec![],
             },
         }
+    }
+}
+fn rule_scope(rule: &Value) -> Option<ipnet::Ipv4Net> {
+    let dst = rule["dst"].as_str()?;
+    if let Some(len) = numeric_u32(&rule["dstlen"]) {
+        ipnet::Ipv4Net::new(dst.parse().ok()?, u8::try_from(len).ok()?).ok()
+    } else {
+        dst.parse()
+            .ok()
+            .or_else(|| ipnet::Ipv4Net::new(dst.parse().ok()?, 32).ok())
     }
 }
 fn route_destination(route: &Value) -> Option<ipnet::Ipv4Net> {

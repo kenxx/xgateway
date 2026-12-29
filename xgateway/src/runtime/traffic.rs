@@ -82,9 +82,9 @@ pub(super) async fn collect_traffic(api: &GatewayApi) -> Result<()> {
     let mut proxy_lost = api.selector.sessions.traffic.lost();
     for sample in captured {
         active_sources.insert(sample.source.clone());
-        let Some(lan) = config.lans.iter().find(|lan| match sample.ip {
-            std::net::IpAddr::V4(ip) => lan.address.contains(&ip),
-            _ => false,
+        let Some(lan) = (match sample.ip {
+            std::net::IpAddr::V4(ip) => config.client_lan(ip),
+            _ => None,
         }) else {
             // Leave unbound counters alive: their cumulative sum must never
             // decrease when reporting unattributed traffic across collections.

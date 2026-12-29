@@ -21,6 +21,8 @@ use tokio::io::AsyncWriteExt;
 
 mod internal_routes;
 use internal_routes::InternalRouting;
+mod return_routes;
+use return_routes::ReturnRouting;
 
 pub fn nft_rules(config: &Config, replace: bool) -> Result<String> {
     nft_rules_with_metrics(config, replace, None)
@@ -162,6 +164,27 @@ pub fn nft_rules_with_metrics(
             )?;
         }
     }
+    let mut return_nat = String::new();
+    for (lan, net) in config.return_scopes() {
+        use std::fmt::Write;
+        // Routed clients can return through another ingress path. Prevent flow
+        // offload of those asymmetric paths, without disabling ordinary direct LAN flows.
+        writeln!(
+            forwarding_guard,
+            "        iifname \"{}\" ip saddr {net} ip saddr != {} accept;",
+            lan.interface,
+            lan.address.trunc()
+        )?;
+        writeln!(
+            forwarding_guard,
+            "        oifname \"{}\" ip daddr {net} ip daddr != {} accept;",
+            lan.interface,
+            lan.address.trunc()
+        )?;
+        // Internal networks retain their original source address even where a
+        // more-specific connected main route points to WAN.
+        writeln!(return_nat, "        ip daddr {net} return;")?;
+    }
     let dns_guard = if dns_guard.is_empty() {
         dns_guard
     } else {
@@ -192,7 +215,7 @@ pub fn nft_rules_with_metrics(
     }}
     chain postrouting {{
         type nat hook postrouting priority 100;
-        oifname "{wan}" masquerade;
+{return_nat}        oifname "{wan}" masquerade;
     }}
 }}
 "#
@@ -255,6 +278,7 @@ pub struct NetworkState {
     handle: Handle,
     connection: tokio::task::JoinHandle<()>,
     internal_routing: InternalRouting,
+    return_routing: ReturnRouting,
     rule: Option<RuleMessage>,
     route: Option<RouteMessage>,
     addresses: Vec<(String, AddressMessage)>,
@@ -289,6 +313,7 @@ impl NetworkState {
             handle,
             connection,
             internal_routing: InternalRouting::default(),
+            return_routing: ReturnRouting::default(),
             rule: None,
             route: None,
             addresses: Vec::new(),
@@ -550,6 +575,15 @@ impl NetworkState {
                 &self.lan_instances,
             )
             .await?;
+        self.return_routing
+            .install(
+                &self.handle,
+                &self.ownership,
+                &mut self.owned_resources,
+                config,
+                &self.lan_instances,
+            )
+            .await?;
         Ok(())
     }
     pub async fn cleanup(&mut self) -> Result<()> {
@@ -579,6 +613,9 @@ impl NetworkState {
                 }
             }
         }
+        self.return_routing
+            .cleanup(&self.handle, &mut failures)
+            .await;
         self.internal_routing
             .cleanup(&self.handle, &mut failures)
             .await;
@@ -719,6 +756,8 @@ mod tests {
             interface: "ens20".into(),
             address: "10.89.0.1/24".parse().unwrap(),
             internal_routes: Vec::new(),
+            return_gateway: None,
+            return_networks: Vec::new(),
             dhcp: Some(crate::config::DhcpConfig {
                 range: [
                     "10.89.0.100".parse().unwrap(),
@@ -891,5 +930,24 @@ mod tests {
         let mut c = sample();
         c.wan.interface = "x\"; flush ruleset".into();
         assert!(nft_rules(&c, false).is_err());
+    }
+    #[test]
+    fn return_gateway_keeps_public_masquerade_and_skips_asymmetric_offload() {
+        let mut config = multi_lan_sample();
+        config.lans[1].return_gateway = Some("10.89.0.2".parse().unwrap());
+        config.validate().unwrap();
+        let rules = nft_rules(&config, false).unwrap();
+        let src = "iifname \"ens20\" ip saddr 192.168.0.0/16 ip saddr != 10.89.0.0/24 accept;";
+        let dst = "oifname \"ens20\" ip daddr 192.168.0.0/16 ip daddr != 10.89.0.0/24 accept;";
+        assert!(rules.find(src).unwrap() < rules.find("flow add @ft").unwrap());
+        assert!(rules.find(dst).unwrap() < rules.find("flow add @ft").unwrap());
+        for network in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] {
+            assert!(
+                rules.find(&format!("ip daddr {network} return;")).unwrap()
+                    < rules.find("masquerade;").unwrap()
+            );
+        }
+        let baseline = nft_rules(&multi_lan_sample(), false).unwrap();
+        assert!(!baseline.contains("ip daddr 192.168.0.0/16 return;"));
     }
 }

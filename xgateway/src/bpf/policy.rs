@@ -76,6 +76,33 @@ impl Bpf {
         Ok(())
     }
 
+    pub(crate) fn install_return_network(
+        &mut self,
+        interface: &str,
+        network: ipnet::Ipv4Net,
+    ) -> Result<()> {
+        ensure!(
+            self.links.is_empty(),
+            "return networks are installed before attachment"
+        );
+        let ifindex = *self
+            .lan_interfaces
+            .get(interface)
+            .context("return-network LAN is missing")?;
+        let key = Key::new(
+            u32::from(network.prefix_len()),
+            xgateway_common::ipv4_key(network.network().octets()),
+        );
+        let mut map = LpmTrie::<_, u32, u32>::try_from(
+            self.ebpf
+                .map_mut("RETURN_NETWORKS")
+                .context("RETURN_NETWORKS map missing")?,
+        )?;
+        map.insert(&key, ifindex, 0)
+            .context("install return network")?;
+        Ok(())
+    }
+
     pub fn set_config(&mut self, mut config: Config) -> Result<()> {
         ensure!(
             self.attached_interfaces.len() <= 1,

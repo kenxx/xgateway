@@ -463,3 +463,14 @@ fn configuration_memory_policy_changes_require_restart() {
     after.runtime.config_memory_limit_mib *= 2;
     assert!(management::restart_fields(&before, &after).contains(&"runtime".into()));
 }
+
+#[test]
+fn return_gateway_policy_changes_require_restart() {
+    let before = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    let mut after = before.clone();
+    after.lans[0].return_gateway = Some("10.88.0.2".parse().unwrap());
+    assert!(management::restart_fields(&before, &after).contains(&"lans.return-gateway".into()));
+    let before = after.clone();
+    after.lans[0].return_networks = vec!["192.168.0.0/16".parse().unwrap()];
+    assert!(management::restart_fields(&before, &after).contains(&"lans.return-gateway".into()));
+}

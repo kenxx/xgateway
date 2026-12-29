@@ -204,6 +204,8 @@ fn legacy_lan_and_dhcp_normalize_to_default_without_losing_settings() {
             interface: "ens19".into(),
             address: "10.88.0.1/24".parse().unwrap(),
             internal_routes: Vec::new(),
+            return_gateway: None,
+            return_networks: Vec::new(),
         }
     );
     let view = config.redacted_json();
@@ -857,5 +859,116 @@ fn internal_routes_validate_without_dhcp_and_normalize_legacy_lan() {
         assert!(config.validate().is_err(), "must reject {dst} via {via}");
     }
     config.lans[0].internal_routes = vec![route.clone(), route];
+    assert!(config.validate().is_err());
+}
+
+#[test]
+fn return_gateway_defaults_to_rfc1918_and_normalizes_legacy_lan() {
+    let text = include_str!("../../../config.example.yaml").replace(
+        "\n  address: 10.88.0.1/24",
+        "\n  address: 10.88.0.1/24\n  return-gateway: 10.88.0.2\n  internal-routes:\n    - destination: 198.51.100.0/24\n      via: 10.88.0.3",
+    );
+    let mut config = Config::parse(&text).unwrap();
+    let lan = &config.lans[0];
+    assert_eq!(lan.return_gateway, Some("10.88.0.2".parse().unwrap()));
+    assert_eq!(
+        lan.effective_return_networks()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    );
+    assert_eq!(
+        lan.internal_routes[0].destination.to_string(),
+        "198.51.100.0/24"
+    );
+    assert_eq!(config.redacted_json()["lan"]["return-gateway"], "10.88.0.2");
+    assert_eq!(config.return_route_tables().next().unwrap().1, 20100);
+    config.lans[0].dhcp = None;
+    config.validate().unwrap();
+    for client in ["192.168.150.100", "172.16.1.2", "10.88.0.100"] {
+        assert_eq!(
+            config.client_lan(client.parse().unwrap()).unwrap().name,
+            config.lans[0].name
+        );
+    }
+    assert!(config.client_lan("8.8.8.8".parse().unwrap()).is_none());
+}
+
+#[test]
+fn return_gateway_rejects_ambiguous_or_invalid_configuration() {
+    let baseline = Config::parse(include_str!("../../../config.example.yaml")).unwrap();
+    for via in [
+        "10.88.0.1",
+        "10.88.0.0",
+        "10.88.0.255",
+        "192.168.11.1",
+        "10.88.0.100",
+    ] {
+        let mut config = baseline.clone();
+        config.lans[0].return_gateway = Some(via.parse().unwrap());
+        assert!(config.validate().is_err(), "rejected {via}");
+    }
+    let mut config = baseline.clone();
+    config.lans[0].return_networks = vec!["192.168.0.0/16".parse().unwrap()];
+    assert!(config.validate().is_err());
+    config.lans[0].return_gateway = Some("10.88.0.2".parse().unwrap());
+    for invalid in ["0.0.0.0/0", "172.0.0.0/8", "192.168.1.1/24"] {
+        config.lans[0].return_networks = vec![invalid.parse().unwrap()];
+        assert!(config.validate().is_err(), "rejected {invalid}");
+    }
+    let mut other = config.lans[0].clone();
+    other.name = "other".into();
+    other.interface = "eth2".into();
+    other.address = "10.89.0.1/24".parse().unwrap();
+    other.dhcp = None;
+    other.return_gateway = Some("10.89.0.2".parse().unwrap());
+    other.return_networks.clear();
+    config.lans[0].return_networks.clear();
+    config.lans.push(other);
+    assert!(
+        config.validate().is_err(),
+        "two implicit default scopes overlap"
+    );
+    config.lans[0].return_networks = vec!["192.168.0.0/16".parse().unwrap()];
+    config.lans[1].return_networks = vec!["192.168.100.0/24".parse().unwrap()];
+    assert!(config.validate().is_err(), "nested scope overlaps");
+    config.lans[1].return_networks = vec!["10.0.0.0/8".parse().unwrap()];
+    config.validate().unwrap();
+    assert_eq!(
+        config
+            .client_lan("192.168.150.100".parse().unwrap())
+            .unwrap()
+            .name,
+        config.lans[0].name
+    );
+    assert_eq!(
+        config
+            .client_lan("10.99.0.2".parse().unwrap())
+            .unwrap()
+            .name,
+        "other"
+    );
+    assert_eq!(
+        config
+            .client_lan("10.88.0.5".parse().unwrap())
+            .unwrap()
+            .name,
+        config.lans[0].name,
+        "direct LAN wins over other return scope"
+    );
+    let tables = config
+        .return_route_tables()
+        .map(|(lan, id)| (lan.name.clone(), id))
+        .collect::<Vec<_>>();
+    config.lans.reverse();
+    assert_eq!(
+        config
+            .return_route_tables()
+            .map(|(lan, id)| (lan.name.clone(), id))
+            .collect::<Vec<_>>(),
+        tables
+    );
+    config.routing.table = 20100;
     assert!(config.validate().is_err());
 }

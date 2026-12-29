@@ -56,13 +56,43 @@ pub struct LanNetwork {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub internal_routes: Vec<InternalRoute>,
+    #[serde(
+        default,
+        rename = "return-gateway",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub return_gateway: Option<Ipv4Addr>,
+    #[serde(
+        default,
+        rename = "return-networks",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub return_networks: Vec<Ipv4Net>,
 }
+pub const DEFAULT_RETURN_NETWORKS: [Ipv4Net; 3] = [
+    Ipv4Net::new_assert(Ipv4Addr::new(10, 0, 0, 0), 8),
+    Ipv4Net::new_assert(Ipv4Addr::new(172, 16, 0, 0), 12),
+    Ipv4Net::new_assert(Ipv4Addr::new(192, 168, 0, 0), 16),
+];
 impl LanNetwork {
+    /// Omitted or empty scope defaults to RFC1918 only when a gateway is configured.
+    pub fn effective_return_networks(&self) -> &[Ipv4Net] {
+        if self.return_gateway.is_none() {
+            &[]
+        } else if self.return_networks.is_empty() {
+            &DEFAULT_RETURN_NETWORKS
+        } else {
+            &self.return_networks
+        }
+    }
+
     pub fn lan_config(&self) -> LanConfig {
         LanConfig {
             interface: self.interface.clone(),
             address: self.address,
             internal_routes: self.internal_routes.clone(),
+            return_gateway: self.return_gateway,
+            return_networks: self.return_networks.clone(),
         }
     }
 }
@@ -127,6 +157,8 @@ impl TryFrom<ConfigInput> for Config {
                 address: lan.address,
                 dhcp,
                 internal_routes: lan.internal_routes,
+                return_gateway: lan.return_gateway,
+                return_networks: lan.return_networks,
             }],
             (Some(_), _, _) => {
                 return Err("lans cannot be combined with legacy lan or top-level dhcp".into());
@@ -162,6 +194,18 @@ pub struct LanConfig {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub internal_routes: Vec<InternalRoute>,
+    #[serde(
+        default,
+        rename = "return-gateway",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub return_gateway: Option<Ipv4Addr>,
+    #[serde(
+        default,
+        rename = "return-networks",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub return_networks: Vec<Ipv4Net>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -171,7 +215,37 @@ pub struct InternalRoute {
 }
 pub const INTERNAL_ROUTE_TABLE_BASE: u32 = 20000;
 pub const INTERNAL_ROUTE_RULE_PRIORITY: u32 = 101;
+pub const RETURN_ROUTE_TABLE_BASE: u32 = 20100;
+pub const RETURN_MAIN_PRIORITY: u32 = 102;
+pub const RETURN_ROUTE_PRIORITY: u32 = 103;
+pub const RETURN_UNREACHABLE_PRIORITY: u32 = 104;
 impl Config {
+    pub fn return_route_tables(&self) -> impl Iterator<Item = (&LanNetwork, u32)> {
+        let mut lans: Vec<_> = self.lans.iter().collect();
+        lans.sort_by(|a, b| a.name.cmp(&b.name));
+        lans.into_iter()
+            .enumerate()
+            .filter(|(_, lan)| lan.return_gateway.is_some())
+            .map(|(index, lan)| (lan, RETURN_ROUTE_TABLE_BASE + index as u32))
+    }
+    pub fn return_scopes(&self) -> impl Iterator<Item = (&LanNetwork, Ipv4Net)> {
+        self.return_route_tables().flat_map(|(lan, _)| {
+            lan.effective_return_networks()
+                .iter()
+                .copied()
+                .map(move |net| (lan, net))
+        })
+    }
+    pub fn client_lan(&self, ip: Ipv4Addr) -> Option<&LanNetwork> {
+        self.lans
+            .iter()
+            .find(|lan| lan.address.contains(&ip))
+            .or_else(|| {
+                self.return_scopes()
+                    .find(|(_, net)| net.contains(&ip))
+                    .map(|(lan, _)| lan)
+            })
+    }
     /// Stable ordering under YAML reordering; only nonempty LANs receive rules.
     pub fn internal_route_tables(&self) -> impl Iterator<Item = (&LanNetwork, u32)> {
         let mut lans: Vec<_> = self.lans.iter().collect();

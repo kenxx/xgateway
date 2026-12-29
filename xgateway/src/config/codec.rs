@@ -71,6 +71,11 @@ impl super::Config {
             if !lan.internal_routes.is_empty() {
                 value["lan"]["internal-routes"] = value["lans"][0]["internal-routes"].clone();
             }
+            for field in ["return-gateway", "return-networks"] {
+                if let Some(defined) = value["lans"][0].get(field).cloned() {
+                    value["lan"][field] = defined;
+                }
+            }
             value["dhcp"] = value["lans"][0]["dhcp"].clone();
         } else {
             value["lan"] = serde_json::Value::Null;

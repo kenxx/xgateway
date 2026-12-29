@@ -1251,3 +1251,5 @@ daemon 采用 SQLite WAL/FULL，在共享连接上持久保存 operations、idem
 - reconcile 与配置提交并发：旧宿主命令不能覆盖新期望；失败明确报告已完成项。
 
 本文描述已实现的管理 API 与 CLI 契约；后续后端修改和客户端接入继续遵循这些可验证语义。
+
+`GET /system/host` 的 `policy_routing.return_routes` 报告启用 `return-gateway` 的 LAN 的专用表、规则与路由状态，并纳入整体 `in_sync`；未启用时为空列表。
