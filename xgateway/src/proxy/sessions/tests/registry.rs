@@ -98,14 +98,15 @@ fn retired_attribution_is_bounded_and_global_totals_and_live_identities_survive(
 fn new_name_cardinality_is_bounded_without_losing_existing_lifetime_totals() {
     let registry = SessionRegistry::new("names");
     let original = registry.named_counter("node", "original");
-    for n in 0..10_000 {
+    let overflow = 8;
+    for n in 0..8191 + overflow {
         registry
             .named_counter("node", &format!("node-{n}"))
             .created
             .fetch_add(1, Ordering::Relaxed);
     }
     assert_eq!(registry.named_counters().len(), 8192);
-    assert_eq!(registry.name_overflow().created_total, 10_000 - 8191);
+    assert_eq!(registry.name_overflow().created_total, overflow);
     let retained = registry.named_counter("node", "original");
     assert!(Arc::ptr_eq(&original, &retained));
     retained.created.fetch_add(5, Ordering::Relaxed);

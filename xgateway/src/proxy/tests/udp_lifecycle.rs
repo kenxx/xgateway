@@ -7,73 +7,17 @@ use shadowsocks::{
 
 #[tokio::test]
 async fn shortened_udp_timeout_expires_existing_actor_and_new_session_selects_new_node() {
-    let first = ss_server("dynamic-first", "2022-blake3-aes-128-gcm").await;
-    let second = ss_server("dynamic-second", "2022-blake3-aes-128-gcm").await;
-    let (destination, _echo) = udp_echo().await;
-    let selector = dynamic_udp_selector(&first.config, Duration::from_secs(30));
-    let (send, mut receive) = mpsc::unbounded_channel();
-    let replies: Arc<dyn UdpReplies> = Arc::new(CapturedReplies(send));
-    let mut sessions = HashMap::new();
-    let mut tasks = JoinSet::new();
-    let ss = SsClient::default();
-    let packet = || OriginalDatagram {
-        client: "10.88.0.12:2311".parse().unwrap(),
-        destination,
-        packet: b"dynamic".to_vec().into(),
-    };
-    dispatch_udp(
-        packet(),
-        "proxy",
-        selector.clone(),
-        &ss,
-        Duration::from_secs(30),
-        replies.clone(),
-        &mut sessions,
-        &mut tasks,
-    );
-    timeout(Duration::from_secs(3), receive.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    *selector.idle.lock().unwrap() = Duration::from_millis(10);
-    let (_, completed) = timeout(Duration::from_millis(1600), tasks.join_next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(completed.is_closed());
-    selector.table.0.store(Arc::new(
-        GroupManager::new(
-            &groups(std::slice::from_ref(&second.config), LbStrategy::RoundRobin),
-            std::slice::from_ref(&second.config),
-        )
-        .unwrap(),
-    ));
-    *selector.idle.lock().unwrap() = Duration::from_secs(30);
-    dispatch_udp(
-        packet(),
-        "proxy",
-        selector.clone(),
-        &ss,
-        Duration::from_secs(30),
-        replies,
-        &mut sessions,
-        &mut tasks,
-    );
-    timeout(Duration::from_secs(3), receive.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(first.udp_count.load(Ordering::SeqCst), 1);
-    assert_eq!(second.udp_count.load(Ordering::SeqCst), 1);
-    assert_eq!(selector.table.1.load(Ordering::SeqCst), 2);
-    tasks.abort_all();
+    assert_udp_expiry_reselects("dynamic", 2311, true).await;
 }
 
 #[tokio::test]
 async fn expired_udp_tuple_cannot_reuse_node_while_actor_waits_for_reload_tick() {
-    let first = ss_server("expiry-first", "2022-blake3-aes-128-gcm").await;
-    let second = ss_server("expiry-second", "2022-blake3-aes-128-gcm").await;
+    assert_udp_expiry_reselects("expiry", 2312, false).await;
+}
+
+async fn assert_udp_expiry_reselects(case: &str, port: u16, actor_exits: bool) {
+    let first = ss_server(&format!("{case}-first"), "2022-blake3-aes-128-gcm").await;
+    let second = ss_server(&format!("{case}-second"), "2022-blake3-aes-128-gcm").await;
     let (destination, _echo) = udp_echo().await;
     let selector = dynamic_udp_selector(&first.config, Duration::from_secs(30));
     let (send, mut receive) = mpsc::unbounded_channel();
@@ -81,11 +25,11 @@ async fn expired_udp_tuple_cannot_reuse_node_while_actor_waits_for_reload_tick()
     let mut sessions = HashMap::new();
     let mut tasks = JoinSet::new();
     let ss = SsClient::default();
-    let client = "10.88.0.12:2312".parse().unwrap();
+    let client = format!("10.88.0.12:{port}").parse().unwrap();
     let packet = || OriginalDatagram {
         client,
         destination,
-        packet: b"expiry".to_vec().into(),
+        packet: case.as_bytes().to_vec().into(),
     };
     dispatch_udp(
         packet(),
@@ -101,10 +45,20 @@ async fn expired_udp_tuple_cannot_reuse_node_while_actor_waits_for_reload_tick()
         .await
         .unwrap()
         .unwrap();
-    let association = &sessions[&(client, destination)];
-    assert!(!association.sender.is_closed());
-    *association.last_client.lock().unwrap() = Instant::now() - Duration::from_secs(1);
-    *selector.idle.lock().unwrap() = Duration::from_millis(100);
+    if actor_exits {
+        *selector.idle.lock().unwrap() = Duration::from_millis(10);
+        let (_, completed) = timeout(Duration::from_millis(1600), tasks.join_next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(completed.is_closed(), "{case}");
+    } else {
+        let association = &sessions[&(client, destination)];
+        assert!(!association.sender.is_closed(), "{case}");
+        *association.last_client.lock().unwrap() = Instant::now() - Duration::from_secs(1);
+        *selector.idle.lock().unwrap() = Duration::from_millis(100);
+    }
     selector.table.0.store(Arc::new(
         GroupManager::new(
             &groups(std::slice::from_ref(&second.config), LbStrategy::RoundRobin),
@@ -112,6 +66,9 @@ async fn expired_udp_tuple_cannot_reuse_node_while_actor_waits_for_reload_tick()
         )
         .unwrap(),
     ));
+    if actor_exits {
+        *selector.idle.lock().unwrap() = Duration::from_secs(30);
+    }
     dispatch_udp(
         packet(),
         "proxy",
@@ -126,9 +83,9 @@ async fn expired_udp_tuple_cannot_reuse_node_while_actor_waits_for_reload_tick()
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(first.udp_count.load(Ordering::SeqCst), 1);
-    assert_eq!(second.udp_count.load(Ordering::SeqCst), 1);
-    assert_eq!(selector.table.1.load(Ordering::SeqCst), 2);
+    assert_eq!(first.udp_count.load(Ordering::SeqCst), 1, "{case}");
+    assert_eq!(second.udp_count.load(Ordering::SeqCst), 1, "{case}");
+    assert_eq!(selector.table.1.load(Ordering::SeqCst), 2, "{case}");
     tasks.abort_all();
 }
 

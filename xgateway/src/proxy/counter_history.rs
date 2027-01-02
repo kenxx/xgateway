@@ -57,13 +57,15 @@ mod tests {
     fn retired_details_are_bounded_without_evicting_live_owners() {
         let mut history = CounterHistory::<u32, u64>::default();
         let live = history.counter(0);
-        for key in 1..20_000 {
-            history.counter(key);
+        // Cover multiple amortized sweeps and a final partial interval.
+        let inserted = IDLE_COUNTER_LIMIT + 2 * 256 + 1;
+        for key in 1..=inserted {
+            history.counter(key as u32);
         }
         history.compact();
         assert_eq!(history.entries.len(), IDLE_COUNTER_LIMIT + 1);
         assert!(Arc::ptr_eq(&history.entries[&0], &live));
-        assert_eq!(history.evicted as usize, 20_000 - IDLE_COUNTER_LIMIT - 1);
+        assert_eq!(history.evicted as usize, inserted - IDLE_COUNTER_LIMIT);
         drop(live);
         history.compact();
         assert_eq!(history.entries.len(), IDLE_COUNTER_LIMIT);

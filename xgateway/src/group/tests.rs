@@ -796,7 +796,10 @@ fn active_probes_are_shared_nested_use_shortest_interval_and_back_off() {
     assert_eq!(manager.due_probes(now + Duration::from_secs(10)).len(), 1);
 }
 
+#[derive(Default)]
 struct BlockingProbe {
+    direct: std::sync::atomic::AtomicUsize,
+    nodes: std::sync::atomic::AtomicUsize,
     started: tokio::sync::Notify,
 }
 impl HealthProbe for BlockingProbe {
@@ -805,32 +808,60 @@ impl HealthProbe for BlockingProbe {
         _node: Arc<NodeConfig>,
         _url: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
-        Box::pin(async move {
-            self.started.notify_one();
-            futures::future::pending().await
-        })
+        self.nodes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.notify_one();
+        Box::pin(futures::future::pending())
+    }
+    fn probe_direct<'a>(
+        &'a self,
+        _url: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
+        self.direct
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.notify_one();
+        Box::pin(futures::future::pending())
     }
 }
 
 #[tokio::test]
 async fn health_worker_shutdown_cancels_inflight_and_allows_restart() {
-    let manager = Arc::new(GroupManager::new(&[automatic("auto", &["a"])], &nodes()).unwrap());
-    let probe = Arc::new(BlockingProbe {
-        started: tokio::sync::Notify::new(),
-    });
+    assert_health_worker_shutdown(&["a"], &nodes(), "a", false).await;
+}
+
+async fn assert_health_worker_shutdown(
+    members: &[&str],
+    nodes: &[NodeConfig],
+    active: &str,
+    direct: bool,
+) {
+    let manager = Arc::new(GroupManager::new(&[automatic("auto", members)], nodes).unwrap());
+    let probe = Arc::new(BlockingProbe::default());
     let (stop, receiver) = watch::channel(false);
     let worker = tokio::spawn(manager.clone().run_health_checks(probe.clone(), receiver));
     tokio::time::timeout(Duration::from_secs(2), probe.started.notified())
         .await
         .unwrap();
-    assert!(manager.inner.lock().unwrap().health["a"].in_flight);
+    assert!(manager.inner.lock().unwrap().health[active].in_flight);
     stop.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(2), worker)
         .await
         .unwrap()
         .unwrap();
-    assert!(!manager.inner.lock().unwrap().health["a"].in_flight);
-    assert_eq!(manager.due_probes(Instant::now()).len(), 1);
+    assert_eq!(
+        probe.direct.load(std::sync::atomic::Ordering::SeqCst),
+        if direct { 1 } else { 0 }
+    );
+    assert_eq!(
+        probe.nodes.load(std::sync::atomic::Ordering::SeqCst),
+        if direct { 0 } else { 1 }
+    );
+    assert!(!manager.inner.lock().unwrap().health[active].in_flight);
+    if direct {
+        assert!(manager.health("REJECT").is_none());
+        assert_eq!(manager.due_targets(Instant::now()).len(), 1);
+    } else {
+        assert_eq!(manager.due_probes(Instant::now()).len(), 1);
+    }
 }
 
 #[test]
@@ -1417,56 +1448,9 @@ fn builtin_probes_share_direct_shortest_schedule_exclude_reject_and_preserve_rr(
     assert_eq!(builtin_choice(&manager, "round"), "REJECT");
 }
 
-struct BuiltinProbe {
-    direct: std::sync::atomic::AtomicUsize,
-    nodes: std::sync::atomic::AtomicUsize,
-    started: tokio::sync::Notify,
-}
-impl HealthProbe for BuiltinProbe {
-    fn probe<'a>(
-        &'a self,
-        _node: Arc<NodeConfig>,
-        _url: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
-        self.nodes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async { Ok(Duration::from_millis(5)) })
-    }
-    fn probe_direct<'a>(
-        &'a self,
-        _url: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Duration>> + Send + 'a>> {
-        self.direct
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.started.notify_one();
-        Box::pin(futures::future::pending())
-    }
-}
-
 #[tokio::test]
 async fn builtin_health_worker_calls_direct_transport_and_cancels_on_shutdown() {
-    let manager =
-        Arc::new(GroupManager::new(&[automatic("auto", &["DIRECT", "REJECT"])], &[]).unwrap());
-    let probe = Arc::new(BuiltinProbe {
-        direct: Default::default(),
-        nodes: Default::default(),
-        started: Default::default(),
-    });
-    let (stop, receiver) = watch::channel(false);
-    let worker = tokio::spawn(manager.clone().run_health_checks(probe.clone(), receiver));
-    tokio::time::timeout(Duration::from_secs(2), probe.started.notified())
-        .await
-        .unwrap();
-    assert!(manager.inner.lock().unwrap().health["DIRECT"].in_flight);
-    stop.send(true).unwrap();
-    tokio::time::timeout(Duration::from_secs(2), worker)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(probe.direct.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(probe.nodes.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert!(!manager.inner.lock().unwrap().health["DIRECT"].in_flight);
-    assert!(manager.health("REJECT").is_none());
-    assert_eq!(manager.due_targets(Instant::now()).len(), 1);
+    assert_health_worker_shutdown(&["DIRECT", "REJECT"], &[], "DIRECT", true).await;
 }
 
 #[tokio::test]
