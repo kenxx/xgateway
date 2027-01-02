@@ -142,7 +142,7 @@ class ScopeTests(unittest.TestCase):
         self.metadata("0.1.1", dependency)
         Path(".changeset/release.md").unlink()
         old = Path("CHANGELOG.md").read_text()
-        Path("CHANGELOG.md").write_text(old.replace("# xgateway\n\n", "# xgateway\n\n## 0.1.1\n\nChanges.\n\n", 1))
+        Path("CHANGELOG.md").write_text(old.replace("# xgateway\n\n", "# xgateway\n\n## 0.1.1\n\n- Changes.\n\n", 1))
 
     def push(self, head, read_ci, **overrides):
         return ci_scope.plan({"kind": "push", "payload": {"before": self.base, "forced": False, **overrides}}, head, read_ci)
@@ -169,6 +169,32 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(ci_scope.plan({"kind": "pull_request", "payload": payload}, merge, read_ci)["version_only"])
         payload["pull_request"]["base"]["sha"] = "b" * 40
         self.assertEqual(ci_scope.plan({"kind": "pull_request", "payload": payload}, merge), ci_scope.ALL)
+
+    def test_normal_merge_version_push_also_requires_full_first_parent(self):
+        self.git("checkout", "-qb", "version")
+        self.version()
+        version = self.commit("version")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "--no-ff", "-qm", "merge version PR", version)
+        proof = Mock(return_value="verified")
+        self.assertTrue(self.push(self.git("rev-parse", "HEAD"), proof)["version_only"])
+        proof.assert_called_once_with(self.base, full=True)
+
+    def test_downgrade_or_prerelease_is_full(self):
+        for candidate in ("0.0.9", "0.1.1-beta.1"):
+            with self.subTest(candidate=candidate):
+                self.git("reset", "--hard", self.base)
+                self.version()
+                self.metadata(candidate)
+                path = Path("CHANGELOG.md")
+                path.write_text(path.read_text().replace("## 0.1.1", f"## {candidate}"))
+                self.assertEqual(self.push(self.commit("nonstandard version transition"), Mock()), ci_scope.ALL)
+
+    def test_empty_changelog_entry_is_full(self):
+        self.version()
+        path = Path("CHANGELOG.md")
+        path.write_text(path.read_text().replace("- Changes.\n", ""))
+        self.assertEqual(self.push(self.commit("empty changelog entry"), Mock()), ci_scope.ALL)
 
     def test_dependency_and_version_mixed_is_full(self):
         self.version(dependency="2")

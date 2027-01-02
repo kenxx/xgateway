@@ -97,7 +97,9 @@ def strict_version_only(base, head, changed):
         return False
     old, package, npm, cargo, lock = read_metadata(lambda path: blob(base, path))
     new, new_package, new_npm, new_cargo, new_lock = read_metadata(lambda path: blob(head, path))
-    if old == new:
+    # The fast path covers ordinary stable version bumps. Pre-release
+    # transitions have ordering rules of their own; validate those fully.
+    if "-" in old or "-" in new or tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
         return False
     # Match the generated version bump; dependency and script changes never qualify.
     package["version"] = new
@@ -117,7 +119,7 @@ def strict_version_only(base, head, changed):
     if not tail or not new_log.endswith(tail):
         return False
     entry = new_log[len(header):len(new_log) - len(tail)]
-    if sum(line.startswith("## ") for line in entry.splitlines()) != 1:
+    if sum(line.startswith("## ") for line in entry.splitlines()) != 1 or not re.search(r"(?m)^- \S", entry):
         return False
     # Only existing ordinary changeset Markdown may be consumed.
     for path in removed:
@@ -182,7 +184,7 @@ def pr_scope(changed):
     """Keep existing component separation for code PRs, default unknown files to all."""
     core = web = False
     for status, path in changed:
-        if path in METADATA or path == ".changeset/config.json" or path.startswith(".github/"):
+        if path in METADATA or path in {".changeset/config.json", "scripts/ci_scope.py"} or path.startswith(".github/"):
             return dict(ALL)
         if path.startswith("web/"):
             web = True
@@ -214,7 +216,11 @@ def plan(event, head, read_ci=successful_main_ci):
             base = event["payload"]["before"]
             # A batched or rewritten push always receives complete main validation.
             parents = git("show", "-s", "--format=%P", head).decode().split()
-            require(not event["payload"]["forced"] and parents == [base], "Not one direct main commit")
+            # A normal merge commit may have a second parent; its first
+            # parent must still be the exact pre-push base. A batched push
+            # spanning multiple main commits or a force push is never lite.
+            require(not event["payload"]["forced"] and len(parents) in (1, 2)
+                    and parents[0] == base, "Not one direct main commit")
         else:
             raise ValueError("Unsupported event")
         changed = changes(base, head)

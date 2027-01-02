@@ -31,7 +31,7 @@ npm run changeset
 
 选择产品 `xgateway` 和 `patch`、`minor` 或 `major`，填写变更说明。把生成的 `.changeset/*.md` 与代码一同提交到开发分支，通过代码 PR 合并到 `main`。开发分支上的提交不会启动发布工作流。
 
-代码 PR 合并到 `main` 后，Actions 生成或更新标题为 **chore: release xgateway v<VERSION>** 的版本 PR，分支为 `changeset-release/main`，目标是 `main`。版本 PR 会：
+代码 PR 合并到 `main` 后，Actions 生成或更新标题为 `chore: release xgateway v<VERSION>` 的版本 PR，分支为 `changeset-release/main`，目标是 `main`。版本 PR 会：
 
 - 消费待发布的 changeset，生成 `CHANGELOG.md`。
 - 同步 `package.json`、`package-lock.json`、Cargo workspace version 和 `Cargo.lock` 中三个本地 crate 的版本。
@@ -74,7 +74,7 @@ GitHub 默认 `GITHUB_TOKEN` 创建或更新版本 PR 时，PR CI 会等待人�
 
 工作分支不再同时运行 push 和 PR 两套检查；同一 PR 的新提交会取消旧检查。无法确定变化范围或父提交验证失败时执行 Web/core。`core` 和 `web` 检查名称保留；建议以始终运行的 `CI gate` 作为必需检查，明确验证每个应执行 job 的结果。
 
-`main` 的检查按 commit 独立运行，不因后续提交取消；版本快速路径只允许 Changesets 生成的版本字段、changelog 新版本条目及消费的 changeset Markdown；不允许依赖、代码、配置或工作流变动。`main` 必须取得直接父提交完整 CI（含 Linux 6.12 VM）成功的证明，若无法核实则回退完整 CI。发布始终要求目标 commit 的主线 CI 已成功。
+`main` 的检查按 commit 独立运行，不因后续提交取消；版本快速路径只允许 Changesets 生成的普通稳定版递增版本字段、changelog 新版本条目及消费的 changeset Markdown；不允许依赖、代码、配置或工作流变动。`main` 必须取得直接父提交完整 CI（含 Linux 6.12 VM）成功的证明，若无法核实则回退完整 CI。发布始终要求目标 commit 的主线 CI 已成功。
 
 Deb 包安装路径和首次配置工具见 [部署说明](deployment.md)。推荐 Debian 13 用 `apt install ./xgateway_<VERSION>_<ARCH>.deb` 安装。预发布版本的第一个 `-` 在 Debian 版本中替换为 `~`，例如 `0.0.1-alpha.1` → `0.0.1~alpha.1`。
 
