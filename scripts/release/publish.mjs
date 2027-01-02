@@ -1,38 +1,21 @@
 import { appendFile, readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { invariant, metadata, semver, sha } from './metadata.mjs';
 import { apiContext, request, tagCommit } from './github.mjs';
 import { contentType, readArtifacts, verifyAsset } from './artifacts.mjs';
-
-async function waitForCore(source) {
-  // The human merge of the version PR triggers the existing push CI. Wait for
-  // that exact commit; creating a tag with GITHUB_TOKEN does not start more CI.
-  const { baseBranch } = JSON.parse(await readFile('.changeset/config.json', 'utf8'));
-  invariant(typeof baseBranch === 'string' && baseBranch.length > 0, 'Missing Changesets release branch');
-  const deadline = Date.now() + 30 * 60_000;
-  while (Date.now() < deadline) {
-    const result = await request(`actions/runs?head_sha=${source}&event=push&branch=${encodeURIComponent(baseBranch)}&per_page=100`);
-    const run = result.workflow_runs.find(item => item.path === '.github/workflows/ci.yml'
-      && item.head_sha === source && item.head_branch === baseBranch && item.event === 'push');
-    if (run?.status === 'completed') {
-      invariant(run.conclusion === 'success', `Core CI did not pass: ${run.html_url}`);
-      console.log(`Core CI passed: ${run.html_url}`);
-      return;
-    }
-    console.log('Waiting for core CI on the release commit');
-    await new Promise(resolve => setTimeout(resolve, 15_000));
-  }
-  throw new Error('Core CI is missing or did not finish within 30 minutes; no release was published');
-}
 
 export async function publish() {
   const version = process.env.RELEASE_VERSION;
   const tag = process.env.RELEASE_TAG;
   const source = process.env.RELEASE_SOURCE_SHA;
   invariant(semver.test(version ?? '') && tag === `v${version}` && sha.test(source ?? ''), 'Invalid release plan');
+  invariant(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() === source, 'Publisher checkout does not match the release source');
   const { pkg, oldVersion } = await metadata();
   invariant(pkg.version === oldVersion, 'Publisher Cargo version is out of sync');
   invariant(pkg.version === version, 'Publisher source version does not match the release plan');
-  await waitForCore(source);
+  // The build was admitted only after successful CI; recheck without polling
+  // in case a newer attempt has failed since the plan was issued.
+  execFileSync('python3', ['scripts/ci_scope.py', 'require-main-ci', source], { stdio: 'inherit' });
   const changelog = await readFile('CHANGELOG.md', 'utf8');
   const section = changelog.split(`## ${version}\n`)[1]?.split('\n## ')[0]?.trim();
   invariant(section, 'The release has no Changesets changelog entry');

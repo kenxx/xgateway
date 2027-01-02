@@ -1,5 +1,5 @@
 import { appendFile, readFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { versionCommit } from './source.mjs';
 import { invariant, metadata, sha } from './metadata.mjs';
 import { request, tagCommit } from './github.mjs';
 
@@ -33,7 +33,7 @@ export async function plan() {
     invariant(sha.test(release.target_commitish), 'Cannot prove the source of the existing draft release');
     source = release.target_commitish;
   }
-  source ||= process.env.GITHUB_SHA || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  source ||= versionCommit(pkg.version);
   invariant(sha.test(source), 'Invalid release source SHA');
   await outputs({ release: 'true', version: pkg.version, tag, source_sha: source });
 }

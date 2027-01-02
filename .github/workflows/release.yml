@@ -1,26 +1,36 @@
 name: Changesets release
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: [core]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: changesets-release-${{ github.ref }}
+  group: changesets-release-main
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
 
 jobs:
   changesets:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
+      actions: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
@@ -29,34 +39,69 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+      - name: Verify exact main CI before doing any release work
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 scripts/ci_scope.py require-main-ci "$SOURCE_SHA"
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Determine Changesets release mode
+        id: mode
+        run: |
+          npm exec -- changeset status --output="$RUNNER_TEMP/changesets-status.json"
+          node scripts/release.mjs mode "$RUNNER_TEMP/changesets-status.json"
+      - name: Verify the current main source for version PR
+        id: current
+        if: steps.mode.outputs.has_changesets == 'true'
+        run: |
+          # Changesets/action internally resets to github.sha. Never let a
+          # delayed workflow_run create a version PR for a newer/unverified HEAD.
+          source=$(git rev-parse HEAD)
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$source" = "$GITHUB_SHA" ] && [ "$source" = "$latest" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "A newer main commit will update the version PR after its own CI."
+          fi
       - name: Set commit author
+        if: steps.current.outputs.current == 'true'
         run: |
           git config user.name Kenneth
           git config user.email kenneth@kenx.cc
       - name: Create or update the version PR
-        id: changesets
-        uses: changesets/action@v2.1.2
+        if: steps.current.outputs.current == 'true'
+        uses: changesets/action/version@v2.1.2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          version-script: npm run version:release
-          commit-message: 'chore: version xgateway'
-          pr-title: 'chore: release xgateway'
+          script: npm run version:release
+          commit-message: 'chore: release xgateway v${{ steps.mode.outputs.version }}'
+          pr-title: 'chore: release xgateway v${{ steps.mode.outputs.version }}'
           pr-base-branch: main
           push-with-git-cli: true
-          create-github-releases: false
-          push-git-tags: false
       - name: Plan the binary release
-        if: steps.changesets.outputs['has-changesets'] == 'false'
+        if: steps.mode.outputs.has_changesets == 'false'
         id: plan
         run: npm run release:plan
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify selected tag/draft source before package builds
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          python3 scripts/ci_scope.py require-main-ci "$SOURCE_SHA"
+          git show "$SOURCE_SHA:package.json" | python3 -c 'import json, os, sys; sys.exit(json.load(sys.stdin)["version"] != os.environ["RELEASE_VERSION"])'
 
   build:
     needs: changesets
@@ -69,7 +114,7 @@ jobs:
   publish:
     needs: [changesets, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: read
