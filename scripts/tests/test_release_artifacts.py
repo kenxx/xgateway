@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import tarfile
 import unittest
 from unittest import mock
@@ -167,6 +168,40 @@ class ReleaseProvenanceTests(unittest.TestCase):
             self.assertEqual(kwargs["env"]["XGATEWAY_GIT_COMMIT"], self.git("rev-parse", "HEAD"))
             self.assertEqual(kwargs["env"]["XGATEWAY_BPF_TARGET_ARCH"], "x86_64")
         artifacts.release_input(TARGET)
+
+    def test_bpf_preparation_overlaps_native_and_is_required(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                self.record()
+                preparing = threading.Event()
+                native = threading.Event()
+                actual_run = subprocess.run
+                bpf_compiled = []
+
+                def run(command, **kwargs):
+                    if command[0] == "git":
+                        return actual_run(command, **kwargs)
+                    if command[0] == "rustup":
+                        preparing.set()
+                        self.assertTrue(native.wait(5))
+                        if fail:
+                            raise subprocess.CalledProcessError(1, command)
+                    if command[0] == "cargo":
+                        self.assertTrue(preparing.wait(5))
+                        native.set()
+                    if command[0] == "./scripts/build-ebpf.sh":
+                        bpf_compiled.append(True)
+                    return subprocess.CompletedProcess(command, 0)
+
+                with mock.patch.object(builder.subprocess, "run", side_effect=run):
+                    if fail:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            builder.build(TARGET, prepare=True)
+                        self.assertFalse(self.inputs.provenance.exists())
+                    else:
+                        builder.build(TARGET, prepare=True)
+                        artifacts.release_input(TARGET)
+                self.assertEqual(bpf_compiled, [] if fail else [True])
 
     def test_source_change_during_build_never_publishes_manifest(self):
         self.record()

@@ -144,8 +144,8 @@ class ScopeTests(unittest.TestCase):
         old = Path("CHANGELOG.md").read_text()
         Path("CHANGELOG.md").write_text(old.replace("# xgateway\n\n", "# xgateway\n\n## 0.1.1\n\n- Changes.\n\n", 1))
 
-    def push(self, head, read_ci, **overrides):
-        return ci_scope.plan({"kind": "push", "payload": {"before": self.base, "forced": False, **overrides}}, head, read_ci)
+    def push(self, head, read_ci, reuse=None, **overrides):
+        return ci_scope.plan({"kind": "push", "payload": {"before": self.base, "forced": False, **overrides}}, head, read_ci, reuse or Mock(side_effect=ValueError("no PR evidence")))
 
     def test_version_main_requires_exact_full_parent(self):
         self.version()
@@ -254,6 +254,16 @@ class ScopeTests(unittest.TestCase):
     def test_real_code_main_remains_full(self):
         Path("xgateway/lib.rs").write_text("pub fn changed() {}\n")
         self.assertEqual(self.push(self.commit("code"), Mock()), ci_scope.ALL)
+
+    def test_main_reuses_only_verified_component(self):
+        Path("code.rs").write_text("fn main() {}")
+        head = self.commit("functional change")
+        reuse = Mock(return_value={"core": True, "web": False})
+        self.assertEqual(self.push(head, Mock(), reuse=reuse), {
+            "core": False, "web": True, "version_only": False,
+            "reused_core": True, "reused_web": False})
+        reuse.assert_called_once_with(self.base, head)
+        self.assertEqual(self.push(head, Mock(), reuse=Mock(side_effect=OSError("API unavailable"))), ci_scope.ALL)
 
     def test_pr_component_rules(self):
         self.assertEqual(ci_scope.pr_scope([("M", "web/src/ui.ts")]), {"core": False, "web": True, "version_only": False})

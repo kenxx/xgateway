@@ -43,22 +43,22 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: packages-${{ matrix.target }}
-      - name: Install the pinned BPF compiler
-        run: |
-          rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
-          ./scripts/install-bpf-linker.sh
       - name: Build and record all release inputs from the source commit
-        run: python3 scripts/build-release.py '${{ matrix.target }}'
+        run: python3 scripts/build-release.py '${{ matrix.target }}' --prepare-bpf
       - name: Install Debian packaging tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dpkg-dev binutils
+          if command -v dpkg-deb && command -v dpkg-shlibdeps && command -v readelf && command -v objdump; then
+            echo "Debian packaging tools already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends dpkg-dev binutils
+          fi
       - name: Package tarballs, Debian packages and checksums
         run: |
           ./scripts/package-release.sh '${{ matrix.target }}'
@@ -69,3 +69,4 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+          compression-level: 0

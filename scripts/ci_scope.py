@@ -9,7 +9,7 @@ import sys
 import tomllib
 from pathlib import Path
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from ci_proof import github_request, verified_pr_components, step_passed, VM_STEP
 
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
@@ -128,20 +128,7 @@ def strict_version_only(base, head, changed):
     return True
 
 
-def github_request(resource):
-    repo = os.environ["GITHUB_REPOSITORY"]
-    require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo), "Invalid GitHub repository")
-    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-    request = Request(f"{api}/repos/{repo}/{resource}", headers={
-        "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    })
-    with urlopen(request, timeout=15) as response:
-        return json.load(response)
-
-
-def successful_main_ci(source, *, full, request=github_request):
+def successful_main_ci(source, *, full, request=github_request, reuse=verified_pr_components):
     """Check exact main push CI, never a matching branch name or PR head alone."""
     require(valid_sha(source), "Invalid source SHA")
     params = urlencode({"head_sha": source, "event": "push", "branch": "main", "per_page": 100})
@@ -166,17 +153,33 @@ def successful_main_ci(source, *, full, request=github_request):
     def passed(name):
         return job(name)["conclusion"] == "success"
 
-    # Old CI had no aggregate gate. Accept its complete core/web verification,
-    # but never treat arbitrary skipped jobs as a successful lightweight gate.
+    # Legacy CI is accepted only for actual complete core+web coverage.
     gated = any(item["name"] == "CI gate" for item in jobs)
+    outcomes = {name: job(name)["conclusion"] for name in ("core", "web")}
+    require(all(value in ("success", "skipped") for value in outcomes.values()), "Unexpected main CI job result")
+    skipped = {name for name, outcome in outcomes.items() if outcome == "skipped"}
     if gated:
         require(passed("CI gate") and passed("changes"), "CI gate failed")
-        if not full and job("core")["conclusion"] == job("web")["conclusion"] == "skipped":
-            return run["html_url"]
-    require(passed("core") and passed("web"), "Main did not pass full core and web CI")
-    require(any(step["name"] == "Linux 6.12 kernel and daemon tests in isolated VM"
-                and step["conclusion"] == "success" for step in job("core")["steps"]),
-            "Parent did not pass the Linux 6.12 VM suite")
+    if not skipped:
+        require(step_passed(job("core"), VM_STEP), "Main did not pass the Linux 6.12 VM suite")
+        return run["html_url"]
+    require(gated, "Legacy main CI is missing full coverage")
+    if "core" not in skipped:
+        require(step_passed(job("core"), VM_STEP), "Main did not pass the Linux VM")
+    inherited = step_passed(job("changes"), "Record verified PR component reuse")
+    if not full:
+        # A completed aggregate main gate validates either the actual jobs,
+        # explicit PR reuse or a strict version change with proven parent.
+        require(inherited or skipped == {"core", "web"}, "Unexpected skipped component")
+        return run["html_url"]
+    require(inherited, "Parent did not record exact-tree PR reuse")
+    # Revalidate the parent PR proof, not merely a green/skipped job name:
+    # the parent may not itself be a version-only chain.
+    parent = git("show", "-s", "--format=%P", source).decode().split()[0]
+    proof = reuse(parent, source, request=request)
+    require(all(proof[name] for name in skipped), "Parent PR did not validate every skipped component")
+    if "core" not in skipped:
+        require(step_passed(job("core"), VM_STEP), "Parent did not pass Linux VM")
     return run["html_url"]
 
 
@@ -202,7 +205,7 @@ def pr_scope(changed):
     return {"core": core, "web": web, "version_only": False}
 
 
-def plan(event, head, read_ci=successful_main_ci):
+def plan(event, head, read_ci=successful_main_ci, reuse=verified_pr_components):
     try:
         require(valid_sha(head), "Invalid checked-out SHA")
         kind = event["kind"]
@@ -231,7 +234,11 @@ def plan(event, head, read_ci=successful_main_ci):
             return {"core": False, "web": False, "version_only": True}
         if kind == "pull_request" and event["payload"]["pull_request"]["head"]["ref"] != "changeset-release/main":
             return pr_scope(changed)
-    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+        if kind == "push":
+            proof = reuse(base, head)
+            return {"core": not proof["core"], "web": not proof["web"], "version_only": False,
+                    "reused_core": proof["core"], "reused_web": proof["web"]}
+    except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError) as error:
         print(f"Uncertain scope; running full CI ({type(error).__name__})")
     return dict(ALL)
 

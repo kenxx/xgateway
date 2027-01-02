@@ -24,6 +24,8 @@ jobs:
       web: ${{ steps.scope.outputs.web }}
       core: ${{ steps.scope.outputs.core }}
       version_only: ${{ steps.scope.outputs.version_only }}
+      reused_core: ${{ steps.scope.outputs.reused_core }}
+      reused_web: ${{ steps.scope.outputs.reused_web }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -35,6 +37,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/ci_scope.py plan
+      - name: Record verified PR component reuse
+        if: steps.scope.outputs.reused_core == 'true' || steps.scope.outputs.reused_web == 'true'
+        env:
+          REUSED_CORE: ${{ steps.scope.outputs.reused_core }}
+          REUSED_WEB: ${{ steps.scope.outputs.reused_web }}
+        run: echo "Exact tested merge tree reused (core=$REUSED_CORE, web=$REUSED_WEB)"
   web:
     needs: changes
     # Missing/failed file detection falls back to running the existing checks.
@@ -43,6 +51,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
       - uses: pnpm/action-setup@v6.1.0
         with:
           version: 11.25.0
@@ -66,7 +76,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          ref: ${{ github.sha }}
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.2
@@ -78,8 +90,10 @@ jobs:
           cargo check -p shadowsocks --tests --locked
       - name: Deployment configuration and package provenance regressions
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-yaml
+          if ! python3 -c 'import yaml'; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
           PYTHONPATH=deploy/python python3 -m unittest discover -s deploy/tests -v
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
           node --test scripts/tests/release.test.mjs
@@ -133,3 +147,36 @@ jobs:
           }
           check "$CORE_REQUIRED" "$CORE_RESULT" core
           check "$WEB_REQUIRED" "$WEB_RESULT" web
+      - uses: actions/checkout@v7.0.1
+        if: >-
+          github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (needs.core.result == 'success' || needs.web.result == 'success')
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Record tested PR tree
+        id: tree-proof
+        continue-on-error: true
+        if: >-
+          github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (needs.core.result == 'success' || needs.web.result == 'success')
+        run: python3 scripts/ci_proof.py
+      - name: Upload tested PR tree proof
+        continue-on-error: true
+        if: >-
+          steps.tree-proof.outcome == 'success' &&
+          github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (needs.core.result == 'success' || needs.web.result == 'success')
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-tree-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-tree.json
+          if-no-files-found: error
+          retention-days: 14
