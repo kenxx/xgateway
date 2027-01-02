@@ -17,6 +17,9 @@ use tokio::{
 mod support;
 use support::*;
 
+mod dns_fixture;
+use dns_fixture::*;
+
 mod builtin_targets;
 mod dns_preview;
 mod dns_protocols;

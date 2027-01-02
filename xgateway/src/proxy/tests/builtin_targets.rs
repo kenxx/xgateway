@@ -1,9 +1,6 @@
 //! Built-in group members exercise actual loopback TCP, UDP, TLS and HTTP I/O.
 use super::*;
-use crate::{
-    config::DnsUpstream,
-    dns::{DnsEndpoint, stream::DnsStreamPool},
-};
+use crate::{config::DnsUpstream, dns::DnsEndpoint};
 use std::collections::BTreeMap;
 
 const WAIT: Duration = Duration::from_secs(3);
@@ -455,106 +452,12 @@ fn dns_config(endpoint: &str) -> DnsUpstream {
         bootstrap: BTreeMap::new(),
     }
 }
-fn trusted_dns_pool() -> DnsStreamPool {
-    let mut roots = tokio_rustls::rustls::RootCertStore::empty();
-    roots
-        .add(tokio_rustls::rustls::pki_types::CertificateDer::from(
-            include_bytes!("../testdata/localhost-cert.der").to_vec(),
-        ))
-        .unwrap();
-    DnsStreamPool::with_roots(roots)
-}
-
-/// A counted local DNS endpoint with actual TLS and HTTP/2 where requested.
-async fn encrypted_dns(
-    protocol: &'static str,
-) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>, Tasks) {
-    use bytes::Bytes;
-    use http_body_util::{BodyExt, Full};
-    use hyper::{Request, Response, body::Incoming};
-    use hyper_util::rt::{TokioExecutor, TokioIo};
-    use std::convert::Infallible;
-    use tokio_rustls::{
-        TlsAcceptor,
-        rustls::{
-            ServerConfig,
-            pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
-        },
-    };
-    let certificate =
-        CertificateDer::from(include_bytes!("../testdata/localhost-cert.der").to_vec());
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-        include_bytes!("../testdata/localhost-key.der").to_vec(),
-    ));
-    let mut config = ServerConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![certificate], key)
-    .unwrap();
-    if protocol != "dot" {
-        config.alpn_protocols = vec![b"h2".to_vec()];
-    }
-    let acceptor = TlsAcceptor::from(Arc::new(config));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let count = Arc::new(AtomicUsize::new(0));
-    let accepted = count.clone();
-    let requests = Arc::new(AtomicUsize::new(0));
-    let received = requests.clone();
-    let task = tokio::spawn(async move {
-        let mut children = JoinSet::new();
-        loop {
-            tokio::select! {
-                incoming = listener.accept() => {
-                    let (socket, _) = incoming.unwrap();
-                    accepted.fetch_add(1, Ordering::SeqCst);
-                    let acceptor = acceptor.clone();
-                    let received = received.clone();
-                    children.spawn(async move {
-                        let mut stream = acceptor.accept(socket).await.unwrap();
-                        if protocol == "dot" {
-                            while let Ok(length) = stream.read_u16().await {
-                                let mut request = vec![0; usize::from(length)];
-                                if stream.read_exact(&mut request).await.is_err() {break}
-                                received.fetch_add(1, Ordering::SeqCst);
-                                let answer = dns_response(&request);
-                                if stream.write_u16(answer.len() as u16).await.is_err() {break}
-                                if stream.write_all(&answer).await.is_err() {break}
-                            }
-                        } else {
-                            let service = hyper::service::service_fn(move |request: Request<Incoming>| {
-                                let received = received.clone();
-                                async move {
-                                    assert_eq!(request.method(), hyper::Method::POST);
-                                    assert_eq!(request.uri().path(), "/dns-query");
-                                    let packet = request.into_body().collect().await.unwrap().to_bytes();
-                                    received.fetch_add(1, Ordering::SeqCst);
-                                    Ok::<_, Infallible>(Response::builder()
-                                        .header("Content-Type", "application/dns-message")
-                                        .body(Full::new(Bytes::from(dns_response(&packet)))).unwrap())
-                                }
-                            });
-                            let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
-                                .serve_connection(TokioIo::new(stream), service).await;
-                        }
-                    });
-                }
-                Some(result) = children.join_next(), if !children.is_empty() => { result.unwrap(); }
-            }
-        }
-    });
-    (address, count, requests, Tasks(vec![task]))
-}
-
 #[tokio::test]
 async fn group_direct_dns_udp_tcp_dot_doh_and_reject_switch_use_real_endpoints() {
     let (udp, udp_requests, _udp) = counted_dns_udp().await;
     let (tcp, tcp_count, tcp_requests, _tcp) = counted_dns_tcp().await;
-    let (dot, dot_count, dot_requests, _dot) = encrypted_dns("dot").await;
-    let (doh, doh_count, doh_requests, _doh) = encrypted_dns("doh").await;
+    let (dot, dot_count, dot_requests, _dot) = tls_dns_fixture("dot", DnsFixture::Echo).await;
+    let (doh, doh_count, doh_requests, _doh) = tls_dns_fixture("h2", DnsFixture::Echo).await;
     let request_counts = [udp_requests, tcp_requests, dot_requests, doh_requests];
     let manager = selectable(&[], "DIRECT");
     let mut dns = ProxyDnsTransport::new_recording(Arc::new(StaticSelector(manager.clone())));
@@ -769,61 +672,9 @@ async fn dns_stream_pool_separates_ss_direct_and_reject_after_group_switches() {
     }
 }
 
-async fn counted_dns_tcp() -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>, Tasks) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let count = Arc::new(AtomicUsize::new(0));
-    let accepts = count.clone();
-    let requests = Arc::new(AtomicUsize::new(0));
-    let received = requests.clone();
-    let task = tokio::spawn(async move {
-        let mut children = JoinSet::new();
-        loop {
-            tokio::select! {
-                accepted = listener.accept() => {
-                    let (mut socket, _) = accepted.unwrap();
-                    accepts.fetch_add(1, Ordering::SeqCst);
-                    let received = received.clone();
-                    children.spawn(async move {
-                        while let Ok(length) = socket.read_u16().await {
-                            let mut query = vec![0; usize::from(length)];
-                            if socket.read_exact(&mut query).await.is_err() { break }
-                            received.fetch_add(1, Ordering::SeqCst);
-                            let response = dns_response(&query);
-                            if socket.write_u16(response.len() as u16).await.is_err() { break }
-                            if socket.write_all(&response).await.is_err() { break }
-                        }
-                    });
-                }
-                Some(result) = children.join_next(), if !children.is_empty() => { result.unwrap(); }
-            }
-        }
-    });
-    (address, count, requests, Tasks(vec![task]))
-}
-
-async fn counted_dns_udp() -> (SocketAddr, Arc<AtomicUsize>, Tasks) {
-    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let address = socket.local_addr().unwrap();
-    let requests = Arc::new(AtomicUsize::new(0));
-    let received = requests.clone();
-    let task = tokio::spawn(async move {
-        let mut bytes = [0; 65_535];
-        loop {
-            let (length, peer) = socket.recv_from(&mut bytes).await.unwrap();
-            received.fetch_add(1, Ordering::SeqCst);
-            socket
-                .send_to(&dns_response(&bytes[..length]), peer)
-                .await
-                .unwrap();
-        }
-    });
-    (address, requests, Tasks(vec![task]))
-}
-
 #[tokio::test]
 async fn direct_dns_hostname_without_bootstrap_fails_before_outbound_connection() {
-    let (address, count, requests, _server) = encrypted_dns("dot").await;
+    let (address, count, requests, _server) = tls_dns_fixture("dot", DnsFixture::Echo).await;
     let manager = selectable(&[], "DIRECT");
     let dns = ProxyDnsTransport::new(Arc::new(StaticSelector(manager)));
     let url = format!("tls://localhost:{}", address.port());

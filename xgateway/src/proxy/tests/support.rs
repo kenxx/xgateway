@@ -414,43 +414,63 @@ pub(super) fn dns_response(request: &[u8]) -> Vec<u8> {
 }
 
 pub(super) async fn dns_tcp_echo() -> (SocketAddr, Tasks) {
+    let (address, _, _, tasks) = counted_dns_tcp().await;
+    (address, tasks)
+}
+
+pub(super) async fn dns_udp_echo() -> (SocketAddr, Tasks) {
+    let (address, _, tasks) = counted_dns_udp().await;
+    (address, tasks)
+}
+
+pub(super) async fn counted_dns_tcp() -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>, Tasks) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let accepts = count.clone();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let received = requests.clone();
     let task = tokio::spawn(async move {
         let mut children = JoinSet::new();
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
-                    let (mut stream, _) = accepted.unwrap();
+                    let (mut socket, _) = accepted.unwrap();
+                    accepts.fetch_add(1, Ordering::SeqCst);
+                    let received = received.clone();
                     children.spawn(async move {
-                        while let Ok(length) = stream.read_u16().await {
-                            let mut packet = vec![0; usize::from(length)];
-                            if stream.read_exact(&mut packet).await.is_err() { break; }
-                            let response = dns_response(&packet);
-                            if stream.write_u16(response.len() as u16).await.is_err() { break; }
-                            if stream.write_all(&response).await.is_err() { break; }
+                        while let Ok(length) = socket.read_u16().await {
+                            let mut query = vec![0; usize::from(length)];
+                            if socket.read_exact(&mut query).await.is_err() { break }
+                            received.fetch_add(1, Ordering::SeqCst);
+                            let response = dns_response(&query);
+                            if socket.write_u16(response.len() as u16).await.is_err() { break }
+                            if socket.write_all(&response).await.is_err() { break }
                         }
                     });
                 }
-                Some(_) = children.join_next(), if !children.is_empty() => {}
+                Some(result) = children.join_next(), if !children.is_empty() => { result.unwrap(); }
             }
         }
     });
-    (address, Tasks(vec![task]))
+    (address, count, requests, Tasks(vec![task]))
 }
 
-pub(super) async fn dns_udp_echo() -> (SocketAddr, Tasks) {
+pub(super) async fn counted_dns_udp() -> (SocketAddr, Arc<AtomicUsize>, Tasks) {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let received = requests.clone();
     let task = tokio::spawn(async move {
-        let mut packet = [0; 65535];
+        let mut bytes = [0; 65_535];
         loop {
-            let (length, peer) = socket.recv_from(&mut packet).await.unwrap();
+            let (length, peer) = socket.recv_from(&mut bytes).await.unwrap();
+            received.fetch_add(1, Ordering::SeqCst);
             socket
-                .send_to(&dns_response(&packet[..length]), peer)
+                .send_to(&dns_response(&bytes[..length]), peer)
                 .await
                 .unwrap();
         }
     });
-    (address, Tasks(vec![task]))
+    (address, requests, Tasks(vec![task]))
 }

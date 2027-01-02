@@ -76,82 +76,86 @@ async fn managed_tcp_guard_overflow_leaves_encrypted_relay_functional() {
 
 #[tokio::test]
 async fn tcp_batch_guard_overflow_rolls_back_first_reservation_and_both_relays_continue() {
-    let node = ss_server("batch-overflow", "2022-blake3-aes-128-gcm").await;
-    let (destination, _echo) = tcp_echo().await;
-    let registry = SessionRegistry::new("batchoverflow");
-    let control = FixtureFlowControl::new();
-    control.guard_capacity.store(1, Ordering::SeqCst);
-    let (mut first, first_id, first_task) =
-        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
-    let (mut second, second_id, second_task) =
-        managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
-    echo_tcp(&mut first, b"first-before").await;
-    echo_tcp(&mut second, b"second-before").await;
-    let error = registry
-        .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
-        .await
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("guard_capacity"));
-    assert!(control.guards.lock().unwrap().is_empty());
-    assert_eq!(registry.protocol_open(), (2, 0));
-    echo_tcp(&mut first, b"first-after").await;
-    echo_tcp(&mut second, b"second-after").await;
-    control.guard_capacity.store(2, Ordering::SeqCst);
-    let reservation = registry
-        .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
-        .await
-        .unwrap();
-    assert_eq!(control.guards.lock().unwrap().len(), 2);
-    registry.terminate(&first_id).await.unwrap();
-    registry.terminate(&second_id).await.unwrap();
-    drop(reservation);
-    assert!(
-        control
-            .guards
-            .lock()
-            .unwrap()
-            .values()
-            .all(|closed| *closed)
-    );
-    first_task.await.unwrap().unwrap();
-    second_task.await.unwrap().unwrap();
+    assert_tcp_batch_failure("batch-overflow", "batchoverflow", "guard_capacity", true).await;
 }
 
 #[tokio::test]
 async fn tcp_batch_later_stale_cookie_preserves_first_connection_and_releases_its_guard() {
-    let node = ss_server("batch-stale", "2022-blake3-aes-128-gcm").await;
+    assert_tcp_batch_failure(
+        "batch-stale",
+        "batchstale",
+        "flow_incarnation_changed",
+        false,
+    )
+    .await;
+}
+
+async fn assert_tcp_batch_failure(
+    node_name: &str,
+    registry_name: &str,
+    expected: &str,
+    overflow: bool,
+) {
+    let node = ss_server(node_name, "2022-blake3-aes-128-gcm").await;
     let (destination, _echo) = tcp_echo().await;
-    let registry = SessionRegistry::new("batchstale");
+    let registry = SessionRegistry::new(registry_name);
     let control = FixtureFlowControl::new();
+    if overflow {
+        control.guard_capacity.store(1, Ordering::SeqCst);
+    }
     let (mut first, first_id, first_task) =
         managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
     let (mut second, second_id, second_task) =
         managed_tcp_fixture(&registry, control.clone(), &node.config, destination).await;
     echo_tcp(&mut first, b"first-before").await;
     echo_tcp(&mut second, b"second-before").await;
-    let second_row = registry.get(&second_id).unwrap();
-    let key = (
-        second_row.protocol,
-        second_row.client,
-        second_row.destination,
-    );
-    let old = control.cookies.lock().unwrap().insert(key, 900).unwrap();
+    let stale = if overflow {
+        None
+    } else {
+        let row = registry.get(&second_id).unwrap();
+        let key = (row.protocol, row.client, row.destination);
+        let old = control.cookies.lock().unwrap().insert(key, 900).unwrap();
+        Some((key, old))
+    };
     let error = registry
         .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
         .await
         .err()
         .unwrap();
-    assert!(error.to_string().contains("flow_incarnation_changed"));
+    assert!(error.to_string().contains(expected), "{error}");
     assert!(control.guards.lock().unwrap().is_empty());
     assert_eq!(registry.protocol_open(), (2, 0));
-    echo_tcp(&mut first, b"not-cancelled").await;
-    control.cookies.lock().unwrap().insert(key, old);
-    // Recover the fixture's original kernel identity, then demonstrate that
-    // the later TCP task too was never cancelled during preparation failure.
-    echo_tcp(&mut second, b"also-not-cancelled").await;
+    echo_tcp(&mut first, b"first-after").await;
+    if let Some((key, old)) = stale {
+        // Recover the kernel identity before demonstrating that the later
+        // relay too was never cancelled during failed preparation.
+        control.cookies.lock().unwrap().insert(key, old);
+    }
+    echo_tcp(&mut second, b"second-after").await;
+    let reservation = if overflow {
+        control.guard_capacity.store(2, Ordering::SeqCst);
+        let reservation = registry
+            .prepare_termination_batch(&[first_id.clone(), second_id.clone()])
+            .await
+            .unwrap();
+        assert_eq!(control.guards.lock().unwrap().len(), 2);
+        Some(reservation)
+    } else {
+        None
+    };
     registry.terminate(&first_id).await.unwrap();
     registry.terminate(&second_id).await.unwrap();
+    drop(reservation);
+    if overflow {
+        assert!(
+            control
+                .guards
+                .lock()
+                .unwrap()
+                .values()
+                .all(|closed| *closed)
+        );
+    }
     first_task.await.unwrap().unwrap();
     second_task.await.unwrap().unwrap();
 }

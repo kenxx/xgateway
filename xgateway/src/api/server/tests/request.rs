@@ -1,7 +1,7 @@
 //! Existing request HTTP contract tests.
 use super::*;
 #[tokio::test]
-async fn duplicate_json_unknown_fields_duplicate_queries_and_bad_wait_reject_before_acceptance() {
+async fn invalid_requests_and_body_limits_reject_before_acceptance() {
     let fixture = fixture().await;
     let router = router(fixture.app, false);
     for (path, body) in [
@@ -25,12 +25,6 @@ async fn duplicate_json_unknown_fields_duplicate_queries_and_bad_wait_reject_bef
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}");
     }
-    assert_eq!(fixture.backend.executions.load(Ordering::SeqCst), 0);
-}
-#[tokio::test]
-async fn request_body_limits_and_content_type_are_enforced() {
-    let fixture = fixture().await;
-    let router = router(fixture.app, false);
     let req = Request::builder()
         .method(Method::POST)
         .uri("/api/v1/config/validate")
@@ -39,7 +33,7 @@ async fn request_body_limits_and_content_type_are_enforced() {
         .body(Body::from("{}"))
         .unwrap();
     let (status, _) = json_response(router.clone(), req).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "missing content type");
     let large = "a".repeat(256 * 1024 + 1);
     let (status, _) = json_response(
         router,
@@ -52,7 +46,8 @@ async fn request_body_limits_and_content_type_are_enforced() {
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "oversized body");
+    assert_eq!(fixture.backend.executions.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test(start_paused = true)]

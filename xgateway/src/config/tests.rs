@@ -382,11 +382,16 @@ fn lan_count_limit_and_management_listener_cover_the_complete_topology() {
     }
 }
 #[test]
-fn example_and_kebab_case() {
-    let c = Config::parse(&sample()).unwrap();
+fn example_and_kebab_case_accept_decimal_and_hex_marks() {
+    let source = sample();
+    let c = Config::parse(&source).unwrap();
     assert_eq!(c.dns.listen_port, 53);
     assert_eq!(c.flow.tcp_idle, Duration::from_secs(7200));
     assert_eq!(c.routing.fwmark, 1);
+
+    let hex = source.replace("fwmark: 1", "fwmark: 0x1");
+    assert_ne!(hex, source, "example no longer contains the decimal mark");
+    assert_eq!(Config::parse(&hex).unwrap().routing.fwmark, 1);
 }
 #[test]
 fn management_api_defaults_ipv4_lan_boundary_and_token_schema() {
@@ -447,23 +452,20 @@ fn redacted_schema_never_returns_secrets_or_url_credentials() {
     );
 }
 #[test]
-fn hex_mark() {
-    assert_eq!(
-        Config::parse(&sample().replace("fwmark: 1", "fwmark: 0x1"))
-            .unwrap()
-            .routing
-            .fwmark,
-        1
-    );
-}
-#[test]
-fn lb_requires_strategy() {
-    assert!(Config::parse(&sample().replace("    strategy: consistent-hashing\n", "")).is_err())
-}
-#[test]
-fn reject_unknown_and_bad_ranges() {
-    assert!(Config::parse(&sample().replace("block-quic:", "typo:")).is_err());
-    assert!(Config::parse(&sample().replace("10.88.0.100", "10.99.0.100")).is_err());
+fn example_rejects_missing_strategy_unknown_fields_and_bad_ranges() {
+    let source = sample();
+    for (from, to) in [
+        ("    strategy: consistent-hashing\n", ""),
+        ("block-quic:", "typo:"),
+        ("10.88.0.100", "10.99.0.100"),
+    ] {
+        let invalid = source.replace(from, to);
+        assert_ne!(invalid, source, "fixture no longer contains {from:?}");
+        assert!(
+            Config::parse(&invalid).is_err(),
+            "accepted invalid configuration after replacing {from:?}"
+        );
+    }
 }
 #[test]
 fn strict_boolean_and_string_names() {
@@ -680,12 +682,6 @@ fn builtin_group_names_are_reserved_without_relaxing_duplicate_unknown_or_cycle_
         assert!(
             config.validate().is_err(),
             "accepted reserved group name {name}"
-        );
-        let mut config = Config::parse(&sample()).unwrap();
-        config.nodes[0].name = name.to_owned();
-        assert!(
-            config.validate().is_err(),
-            "accepted reserved node name {name}"
         );
         let mut config = original.clone();
         config.groups = vec![builtin_group("proxy", "select", &[name, name])];

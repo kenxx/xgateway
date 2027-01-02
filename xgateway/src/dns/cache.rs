@@ -151,21 +151,22 @@ mod tests {
         );
         assert!(cache.contains_key(&1));
         assert!(!cache.contains_key(&2));
-        for _ in 0..1000 {
+        // Vary deadlines so every replacement exercises index removal.
+        for offset in 0..32 {
             cache.insert_bounded(
                 3,
                 Entry {
                     inserted: now + Duration::from_secs(3),
-                    deadline: now + Duration::from_secs(70),
+                    deadline: now + Duration::from_secs(70 + offset),
                 },
                 2,
                 now,
             );
+            assert_eq!(
+                (cache.len(), cache.expires.len(), cache.eviction.len()),
+                (2, 2, 2)
+            );
         }
-        assert_eq!(
-            (cache.len(), cache.expires.len(), cache.eviction.len()),
-            (2, 2, 2)
-        );
         cache.insert_bounded(
             4,
             Entry {

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { generated } from '../scripts/contract.mjs';
 import { pageValue } from '../src/api/contract.ts';
 const schemas = JSON.parse(readFileSync(new URL('../src/api/contract.json', import.meta.url), 'utf8'));
 const time = '2026-10-20T00:00:00Z';
@@ -10,9 +9,7 @@ const page = () => ({
   meta: { instance_id: 'instance', config_generation: 1, control_revision: '1', observed_at: time, updating: false },
   snapshot: { id: 'snapshot', started_at: time, completed_at: time, expires_at: time, complete: true, consistency: 'bounded_scan', captured_count: 0, truncation_reason: null },
 });
-test('generated API models cannot drift from the shared OpenAPI contract', () => {
-  assert.equal(readFileSync(new URL('../src/api/contractTypes.ts', import.meta.url), 'utf8'), generated);
-});
+// Generated-model drift is already checked by both the build and typecheck scripts.
 test('list envelopes reject missing snapshot/items and malformed nullable fields', () => {
   assert.doesNotThrow(() => pageValue(page(), '/groups'));
   for (const field of ['snapshot', 'items', 'meta', 'next_cursor', 'total']) {
