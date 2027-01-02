@@ -15,40 +15,30 @@ permissions:
   contents: read
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
+      actions: read
     outputs:
-      web: ${{ steps.paths.outputs.web }}
-      core: ${{ steps.paths.outputs.core }}
+      web: ${{ steps.scope.outputs.web }}
+      core: ${{ steps.scope.outputs.core }}
+      version_only: ${{ steps.scope.outputs.version_only }}
     steps:
-      - uses: dorny/paths-filter@v4.0.3
-        id: paths
+      - uses: actions/checkout@v7.0.1
         with:
-          filters: |
-            web:
-              - 'web/**'
-              - '.github/workflows/**'
-            core:
-              - 'web/src/api/contract.json'
-              - 'docs/openapi.json'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'xgateway/**'
-              - 'xgateway-common/**'
-              - 'xgateway-ebpf/**'
-              - 'vendor/**'
-              - 'scripts/**'
-              - 'deploy/**'
-              - 'config.example.yaml'
-              - '.github/workflows/**'
+          fetch-depth: 0
+      - name: Validate synchronized release metadata
+        run: python3 scripts/ci_scope.py check
+      - name: Classify changed content and prove prior full CI
+        id: scope
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/ci_scope.py plan
   web:
     needs: changes
     # Missing/failed file detection falls back to running the existing checks.
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.web != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.web != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -71,7 +61,7 @@ jobs:
           pnpm build
   core:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.core != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.core != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -92,8 +82,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-yaml
           PYTHONPATH=deploy/python python3 -m unittest discover -s deploy/tests -v
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
-      - run: cargo test --workspace --all-targets --locked
-      - run: cargo build -p xgateway --bins --locked
+          node --test scripts/tests/release.test.mjs
+      - name: Rust workspace tests and native debug binaries
+        run: |
+          rm -f target/debug/xgatewayd target/debug/xgatewayctl
+          cargo test --workspace --all-targets --locked
+          # Integration targets also build real CLI binaries, not test harnesses.
+          # Fall back to a direct build if the target layout changes.
+          if ! test -x target/debug/xgatewayd || ! test -x target/debug/xgatewayctl; then
+            cargo build -p xgateway --bins --locked
+          fi
+          version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          target/debug/xgatewayd --version | grep -Fx "xgatewayd $version"
+          test "$(target/debug/xgatewayctl --version | awk '{print $NF}')" = "$version"
       - run: rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
       - name: Install official bpf-linker
         run: ./scripts/install-bpf-linker.sh
@@ -106,3 +107,29 @@ jobs:
         # review to run the full suite again; main always runs kernel tests.
         if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
         run: python3 scripts/kernel-vm.py --daemon target/debug/xgatewayd
+  gate:
+    name: CI gate
+    needs: [changes, core, web]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CHANGE_RESULT: ${{ needs.changes.result }}
+      CORE_REQUIRED: ${{ needs.changes.outputs.core }}
+      CORE_RESULT: ${{ needs.core.result }}
+      WEB_REQUIRED: ${{ needs.changes.outputs.web }}
+      WEB_RESULT: ${{ needs.web.result }}
+    steps:
+      - name: Verify every required job
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CHANGE_RESULT" = success
+          check() {
+            case "$1:$2" in
+              true:success|false:skipped) ;;
+              *) echo "::error::Unexpected CI result for $3: $1:$2"; exit 1 ;;
+            esac
+          }
+          check "$CORE_REQUIRED" "$CORE_RESULT" core
+          check "$WEB_REQUIRED" "$WEB_RESULT" web

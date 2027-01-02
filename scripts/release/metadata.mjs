@@ -2,12 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import TOML from '@iarna/toml';
 
 const crates = ['xgateway', 'xgateway-common', 'xgateway-ebpf'];
-export const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/;
-export const sha = /^[a-f0-9]{40}$/;
-
-export function invariant(value, message) {
-  if (!value) throw new Error(message);
-}
+import { invariant, semver } from './validation.mjs';
+export { invariant, semver, sha } from './validation.mjs';
 
 export async function metadata() {
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
