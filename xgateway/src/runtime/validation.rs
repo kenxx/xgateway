@@ -67,9 +67,10 @@ api:
     }
 
     #[tokio::test]
-    async fn check_rejects_invalid_yaml_schema_and_static_constraints() {
+    async fn check_rejects_missing_file_invalid_yaml_schema_and_static_constraints() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.yaml");
+        assert!(check(&path).await.is_err());
         std::fs::write(&path, yaml()).unwrap();
         check(&path).await.unwrap();
         for source in [
@@ -85,11 +86,5 @@ api:
             std::fs::write(&path, source).unwrap();
             assert!(check(&path).await.is_err());
         }
-    }
-
-    #[tokio::test]
-    async fn check_rejects_missing_config() {
-        let directory = tempfile::tempdir().unwrap();
-        assert!(check(&directory.path().join("missing.yaml")).await.is_err());
     }
 }

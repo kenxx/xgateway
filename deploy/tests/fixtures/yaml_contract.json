@@ -1,10 +1,12 @@
 [
   {
     "name": "strict_boolean_names",
-    "yaml": "name: on\nvia: off\nyes: yes\nno: no\nenabled: TrUe\n",
+    "yaml": "name: on\nvia: off\non: on\noff: off\nyes: yes\nno: no\nenabled: TrUe\n",
     "expected": {
       "name": "on",
       "via": "off",
+      "on": "on",
+      "off": "off",
       "yes": "yes",
       "no": "no",
       "enabled": true

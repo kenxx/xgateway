@@ -167,16 +167,27 @@ async fn sampling_does_not_write_until_deadline_and_commits_every_thirty_seconds
 async fn capacity_flush_receipts_retire_only_durable_proxy_counters() {
     let store = Store::open(":memory:").await.unwrap();
     let meter = ProxyMeter::default();
-    let counters = (0..10_000)
-        .map(|index| {
-            let ip = std::net::Ipv4Addr::from(0x0a00_0001 + index);
-            let counter = meter.counter(ip.into(), "node");
-            counter.record(10, true);
-            counter
-        })
-        .collect::<Vec<_>>();
+    let first = meter.counter("10.0.0.1".parse().unwrap(), "node");
+    first.record(10, true);
+    // The initial counter has the shortest IPv4 and source identity in this
+    // fixture. Calculate a lower bound per row and create only enough rows
+    // to exceed the real two-sample reserve limit, not an arbitrary 10,000.
+    let empty = reserve(&[batch(AT, vec![])]);
+    let per_counter = reserve(&[proxy_batch(AT, &meter)]) - empty;
+    let base = reserve(&[]);
+    let count = ((MAX_BUFFER_RESERVE - 2 * empty + base) / (2 * per_counter) + 1) as usize;
+    let mut counters = vec![first];
+    counters.extend((1..count).map(|index| {
+        let ip = std::net::Ipv4Addr::from(0x0a00_0001 + index as u32);
+        let counter = meter.counter(ip.into(), "node");
+        counter.record(10, true);
+        counter
+    }));
     let initial = proxy_batch(AT, &meter);
-    assert!(reserve(std::slice::from_ref(&initial)) * 2 > MAX_BUFFER_RESERVE);
+    let initial_reserve = reserve(std::slice::from_ref(&initial));
+    assert!(initial_reserve <= MAX_BUFFER_RESERVE);
+    assert!(initial_reserve * 2 - base > MAX_BUFFER_RESERVE);
+    assert!(memory_bytes(&initial) * 2 <= MAX_BUFFER_BYTES);
     assert!(store.sample_traffic(initial).await.unwrap().is_none());
     counters[0].record(3, true);
     drop(counters);
@@ -198,7 +209,7 @@ async fn capacity_flush_receipts_retire_only_durable_proxy_counters() {
             .is_err()
     );
     assert!(store.traffic_buffer.lock().await.committed.is_none());
-    assert_eq!(meter.snapshot().len(), 10_000);
+    assert_eq!(meter.snapshot().len(), count);
     store
         .with_connection(|connection| {
             connection.execute_batch("DROP TRIGGER fail_capacity_flush")?;
@@ -213,7 +224,7 @@ async fn capacity_flush_receipts_retire_only_durable_proxy_counters() {
         .unwrap();
     assert_eq!(store.traffic_buffer.lock().await.pending.len(), 1);
     early.acknowledge("another-boot", &meter);
-    assert_eq!(meter.snapshot().len(), 10_000);
+    assert_eq!(meter.snapshot().len(), count);
     early.acknowledge("boot", &meter);
     assert_eq!(meter.snapshot().len(), 1);
     assert_eq!(
